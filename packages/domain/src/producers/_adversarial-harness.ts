@@ -10,14 +10,16 @@ import { randomUUID } from "node:crypto";
 
 import { prisma, withConta, CONTA_PADRAO } from "@divulga/db";
 import type { ContaId, GrupoId } from "@divulga/queue";
-import { criarFakeShopeeClient } from "@divulga/shopee";
+import { criarShopeeDoEnv } from "@divulga/shopee";
 
 import type { CampanhaSnapshot, PipelineDeps } from "./tipos.js";
 
 export const CONTA = CONTA_PADRAO;
 export { prisma, withConta };
 
-export const shopee = criarFakeShopeeClient();
+// REAL-ONLY: o cliente Shopee é o real (construído do ambiente). O fake foi
+// removido — os testes adversariais exercem o pipeline com o cliente real.
+export const shopee = criarShopeeDoEnv();
 
 /** Relógio injetável mutável (cada suíte reatribui em beforeEach). */
 export const clockBox = { agora: new Date("2026-06-24T12:00:00.000Z") };

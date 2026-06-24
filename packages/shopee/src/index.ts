@@ -9,9 +9,9 @@
 //                  ChavesConta/ChaveCentral, SubIds, ShopeeError.
 //  - url         : par canônico (shopId,itemId) — parse/reconstrução do link LIMPO.
 //  - client      : ShopeeClient + ClienteCentral(só-leitura) + ClienteConta(gera link).
-//  - fake-client : FakeShopeeClient — determinístico, sem rede (dev/testes).
 //  - real-client : cliente REAL — assinatura SHA256 + GraphQL + token-bucket +
-//                  separação central/conta (rede marcada // VALIDAR-E2E).
+//                  separação central/conta (REAL-ONLY, sem fake).
+//  - from-env    : criarShopeeDoEnv — a fábrica REAL-ONLY de runtime (api/workers).
 //  - assinatura  : SHA256(AppId+Timestamp+Payload+Secret) — REAL.
 //  - graphql     : payloads productOfferV2 / generateShortLink — estrutura REAL.
 //  - token-bucket: quota da chave central (global + teto por conta).
@@ -30,7 +30,6 @@ export * from "./token-bucket.js";
 export * from "./anti-ssrf.js";
 export * from "./hash.js";
 
-export { criarFakeShopeeClient } from "./fake-client.js";
 export {
   criarRealShopeeClient,
   type RealClientDeps,
@@ -38,6 +37,16 @@ export {
   type RespostaHttp,
   type ResolvedorEncurtado,
 } from "./real-client.js";
+
+// from-env : a fábrica REAL-ONLY de runtime — constrói o ShopeeClient real a
+//            partir do ambiente (chave central + I/O de rede real). É o que
+//            api/workers usam; NÃO há mais caminho fake.
+export {
+  criarShopeeDoEnv,
+  chaveCentralDoEnv,
+  tokenBucketCentralPadrao,
+  type CriarShopeeDoEnvOpts,
+} from "./from-env.js";
 
 // rede : implementações REAIS de rede dos limites injetáveis (fetch nativo +
 //        node:dns). É o que produção pluga em criarRealShopeeClient — a outra

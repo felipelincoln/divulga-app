@@ -1,7 +1,8 @@
 // BaileysTransport — implementação REAL sobre @whiskeysockets/baileys.
 //
-// Cumpre a MESMA interface Transport do FakeTransport, mas falando o protocolo
-// WhatsApp-Web de verdade. Transporte BURRO por número (1 chip = 1 número = 1
+// Cumpre a interface Transport (@divulga/contracts) falando o protocolo
+// WhatsApp-Web de verdade. REAL-ONLY: é a ÚNICA implementação do Transport.
+// Transporte BURRO por número (1 chip = 1 número = 1
 // socket): entrega mecanismos crus e nada de domínio. Toda a higiene anti-ban,
 // a classificação de close em baldes, a ingestão filtrada na borda e o
 // echo-guard durável vêm de integracao-zap.md.

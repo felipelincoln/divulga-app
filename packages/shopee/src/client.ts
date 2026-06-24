@@ -64,7 +64,7 @@ export interface ClienteConta {
  * Quem decide CONVERTER ou não é a campanha (domain) — aqui mora só o mecanismo.
  */
 export interface ShopeeClient {
-  readonly kind: "fake" | "real";
+  readonly kind: "real";
   readonly central: ClienteCentral;
   /** Só quando a conta tem chaves Shopee próprias (estado `ativa`). */
   readonly conta?: ClienteConta;

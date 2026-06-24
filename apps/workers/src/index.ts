@@ -9,8 +9,8 @@
 // FIAÇÃO DE RUNTIME (orquestracao-chips.md / integracao-zap.md / disparo-rapido.md):
 //  - `iniciarOrquestracao` sobe os loops (relay → feedback → reaper → supervisor)
 //    com UM AbortSignal raiz e UM `PublicadorSse` injetado; devolve `{parar}`.
-//  - `iniciarChip` passa `kind`+`fakeConfig` ao transporte (corrige o throw da
-//    factory p/ kind=fake) e liga os callbacks da SessaoChip ao publicador.
+//  - `iniciarChip` monta o transporte REAL (Baileys) e liga os callbacks da
+//    SessaoChip ao publicador. REAL-ONLY: não há toggle nem pareamento fake.
 //  - UMA instância de `Fila` é compartilhada por TODOS os loops: `onTerminal`
 //    vive in-memory na instância, então o ack do chip e o feedback de disparo
 //    têm de puxar/escutar a MESMA `Fila` (senão o listener nunca dispara).
@@ -25,7 +25,6 @@ import {
   criarEchoGuard,
   InMemoryOutboundStore,
   type TransporteEtiquetado,
-  type FakeConfig,
 } from "@divulga/transport";
 import {
   decryptChipAuth,
@@ -176,23 +175,6 @@ function criarAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// fakeConfigDev — config de pareamento fake (dev/teste): QR → open → grupos.
-// O FakeTransport.connect() já dispara onQr (se qr_antes_de_abrir) → onOpen →
-// onGroups síncrono; aqui só fornecemos o telefone + os grupos de discovery.
-// ───────────────────────────────────────────────────────────────────────────
-export function fakeConfigDev(chipId: ChipId): FakeConfig {
-  return {
-    telefone: `55119${String(chipId).slice(0, 8)}`,
-    qr_antes_de_abrir: true,
-    grupos: [
-      // jid usa o brand Zod-inferido de GrupoDescoberto (mesmo string em runtime).
-      { jid: "fake-grupo-1@g.us" as never, subject: "Grupo Fake 1" },
-      { jid: "fake-grupo-2@g.us" as never, subject: "Grupo Fake 2" },
-    ],
-  };
-}
-
-// ───────────────────────────────────────────────────────────────────────────
 // Bootstrap de um ChipRunner ligado ao Transport real.
 // ───────────────────────────────────────────────────────────────────────────
 export interface RunnerHandle {
@@ -213,10 +195,6 @@ export interface IniciarChipOpts {
   fila: Fila;
   /** Borda de runtime (SSE). Default no-op (worker standalone). */
   publicador?: PublicadorSse;
-  /** Config de transporte fake (dev/teste). Default = fakeConfigDev. */
-  fakeConfig?: FakeConfig;
-  /** Força a impl do transporte; default = env TRANSPORT, fallback fake. */
-  kind?: "fake" | "baileys";
 }
 
 export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> {
@@ -246,7 +224,7 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   //    NÃO abre (anti split-brain). // antes epochPorRaia ficava SEMPRE vazio.
   const leaseGuard = async (): Promise<boolean> => raias.length === 0 || epochPorRaia.size > 0;
 
-  const kind = opts.kind ?? ((process.env.TRANSPORT as "fake" | "baileys") ?? "fake");
+  // REAL-ONLY: o transporte é SEMPRE o Baileys real (sem toggle, sem fake).
   const transport = criarTransporte({
     authStore: criarAuthStore(chipId, keys),
     config: { jitter_min_ms: 1000, jitter_max_ms: 5000 },
@@ -255,12 +233,6 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     // fila usam o sabor Zod. Mesmo string em runtime.
     chip_id: chipId as never,
     echoGuard,
-    kind,
-    // FIX: kind=fake EXIGE fakeConfig (factory.ts lança sem ela). Sem isso o
-    // boot do runner morre. Em prod (baileys) fakeConfig é ignorado.
-    ...(kind === "fake"
-      ? { fakeConfig: (opts.fakeConfig ?? fakeConfigDev(chipId)) as never }
-      : {}),
   });
 
   // RECIBOS (§3) — onReceipts é per-chip (transporte etiquetado). O recibo NÃO

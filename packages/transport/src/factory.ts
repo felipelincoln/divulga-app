@@ -1,19 +1,18 @@
-// FACTORY — escolhe a implementação de Transport por env/param (DESIGN §3.1).
+// FACTORY — constrói o Transport REAL (BaileysTransport). REAL-ONLY.
 //
-//   TRANSPORT=fake|baileys  (default fake em dev — 02-arquitetura.md)
-//
-// Nenhuma camada acima sabe qual impl roda (dependência num sentido só). O
-// `leaseGuard` é o MESMO lease da fila (lease_raia / single-owner por número):
-// o runner amarra a vida do socket ao lease; perdeu → destroy() imediato.
+// Não há mais seleção por env nem ramificação fake: o produto SEMPRE usa o
+// Baileys real. A factory existe só pra montar a impl a partir das deps (auth,
+// config, lease, echo-guard) — nenhuma camada acima sabe da classe concreta
+// (dependência num sentido só). O `leaseGuard` é o MESMO lease da fila
+// (lease_raia / single-owner por número): o runner amarra a vida do socket ao
+// lease; perdeu → destroy() imediato.
 
 import type {
-  Transport,
   TransportConfig,
   AuthStore,
   ChipId,
 } from "@divulga/contracts";
 
-import { FakeTransport, type FakeConfig } from "./fake.js";
 import { BaileysTransport } from "./baileys.js";
 import type { EchoGuard } from "./echo-guard.js";
 
@@ -28,47 +27,20 @@ export interface CriarTransporteDeps {
   chip_id: ChipId;
   /** Echo-guard durável — `registrar` é chamado no send. */
   echoGuard: EchoGuard;
-  /** Qual impl forçar; default vem de TRANSPORT (env), fallback "fake". */
-  kind?: "fake" | "baileys";
-  /** Config de simulação — obrigatória quando kind=fake. */
-  fakeConfig?: FakeConfig;
 }
 
-/** Transport com a etiqueta `kind` exposta (ambas as impls a carregam). */
-export type TransporteEtiquetado = Transport & {
-  readonly kind: "fake" | "baileys";
-};
+/** Transport com a etiqueta `kind` exposta (sempre "baileys"). */
+export type TransporteEtiquetado = BaileysTransport;
 
+/** Constrói o Transport REAL (Baileys). Não há caminho fake. */
 export function criarTransporte(
   deps: CriarTransporteDeps,
 ): TransporteEtiquetado {
-  const kind = deps.kind ?? process.env.TRANSPORT ?? "fake";
-
-  switch (kind) {
-    case "baileys":
-      return new BaileysTransport({
-        authStore: deps.authStore,
-        config: deps.config,
-        leaseGuard: deps.leaseGuard,
-        chip_id: deps.chip_id,
-        echoGuard: deps.echoGuard,
-      });
-
-    case "fake": {
-      if (!deps.fakeConfig) {
-        throw new Error("criarTransporte(fake): fakeConfig é obrigatória");
-      }
-      return new FakeTransport({
-        authStore: deps.authStore,
-        config: deps.config,
-        leaseGuard: deps.leaseGuard,
-        chip_id: deps.chip_id,
-        echoGuard: deps.echoGuard,
-        fakeConfig: deps.fakeConfig,
-      });
-    }
-
-    default:
-      throw new Error(`TRANSPORT inválido: ${kind}`);
-  }
+  return new BaileysTransport({
+    authStore: deps.authStore,
+    config: deps.config,
+    leaseGuard: deps.leaseGuard,
+    chip_id: deps.chip_id,
+    echoGuard: deps.echoGuard,
+  });
 }

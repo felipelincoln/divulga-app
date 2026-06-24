@@ -6,7 +6,7 @@
 // dispararRapido. O envio real sai pela outbox → relay → fila.
 
 import { prisma, withConta } from "@divulga/db";
-import { criarFakeShopeeClient, type ShopeeClient } from "@divulga/shopee";
+import { criarShopeeDoEnv, type ShopeeClient } from "@divulga/shopee";
 import {
   dispararRapido,
   processarLink,
@@ -105,8 +105,8 @@ export async function carregarCampanhaSnapshot(
   );
 }
 
-/** Deps default dos producers (Shopee fake em dev; injetar o real em prod). */
-export function depsPadrao(shopee: ShopeeClient = criarFakeShopeeClient()): PipelineDeps {
+/** Deps default dos producers — Shopee REAL (construído do ambiente). */
+export function depsPadrao(shopee: ShopeeClient = criarShopeeDoEnv()): PipelineDeps {
   return { shopee, db: prisma };
 }
 

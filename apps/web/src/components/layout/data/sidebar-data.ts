@@ -13,7 +13,6 @@ import {
   UserCog,
   KeyRound,
   Palette,
-  Monitor,
   Send,
 } from 'lucide-react'
 import { type SidebarData } from '../types'
@@ -62,7 +61,6 @@ export const sidebarData: SidebarData = {
             { title: 'Perfil', url: '/settings', icon: UserCog },
             { title: 'Chaves Shopee', url: '/settings/shopee', icon: KeyRound },
             { title: 'Aparência', url: '/settings/appearance', icon: Palette },
-            { title: 'Exibição', url: '/settings/display', icon: Monitor },
           ],
         },
       ],

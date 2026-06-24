@@ -9,14 +9,15 @@
 // middleware). NUNCA viaja no body/query do cliente." → aqui é injetado UMA vez.
 //
 // Testabilidade: `createContext` aceita `overrides` p/ o smoke test injetar um
-// PrismaClient/Shopee fake sem subir Postgres. Em produção os defaults valem.
+// PrismaClient/Shopee de teste sem subir infra. O produto NUNCA usa o override:
+// o default é SEMPRE o cliente REAL (criarShopeeDoEnv).
 
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import { prisma as prismaSingleton, CONTA_PADRAO } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 
-import { criarFakeShopeeClient } from "@divulga/shopee";
+import { criarShopeeDoEnv } from "@divulga/shopee";
 import type { ShopeeClient } from "@divulga/shopee";
 
 import {
@@ -75,7 +76,7 @@ export function criarNotificacoesPort(
 export interface DepsDominio {
   /** PrismaClient compartilhado. */
   db: PrismaClient;
-  /** Cliente Shopee (fake em dev; real injetado em prod). */
+  /** Cliente Shopee REAL (sempre real; construído do ambiente). */
   shopee: ShopeeClient;
   /** Deps do módulo de notificações (db + hub do processo). */
   notificacoesDeps: NotificacoesDeps;
@@ -92,7 +93,7 @@ export interface CriarContextOpts {
 /** Constrói (uma vez) as deps de domínio default do processo. */
 export function criarDepsDominio(overrides: Partial<DepsDominio> = {}): DepsDominio {
   const db = overrides.db ?? prismaSingleton;
-  const shopee = overrides.shopee ?? criarFakeShopeeClient();
+  const shopee = overrides.shopee ?? criarShopeeDoEnv();
   const hub = overrides.notificacaoHub ?? notificacaoHub;
   const notificacoesDeps: NotificacoesDeps = overrides.notificacoesDeps ?? {
     db,

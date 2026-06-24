@@ -1,7 +1,7 @@
 // Store Postgres do echo-guard — grava em `chip_outbound_durable` sob RLS.
 //
 // Vive à parte de `echo-guard.ts` porque importa @divulga/db (Prisma + withConta);
-// assim o núcleo do echo-guard e o FakeTransport ficam testáveis sem banco. Só os
+// assim o núcleo do echo-guard fica testável sem banco (store in-memory). Só os
 // runners de produção que querem durabilidade real importam este módulo.
 //
 // `marcar` é idempotente via upsert no PK composto [chip_id, message_id] —

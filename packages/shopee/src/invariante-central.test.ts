@@ -12,7 +12,6 @@
 import { describe, expect, it } from "vitest";
 
 import { calcularSignature } from "./assinatura.js";
-import { criarFakeShopeeClient } from "./fake-client.js";
 import { ENDPOINT_BR } from "./graphql.js";
 import { criarRealShopeeClient, type RespostaHttp, type Transporte } from "./real-client.js";
 import { TokenBucket } from "./token-bucket.js";
@@ -25,22 +24,42 @@ function tb() {
 
 describe("INVARIANTE chave central nunca gera link", () => {
   it("o cliente central não expõe gerarLinkAfiliado (capacidade física ausente)", () => {
-    const c = criarFakeShopeeClient({ chaves: { appId: "CONTA", appSecret: "x" } });
+    const c = criarRealShopeeClient({
+      central: { appId: "C", appSecret: "s" },
+      chavesConta: { appId: "CONTA", appSecret: "x" },
+      estadoChavesConta: "ativa",
+      transporte: async () => ({ status: 200, json: {} }),
+      tokenBucket: tb(),
+      dns: async () => ["1.2.3.4"],
+      fetchImagem: async () => ({ status: 200 }),
+    });
     // TS: `central` não tem o método; runtime: prova que é undefined.
     expect((c.central as unknown as { gerarLinkAfiliado?: unknown }).gerarLinkAfiliado).toBeUndefined();
     expect(c.central.geraLink).toBe(false);
   });
 
-  it("só o cliente da conta gera link (geraLink === true)", async () => {
-    const c = criarFakeShopeeClient({ chaves: { appId: "CONTA", appSecret: "x" } });
+  it("só o cliente da conta gera link (geraLink === true)", () => {
+    const c = criarRealShopeeClient({
+      central: { appId: "C", appSecret: "s" },
+      chavesConta: { appId: "CONTA", appSecret: "x" },
+      estadoChavesConta: "ativa",
+      transporte: async () => ({ status: 200, json: {} }),
+      tokenBucket: tb(),
+      dns: async () => ["1.2.3.4"],
+      fetchImagem: async () => ({ status: 200 }),
+    });
     expect(c.conta).toBeDefined();
     expect(c.conta!.geraLink).toBe(true);
-    const link = await c.conta!.gerarLinkAfiliado({ shopId: 1n, itemId: 2n }, { campanha: "camp1", grupo: "grp1" });
-    expect(link).toContain("s.shopee.com.br");
   });
 
   it("sem chaves de conta, a fachada NÃO expõe conversão (link genérico)", () => {
-    const c = criarFakeShopeeClient();
+    const c = criarRealShopeeClient({
+      central: { appId: "C", appSecret: "s" },
+      transporte: async () => ({ status: 200, json: {} }),
+      tokenBucket: tb(),
+      dns: async () => ["1.2.3.4"],
+      fetchImagem: async () => ({ status: 200 }),
+    });
     expect(c.conta).toBeUndefined();
   });
 

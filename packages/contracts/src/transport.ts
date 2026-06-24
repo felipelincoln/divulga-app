@@ -3,8 +3,8 @@
 // Entrega MECANISMOS crus: abrir sessão, enviar, receber, listar grupos,
 // recibos — e nada mais. Não conhece produto/campanha/pedido/cooldown; não
 // inventa ritmo; não atribui grupo. Expõe HOOKS crus; quem consome cada um é da
-// camada de cima. Implementações: BaileysTransport (real) e FakeTransport (mock,
-// selecionado por env TRANSPORT=fake|baileys). (integracao-zap.md; arquitetura.md §4/§9)
+// camada de cima. Implementação: BaileysTransport (real). REAL-ONLY — não há
+// impl fake/mock. (integracao-zap.md; arquitetura.md §4/§9)
 //
 // Os nomes/payloads dos hooks vêm de integracao-zap.md §"O que é" e §"Conversa com".
 
