@@ -972,15 +972,30 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   }
 
   // ── REACT — ingestão (⌛→✅/⚠️/❌). Best-effort. ───────────────────────────────
-  async react(jid: Jid, messageId: MessageId, emoji: string): Promise<void> {
+  async react(
+    jid: Jid,
+    messageId: MessageId,
+    emoji: string,
+    participant?: string,
+  ): Promise<void> {
     if (!this.aberto || !this.sock) return; // best-effort
     try {
-      // Reagir exige a key da mensagem-alvo; aqui reconstruímos a chave mínima
-      // (remoteJid+id). fromMe:false (reagimos a inbound de terceiro). // VALIDAR-E2E
-      const key: WAMessageKey = { remoteJid: jid, id: messageId as string, fromMe: false };
+      // Reagir exige a key da mensagem-alvo. fromMe:false (inbound de terceiro).
+      // Em GRUPO o `participant` (quem postou) é OBRIGATÓRIO — sem ele o WhatsApp
+      // não casa a mensagem e o react NÃO aplica (era o bug da reação invisível).
+      const key: WAMessageKey = {
+        remoteJid: jid,
+        id: messageId as string,
+        fromMe: false,
+        ...(participant ? { participant } : {}),
+      };
       await this.sock.sendMessage(jid, { react: { text: emoji, key } });
-    } catch {
-      // best-effort — não propaga.
+    } catch (e) {
+      // best-effort — não propaga, mas LOGA (antes era catch silencioso → falha invisível).
+      console.warn(
+        `[baileys] react falhou em ${jid}/${messageId as string}:`,
+        (e as Error)?.message ?? e,
+      );
     }
   }
 

@@ -170,8 +170,12 @@ export interface Transport {
     content: SendContent,
     messageId: MessageId
   ): Promise<SendAck>;
-  /** Reage a uma mensagem (ingestão: ⌛→✅/⚠️/❌). Best-effort. */
-  react(jid: Jid, messageId: MessageId, emoji: string): Promise<void>;
+  /**
+   * Reage a uma mensagem (ingestão: ⌛→✅/⚠️/❌). Best-effort.
+   * `participant` = quem postou (jid). É OBRIGATÓRIO p/ reagir em GRUPO — sem ele
+   * o WhatsApp não casa a mensagem-alvo e o react não aplica.
+   */
+  react(jid: Jid, messageId: MessageId, emoji: string, participant?: string): Promise<void>;
   /**
    * "Apagar para todos" — best-effort: só o número que enviou, dentro da janela
    * de revoke. Usado por controles (reverter). (integracao-zap.md §Envio)
