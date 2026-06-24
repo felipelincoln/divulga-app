@@ -10,12 +10,12 @@
 import { PrismaClient, CONTA_PADRAO, withConta } from "./client.js";
 
 const TEMPLATE_DEFAULT_DE_POR = [
-  "🔥 {{nome}}",
+  "🔥 *$nome_produto*",
   "",
-  "De ~R$ {{preco_antigo}}~",
-  "Por *R$ {{preco}}*",
+  "{{cupom}}De: ~R$ $preco~",
+  "Por: *R$ $preco_com_cupom* 🎟️ Cupom: $cupom{{/cupom}}{{^cupom}}💰 *R$ $preco*{{/cupom}}",
   "",
-  "👉 {{link}}",
+  "🛒 $link_produto",
 ].join("\n");
 
 export async function seed(prisma: PrismaClient): Promise<void> {

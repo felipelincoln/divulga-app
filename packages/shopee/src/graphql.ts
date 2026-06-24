@@ -41,14 +41,18 @@ export function bodyProductOffer(par: ParCanonico): string {
  * Monta o body da mutation `generateShortLink`. `originUrl` é o link LIMPO
  * reconstruído do par canônico; `subIds` = [campanha, grupo] (subId1, subId2)
  * por posição. O caller já validou os subIds (alfanum, sem `-`/`_`).
+ *
+ * Os args vão INLINE (não via `variables`): o GraphQL da Shopee BR rejeita a
+ * declaração de tipo `$input:GenerateShortLinkInput!` ("Unknown type") — só
+ * aceita o input literal inline, igual `productOfferV2`/`conversionReport`.
+ * Validado e2e contra o endpoint BR. `JSON.stringify` em cada valor escapa
+ * aspas/unicode; o body é assinado byte-a-byte (não re-serializar depois).
  */
 export function bodyGenerateShortLink(originUrl: string, subIds: SubIds): string {
+  const subs = [subIds.campanha, subIds.grupo].map((s) => JSON.stringify(s)).join(",");
   const query =
-    `mutation($input:GenerateShortLinkInput!){generateShortLink(input:$input){shortLink}}`;
-  return JSON.stringify({
-    query,
-    variables: { input: { originUrl, subIds: [subIds.campanha, subIds.grupo] } },
-  });
+    `mutation{generateShortLink(input:{originUrl:${JSON.stringify(originUrl)},subIds:[${subs}]}){shortLink}}`;
+  return JSON.stringify({ query });
 }
 
 // ────────────────────────────────────────────────────────────────────────────

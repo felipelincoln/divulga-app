@@ -62,8 +62,9 @@ import { ThemeSwitch } from '@/components/theme-switch'
 // ─────────────────────────────────────────────────────────────────────────────
 // TELA Templates — biblioteca de templates de mensagem (trpc.biblioteca.templates).
 //
-// Tabela + CRUD. O editor (Sheet) tem um Textarea do corpo (suporta {{nome}} /
-// {{preco}} e blocos {{cupom}}..{{/cupom}} / {{^cupom}}), botão "Validar"
+// Tabela + CRUD. O editor (Sheet) tem um Textarea do corpo (variáveis com prefixo
+// $ — $nome_produto / $preco — e blocos {{cupom}}..{{/cupom}} / {{^cupom}}),
+// botão "Validar"
 // (templates.validar) e "Prévia" (templates.preview com produto exemplo do
 // backend → renderiza o texto). Aba "Variáveis" lista as tags do sistema +
 // $variáveis do user (templates.tags).
@@ -170,6 +171,12 @@ function VariaveisTab({ onInsert }: { onInsert: (tag: string) => void }) {
       </div>
       <Separator />
       <div className='space-y-1 text-xs text-muted-foreground'>
+        <p>
+          Variáveis usam o prefixo{' '}
+          <code className='font-mono'>$</code> (ex.:{' '}
+          <code className='font-mono'>$nome_produto</code>,{' '}
+          <code className='font-mono'>$preco</code>).
+        </p>
         <p>
           Use blocos de cupom:{' '}
           <code className='font-mono'>{'{{cupom}}...{{/cupom}}'}</code> (quando
@@ -310,8 +317,8 @@ function TemplateEditor({
             {editando ? 'Editar template' : 'Novo template'}
           </SheetTitle>
           <SheetDescription>
-            Use {'{{nome}}'}, {'{{preco}}'} e blocos de cupom. Valide e veja a
-            prévia antes de salvar.
+            Use $nome_produto, $preco… e blocos {'{{cupom}}'}..{'{{/cupom}}'}.
+            Valide e veja a prévia antes de salvar.
           </SheetDescription>
         </SheetHeader>
 
@@ -351,7 +358,7 @@ function TemplateEditor({
                   setValidacao(null)
                 }}
                 placeholder={
-                  '🔥 {{nome}} por apenas R$ {{preco}}\n{{cupom}}Use o cupom {{codigo}}{{/cupom}}'
+                  '🔥 *$nome_produto*\n{{cupom}}De ~R$ $preco~ Por *R$ $preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}💰 R$ $preco{{/cupom}}\n🛒 $link_produto'
                 }
                 className='min-h-56 font-mono text-sm'
               />
