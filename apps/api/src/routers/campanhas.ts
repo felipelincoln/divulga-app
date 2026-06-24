@@ -22,11 +22,9 @@ import { TRPCError } from "@trpc/server";
 
 import { withConta } from "@divulga/db";
 import { reverter as reverterDominio } from "@divulga/domain";
-import type { ReverterDeps } from "@divulga/domain";
-import type { Cancelamento } from "@divulga/contracts";
 
 import { router, publicProcedure, efeitoExternoProcedure } from "../trpc.js";
-import { acionarColagem } from "../acionar.js";
+import { acionarColagem, depsReverter, forcarLink } from "../acionar.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -363,10 +361,10 @@ export const campanhasRouter = router({
 
   // ── FORÇAR (Idempotency-Key obrigatório; só campanha) ───────────────────────
   // 03-api §1 Forçar: body { link|link_id, grupos_ids? }. Override por (produto×
-  // grupo), idempotente por idempotency_key. A montagem do `post` e a resolução
-  // do link→produtoCanonicoId exigem o pipeline producer (resolve+monta) que é
-  // runtime: WIRE-RUNTIME marca onde injetar. O domínio `forcar` cuida da reserva
-  // forçada + auditoria + bloqueio-por-original-em-voo.
+  // grupo), idempotente por idempotency_key. `forcarLink` (acionar.ts) resolve o
+  // link→produto (shopeeDaConta), carrega o snapshot, monta o `post` por grupo e
+  // chama o domínio `forcar` (reserva forçada + auditoria + bloqueio-por-original-
+  // em-voo). O relay deposita os pedidos forçados na fila.
   forcar: efeitoExternoProcedure
     .input(
       z.object({
@@ -376,62 +374,41 @@ export const campanhasRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      // WIRE-RUNTIME: resolver `link` → produtoCanonicoId via @divulga/shopee
-      // (getOrCreateProdutoCanonico) e montar o `post` por grupo via montarPost
-      // (precisa do CampanhaSnapshot + produto resolvido). O loop abaixo já está
-      // no formato do contrato; descomente a fiação quando o resolvedor de forçar
-      // estiver exposto pela frente CONTROLES/PRODUCER.
-      //
-      // for (const grupoId of grupos) {
-      //   const r = await forcar({ db: ctx.db }, {
-      //     contaId: ctx.contaId, campanhaId: input.id, linkCru: input.link,
-      //     produtoCanonicoId, grupoId, idempotencyKey: ctx.idempotencyKey,
-      //     quem: "operador", post, rateKey: grupoId, ...
-      //   });
-      //   ...
-      // }
-      throw new TRPCError({
-        code: "NOT_IMPLEMENTED",
-        message:
-          "forcar: pendente WIRE-RUNTIME (resolução link→produto + montagem do post). " +
-          "Idempotency-Key recebido: " +
-          ctx.idempotencyKey,
+      const r = await forcarLink({
+        contaId: ctx.contaId,
+        campanhaId: input.id,
+        linkCru: input.link,
+        gruposIds: input.gruposIds,
+        idempotencyKey: ctx.idempotencyKey,
+        quem: "operador",
       });
+      if (r.desfecho !== "resolvido") {
+        // link inválido (não é produto) ou resolução transitória indisponível.
+        throw new TRPCError({
+          code: r.desfecho === "link_invalido" ? "BAD_REQUEST" : "TIMEOUT",
+          message:
+            r.desfecho === "link_invalido"
+              ? "link não resolve em produto (forçar só vale p/ produto da campanha)"
+              : "resolução do produto indisponível agora — tente de novo",
+        });
+      }
+      return {
+        produtoCanonicoId: r.produtoCanonicoId,
+        forcados: r.forcados,
+        bloqueados: r.bloqueados,
+        itens: r.itens,
+      };
     }),
 
   // ── REVERTER (por batch_id; Idempotency-Key; idempotente por batch_id) ──────
   // batch_id = campanha_id. Domínio `reverter` junta cancel (não-despachado) +
-  // revoke (enviado) + revogar-ao-confirmar (em voo). Precisa de hooks de runtime
-  // (fila.cancelar, transportePorChip, jidDoGrupo): WIRE-RUNTIME stubs abaixo
-  // mantêm o contrato; relatório vazio até a fiação.
+  // revoke (enviado) + revogar-ao-confirmar (em voo). Os hooks vivos (fila.cancelar
+  // + transportePorChip) vêm da orquestração via `runtimeControlesDaConta` — no
+  // all-in-one (api+workers no mesmo processo) FUNCIONA de verdade.
   reverter: efeitoExternoProcedure
     .input(z.object({ batchId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      // WIRE-RUNTIME: estes 3 hooks vêm das frentes fila/transporte. Stubs
-      // conservadores (no-op) → todo pedido vira "nao_acionavel" até a fiação,
-      // sem efeito destrutivo. Trocar pelos hooks reais (criarFila / mapa
-      // chip→Transport / jid do grupo) liga o reverter de verdade.
-      const deps: ReverterDeps = {
-        db: ctx.db,
-        fila: {
-          // WIRE-RUNTIME: adaptar criarFila(...).cancelar (assinatura ContaId).
-          async cancelar(_contaId: string, _alvo: Cancelamento) {
-            return { cancelados: [], ignorados: [] };
-          },
-        },
-        // WIRE-RUNTIME: mapa chipId → Transport vivo (camada de transporte).
-        transportePorChip: () => null,
-        // WIRE-RUNTIME: lookup jid do grupo (Grupo.jid).
-        jidDoGrupo: async (grupoId: string) => {
-          const g = await withConta(
-            ctx.contaId,
-            (tx) => tx.grupo.findUnique({ where: { id: grupoId }, select: { jid: true } }),
-            ctx.db,
-          );
-          return g?.jid ?? null;
-        },
-        notif: ctx.notif,
-      };
+      const deps = depsReverter(ctx);
       const r = await reverterDominio(deps, ctx.contaId, input.batchId);
       return r;
     }),

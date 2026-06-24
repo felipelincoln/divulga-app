@@ -199,6 +199,72 @@ async function linkDoGrupo(
   }
 }
 
+/** Um post já montado p/ um grupo (sem reserva/pedido gravados). */
+export interface PostPreparado {
+  grupoId: string;
+  post: Pedido["post"];
+  templateVersion: number;
+  link: string;
+  rateKey: string;
+}
+
+export type PrepararResultado =
+  | { desfecho: "link_invalido" | "erro_transitorio" }
+  | {
+      desfecho: "resolvido";
+      produtoCanonicoId: string;
+      ciclo: bigint;
+      posts: PostPreparado[];
+    };
+
+/**
+ * PREPARA (sem gravar) os posts de um link p/ um subconjunto de grupos — reusa o
+ * MESMO resolve + geração de link (afiliado/genérico + wrapper de tracking) +
+ * montagem do `processarLink`, mas NÃO toca reserva/pedido/outbox. É o pré-passo
+ * que CONTROLES §1 (Forçar) precisa: resolver o link→produto e montar o `post`
+ * antes de delegar ao domínio `forcar` (que cuida da reserva forçada + auditoria).
+ *
+ * `gruposIds`, quando dado, restringe aos grupos pedidos QUE TAMBÉM são alvo
+ * elegíveis da campanha (interseção com o snapshot); ausente = todos os alvos.
+ */
+export async function prepararPostsCampanha(
+  deps: PipelineDeps,
+  e: ProcessarLinkEntrada,
+  gruposIds?: readonly string[],
+): Promise<PrepararResultado> {
+  const agora = (deps.now ?? (() => new Date()))();
+
+  const res = await resolver(deps, e.contaId, e.linkCru);
+  if (!res.ok) return { desfecho: res.desfecho };
+  const { produtoCanonicoId, produto } = res;
+
+  const alvo = e.campanha.grupos as readonly string[];
+  const grupos = gruposIds
+    ? alvo.filter((g) => gruposIds.includes(g))
+    : alvo;
+
+  const ciclo = cicloCooldown(agora.getTime(), e.campanha.cooldownDuracaoMs);
+  const posts: PostPreparado[] = [];
+
+  for (const grupoId of grupos) {
+    const idPedido = idPedidoCampanha({ contaId: e.contaId, produtoCanonicoId, grupoId, ciclo });
+    const link = await linkDoGrupo(deps, e, produtoCanonicoId, produto, grupoId);
+    const { post, templateVersion } = montarPost({
+      idPedido,
+      produto: paraMontagem(produto),
+      link,
+      template: e.campanha.template,
+      variaveis: e.campanha.variaveis,
+      cupom: e.campanha.cupom ?? null,
+      preview: e.campanha.preview,
+      modo: e.campanha.previewModo === "midia" ? "midia" : "card",
+    });
+    posts.push({ grupoId, post, templateVersion, link, rateKey: grupoId });
+  }
+
+  return { desfecho: "resolvido", produtoCanonicoId, ciclo, posts };
+}
+
 /**
  * §1 — processa 1 link: resolve, dedup por produto canônico (via reservas),
  * fan-out por grupo (reserva→monta→pedido+outbox). Idêntico p/ ingestão e

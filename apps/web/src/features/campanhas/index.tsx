@@ -1,9 +1,27 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Megaphone, Plus } from 'lucide-react'
+import {
+  AlertCircle,
+  Archive,
+  Megaphone,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -16,6 +34,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -41,19 +66,12 @@ import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
-
-// Status reais do backend (CampanhaStatus): rascunho | ativa | pausada |
-// arquivada. A lista nunca traz "arquivada" (filtrada no router), mas mapeamos
-// os 4 p/ robustez. dot = cor do indicador; label = rótulo PT-BR.
-const statusInfo: Record<string, { label: string; dot: string }> = {
-  ativa: { label: 'Ativa', dot: 'bg-green-500' },
-  pausada: { label: 'Pausada', dot: 'bg-amber-500' },
-  rascunho: { label: 'Rascunho', dot: 'bg-muted-foreground' },
-  arquivada: { label: 'Arquivada', dot: 'bg-muted-foreground' },
-}
+import { CampanhaDetalheSheet } from './campanha-detalhe'
+import { statusCampanhaInfo } from './status'
 
 function StatusBadge({ status }: { status: string }) {
-  const info = statusInfo[status] ?? { label: status, dot: 'bg-muted-foreground' }
+  const info =
+    statusCampanhaInfo[status] ?? { label: status, dot: 'bg-muted-foreground' }
   return (
     <Badge variant='secondary'>
       <span className={cn('me-1 size-2 rounded-full', info.dot)} />
@@ -307,6 +325,134 @@ function NovaCampanhaDialog() {
   )
 }
 
+// ── Linha da tabela + ações (abrir detalhe / pausar / retomar / arquivar) ──────
+function LinhaCampanha({
+  campanha,
+  onAbrir,
+}: {
+  campanha: { id: string; nome: string; status: string }
+  onAbrir: (id: string) => void
+}) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const [confirmarArquivar, setConfirmarArquivar] = useState(false)
+
+  function invalidate() {
+    void queryClient.invalidateQueries({
+      queryKey: trpc.campanhas.list.queryKey(),
+    })
+  }
+
+  const pausar = useMutation(
+    trpc.campanhas.pause.mutationOptions({
+      onSuccess: () => {
+        toast.success('Campanha pausada')
+        invalidate()
+      },
+      onError: (e) =>
+        toast.error(e instanceof Error ? e.message : 'Não foi possível pausar'),
+    })
+  )
+  const retomar = useMutation(
+    trpc.campanhas.resume.mutationOptions({
+      onSuccess: () => {
+        toast.success('Campanha retomada')
+        invalidate()
+      },
+      onError: (e) =>
+        toast.error(
+          e instanceof Error ? e.message : 'Não foi possível retomar'
+        ),
+    })
+  )
+  const arquivar = useMutation(
+    trpc.campanhas.archive.mutationOptions({
+      onSuccess: () => {
+        toast.success('Campanha arquivada')
+        invalidate()
+      },
+      onError: (e) =>
+        toast.error(
+          e instanceof Error ? e.message : 'Não foi possível arquivar'
+        ),
+    })
+  )
+
+  const ativa = campanha.status === 'ativa'
+
+  return (
+    <>
+      <TableRow
+        className='cursor-pointer'
+        onClick={() => onAbrir(campanha.id)}
+      >
+        <TableCell>
+          <div className='font-medium'>{campanha.nome}</div>
+        </TableCell>
+        <TableCell>
+          <StatusBadge status={campanha.status} />
+        </TableCell>
+        <TableCell className='text-end' onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant='ghost' size='icon' className='size-8'>
+                <MoreHorizontal />
+                <span className='sr-only'>Ações</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end'>
+              {ativa ? (
+                <DropdownMenuItem
+                  onClick={() => pausar.mutate({ id: campanha.id })}
+                >
+                  <Pause />
+                  Pausar
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem
+                  disabled={campanha.status === 'arquivada'}
+                  onClick={() => retomar.mutate({ id: campanha.id })}
+                >
+                  <Play />
+                  Retomar
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant='destructive'
+                onClick={() => setConfirmarArquivar(true)}
+              >
+                <Archive />
+                Arquivar
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </TableCell>
+      </TableRow>
+
+      <AlertDialog open={confirmarArquivar} onOpenChange={setConfirmarArquivar}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Arquivar campanha?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A campanha “{campanha.nome}” deixa de aparecer na lista. Os envios
+              já feitos não são afetados. Esta ação não exclui os dados.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => arquivar.mutate({ id: campanha.id })}
+            >
+              Arquivar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 export function Campanhas() {
   // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
   // `useTRPC()` devolve proxies de queryOptions tipados pelo AppRouter; passe o
@@ -317,6 +463,15 @@ export function Campanhas() {
     trpc.campanhas.list.queryOptions({})
   )
   const items = data?.items ?? []
+
+  // Detalhe abre num Sheet (mantém o routeTree intacto — sem rota nova).
+  const [detalheId, setDetalheId] = useState<string | null>(null)
+  const [detalheAberto, setDetalheAberto] = useState(false)
+
+  function abrirDetalhe(id: string) {
+    setDetalheId(id)
+    setDetalheAberto(true)
+  }
 
   return (
     <>
@@ -351,9 +506,11 @@ export function Campanhas() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Produto</TableHead>
+                  <TableHead>Campanha</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className='text-end'>Grupos</TableHead>
+                  <TableHead className='w-12 text-end'>
+                    <span className='sr-only'>Ações</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -393,19 +550,11 @@ export function Campanhas() {
                 ) : (
                   // ── DADOS REAIS ────────────────────────────────────────────
                   items.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>
-                        <div className='font-medium'>{c.nome}</div>
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={c.status} />
-                      </TableCell>
-                      {/* WIRE: campanhas.list não traz a contagem de grupos-alvo
-                          (sem _count). Quando o router expor o total, mapear aqui. */}
-                      <TableCell className='text-end tabular-nums text-muted-foreground'>
-                        —
-                      </TableCell>
-                    </TableRow>
+                    <LinhaCampanha
+                      key={c.id}
+                      campanha={{ id: c.id, nome: c.nome, status: c.status }}
+                      onAbrir={abrirDetalhe}
+                    />
                   ))
                 )}
               </TableBody>
@@ -413,6 +562,12 @@ export function Campanhas() {
           </div>
         )}
       </Main>
+
+      <CampanhaDetalheSheet
+        campanhaId={detalheId}
+        open={detalheAberto}
+        onOpenChange={setDetalheAberto}
+      />
     </>
   )
 }

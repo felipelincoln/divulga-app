@@ -38,6 +38,10 @@ import {
   shopeeDaConta,
 } from "./shopee-conta.js";
 import {
+  limparRuntimeControles,
+  publicarRuntimeControles,
+} from "./controles-runtime.js";
+import {
   decrypt,
   decryptChipAuth,
   encryptChipAuth,
@@ -76,6 +80,7 @@ import {
   carregarCampanhaPorGrupoEntrada,
   revogarAoConfirmar,
   contabilizarTerminalCampanha,
+  contabilizarTerminalDisparo,
   resolverReservaTerminal,
   persistirRecibos,
   reconciliarComissao,
@@ -101,6 +106,15 @@ export {
   type ChavesContaDecifradas,
   type EstadoChaveConta,
 } from "./shopee-conta.js";
+
+// Ponte de runtime dos CONTROLES (reverter): handles vivos (Fila + registry) que
+// a borda da api alcança no all-in-one. (C11/C12)
+export {
+  publicarRuntimeControles,
+  limparRuntimeControles,
+  runtimeControlesDaConta,
+  type RuntimeControles,
+} from "./controles-runtime.js";
 
 const LEASE_TTL_MS = 30_000;
 const LEASE_RAIA_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
@@ -954,7 +968,15 @@ async function resolverEpublicarDisparo(
     select: { grupoId: true },
   });
   if (!pedido) return;
+  // (a) publica o terminal por-grupo no SSE (a web agrega N/M ao vivo).
   pub.disparoTerminal(f.batch_id as string, pedido.grupoId, f.estado);
+  // (b) A4 — AGREGA e FECHA o lote: recomputa o `disparo.statusAgregado` a partir
+  //     dos pedidos do batch e fixa ✅/⚠️/❌ quando TODOS terminam (irmão da
+  //     campanha). Sem isto o disparo ficava `enviando` p/ sempre. Idempotente.
+  await contabilizarTerminalDisparo(
+    { db: prisma },
+    { contaId: f.conta_id as string, disparoId: f.batch_id as string },
+  );
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1157,6 +1179,10 @@ export async function iniciarOrquestracao(opts: {
     fila,
   });
 
+  // C11/C12 — PUBLICA os handles vivos (Fila real + registry de chips) p/ a borda
+  // da api alcançar no all-in-one (reverter: cancelar pendentes + revoke enviados).
+  publicarRuntimeControles(contaId, fila, sup.registry);
+
   // A6 — adaptador de REAÇÃO compartilhado: linkStatusId → (messageId,key,jid de
   // entrada) → react ✅/⚠️/❌ pelo transporte de QUALQUER chip vivo no grupo de
   // entrada (todos veem o mesmo grupo). Best-effort: nunca propaga throw.
@@ -1223,6 +1249,7 @@ export async function iniciarOrquestracao(opts: {
     fila,
     parar: async () => {
       // ordem inversa do boot.
+      limparRuntimeControles(contaId); // C11 — handles vivos saem do registro.
       await sup.parar();
       pararComissao.parar();
       pararHealthShopee.parar();

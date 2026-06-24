@@ -19,7 +19,8 @@
 
 export { idPedidoCampanha, idPedidoDisparo, cicloCooldown } from "./ids.js";
 
-export { processarLink, pedidoRow } from "./pipeline.js";
+export { processarLink, pedidoRow, prepararPostsCampanha } from "./pipeline.js";
+export type { PostPreparado, PrepararResultado } from "./pipeline.js";
 
 export { criarWrapperPort } from "./wrapper-port.js";
 export type { WrapperPortDeps } from "./wrapper-port.js";
@@ -37,6 +38,15 @@ export {
   resolverReservaTerminal,
 } from "./campanha-terminal.js";
 export type { CampanhaTerminalDeps } from "./campanha-terminal.js";
+
+export {
+  contabilizarTerminalDisparo,
+  decidirStatusDisparo,
+} from "./disparo-terminal.js";
+export type {
+  DisparoTerminalDeps,
+  DisparoStatusAgregado,
+} from "./disparo-terminal.js";
 
 export { persistirRecibos } from "./recibos.js";
 export type { RecibosDeps } from "./recibos.js";

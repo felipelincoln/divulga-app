@@ -27,11 +27,9 @@ import {
   reverter as reverterDominio,
   DisparoInvalidoError,
 } from "@divulga/domain";
-import type { ReverterDeps } from "@divulga/domain";
-import type { Cancelamento } from "@divulga/contracts";
 
 import { router, publicProcedure, efeitoExternoProcedure } from "../trpc.js";
-import { acionarDisparoRapido, depsPadrao } from "../acionar.js";
+import { acionarDisparoRapido, depsPadrao, depsReverter } from "../acionar.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -187,35 +185,13 @@ export const disparoRouter = router({
 
   // ── REVERTER (batch_id = disparo_id; Idempotency-Key; idempotente p/ batch) ──
   // Mesmo contrato de campanhas.reverter. Forçar NÃO se aplica ao disparo rápido.
-  // WIRE-RUNTIME: os 3 hooks (fila.cancelar / transportePorChip / jidDoGrupo)
-  // vêm das frentes fila/transporte; stubs conservadores (no-op) mantêm o
-  // contrato sem efeito destrutivo até a fiação real.
+  // Hooks vivos (fila.cancelar + transportePorChip) vêm da orquestração via
+  // `runtimeControlesDaConta` (all-in-one): cancela pendentes E revoga enviados.
   reverter: efeitoExternoProcedure
     .input(z.object({ disparoId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const deps: ReverterDeps = {
-        db: ctx.db,
-        fila: {
-          // WIRE-RUNTIME: adaptar criarFila(...).cancelar (assinatura ContaId).
-          async cancelar(_contaId: string, _alvo: Cancelamento) {
-            return { cancelados: [], ignorados: [] };
-          },
-        },
-        // WIRE-RUNTIME: mapa chipId → Transport vivo (camada de transporte).
-        transportePorChip: () => null,
-        // WIRE-RUNTIME: lookup jid do grupo (Grupo.jid).
-        jidDoGrupo: async (grupoId: string) => {
-          const g = await withConta(
-            ctx.contaId,
-            (tx) => tx.grupo.findUnique({ where: { id: grupoId }, select: { jid: true } }),
-            ctx.db,
-          );
-          return g?.jid ?? null;
-        },
-        notif: ctx.notif,
-      };
       // batch_id = disparo_id.
-      const r = await reverterDominio(deps, ctx.contaId, input.disparoId);
+      const r = await reverterDominio(depsReverter(ctx), ctx.contaId, input.disparoId);
       return r;
     }),
 });
