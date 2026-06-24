@@ -288,11 +288,10 @@ async function pipelineDepsDaConta(contaId: string): Promise<PipelineDeps> {
     db: prisma,
     notif: criarNotifPort(contaId),
     // CLICK-TRACKING: embrulha o link real do produto no redirect_wrapper → o
-    // link do post vira a URL curta `/r/:batch/:grupo/:token` (get-or-create
-    // idempotente por campanha×grupo, dentro de withConta/RLS).
+    // link do post vira a URL curta `/r/:slug` (slug curto inadivinhável =
+    // chave; get-or-create idempotente por campanha×grupo, dentro de withConta/RLS).
     wrapper: criarWrapperPort({
       db: prisma,
-      segredoToken: process.env.REDIRECT_TOKEN_SECRET!,
       baseUrl: process.env.REDIRECT_BASE_URL!,
     }),
   };

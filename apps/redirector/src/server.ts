@@ -55,7 +55,6 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
   const produtoDeps: CliqueProdutoDeps = {
     wrappers: wrapperAdapter(),
     cliques: cliqueAdapter(),
-    segredoToken,
     ...opts.produtoDeps,
   };
 
@@ -64,15 +63,14 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
   // Liveness — alto RPS, sem I/O.
   app.get("/health", async () => ({ ok: true }));
 
-  // ─── /r/:batch_id/:grupo_id/:token — clique de PRODUTO ───
-  app.get<{ Params: { batch_id: string; grupo_id: string; token: string } }>(
-    "/r/:batch_id/:grupo_id/:token",
+  // ─── /r/:slug — clique de PRODUTO ───
+  // O slug curto (= id do wrapper) é a chave inadivinhável; sem wrapper → 404.
+  app.get<{ Params: { slug: string } }>(
+    "/r/:slug",
     async (req, reply) => {
-      const { batch_id, grupo_id, token } = req.params;
+      const { slug } = req.params;
       const r = await registrarCliqueProduto(produtoDeps, {
-        batchId: batch_id,
-        grupoId: grupo_id,
-        token,
+        slug,
         uaHash: hashPseudonimo(salHash, req.headers["user-agent"]),
         ipHash: hashPseudonimo(salHash, req.ip),
       });

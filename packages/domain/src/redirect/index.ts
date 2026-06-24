@@ -15,14 +15,13 @@ export {
 
 export {
   obterOuCriarWrapper,
+  gerarSlugCurto,
   type WrapperRepoDeps,
   type WrapperStore,
   type WrapperRow,
   type WrapperPublico,
   type GerarSlug,
 } from "./wrapper-repo.js";
-
-export { tokenWrapper, verificarToken } from "./token.js";
 
 export {
   type WrapperPort,

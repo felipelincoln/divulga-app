@@ -15,9 +15,12 @@ import { Roteador, type LeitorConviteTransporte } from "@divulga/domain";
 
 export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
   return {
-    async resolver(batchId, grupoId) {
+    async resolver(slug) {
+      // Resolução PÚBLICA pelo slug (= id, PK). Prisma cru (sem withConta): o
+      // clicante não traz conta e o slug é global/inadivinhável — seguindo o
+      // mesmo padrão de resolverContaDoLink. A conta sai do próprio wrapper.
       const w = await db.redirectWrapper.findUnique({
-        where: { batchId_grupoId: { batchId, grupoId } },
+        where: { id: slug },
         select: { contaId: true, batchId: true, grupoId: true, destino: true },
       });
       return w ?? null;

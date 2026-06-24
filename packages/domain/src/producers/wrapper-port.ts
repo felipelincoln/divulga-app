@@ -2,9 +2,9 @@
 // redirect_wrapper no Prisma (get-or-create idempotente por campanha×grupo).
 //
 // O pipeline (linkDoGrupo) chama `deps.wrapper({contaId, batchId, grupoId,
-// destino})` p/ trocar o link REAL do produto pela URL curta `/r/:batch/:grupo/
-// :token`. Aqui materializamos essa porta sobre `obterOuCriarWrapper` (lógica
-// pura do módulo redirect) + um WrapperStore Prisma.
+// destino})` p/ trocar o link REAL do produto pela URL curta `/r/:slug` (UM
+// segmento = o id/slug curto do wrapper). Aqui materializamos essa porta sobre
+// `obterOuCriarWrapper` (lógica pura do módulo redirect) + um WrapperStore Prisma.
 //
 // O store roda DENTRO de withConta(contaId) — a RLS exige `app.conta_id` no
 // INSERT (o redirect_wrapper tem policy por conta). buscar/inserir compartilham
@@ -12,23 +12,20 @@
 // (batch_id, grupo_id) DO NOTHING e relê o existente (idempotente sob corrida e
 // sob replay — o link já postado é estável).
 
-import { randomUUID } from "node:crypto";
-
-import { withConta, type PrismaClient } from "@divulga/db";
 import {
   obterOuCriarWrapper,
+  gerarSlugCurto,
   type WrapperRow,
   type WrapperStore,
 } from "../redirect/wrapper-repo.js";
+import { withConta, type PrismaClient } from "@divulga/db";
 import type { WrapperPort } from "./tipos.js";
 
 export interface WrapperPortDeps {
   db: PrismaClient;
-  /** Segredo HMAC do token anti-forja (= REDIRECT_TOKEN_SECRET do redirector). */
-  segredoToken: string;
   /** Base pública do redirector (ex. https://r.divulga.app). Sem barra final. */
   baseUrl: string;
-  /** Gera o slug curto (PK) do wrapper. Default = randomUUID. */
+  /** Gera o slug curto (PK = identificador público na rota). Default = base62 9-11ch. */
   gerarSlug?: () => string;
 }
 
@@ -86,12 +83,11 @@ function prismaWrapperStore(
  * real do produto) e reusando-o depois.
  */
 export function criarWrapperPort(deps: WrapperPortDeps): WrapperPort {
-  const gerarSlug = deps.gerarSlug ?? randomUUID;
+  const gerarSlug = deps.gerarSlug ?? gerarSlugCurto;
   return async (p) => {
     const { url } = await obterOuCriarWrapper(
       {
         store: prismaWrapperStore(deps.db, p.contaId),
-        segredoToken: deps.segredoToken,
         baseUrl: deps.baseUrl,
         gerarSlug,
       },

@@ -56,8 +56,8 @@ export interface ConviteLinkResolvido {
 // ─── Portas (implementadas na borda contra o banco; fakes nos testes) ───
 
 export interface WrapperPort {
-  /** Resolve o wrapper pelo par (batch_id, grupo_id). null → 404. */
-  resolver(batchId: string, grupoId: string): Promise<WrapperResolvido | null>;
+  /** Resolve o wrapper pelo slug (= id, o segmento da rota /r/:slug). null → 404. */
+  resolver(slug: string): Promise<WrapperResolvido | null>;
 }
 
 export interface CliquePort {

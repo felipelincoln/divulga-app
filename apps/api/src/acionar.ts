@@ -48,10 +48,9 @@ export function carregarCampanhaSnapshot(
  * fiação do worker (pipelineDepsDaConta) p/ que colagem/disparo embrulhem igual.
  */
 function wrapperDoEnv() {
-  const segredoToken = process.env.REDIRECT_TOKEN_SECRET;
   const baseUrl = process.env.REDIRECT_BASE_URL;
-  if (!segredoToken || !baseUrl) return undefined;
-  return criarWrapperPort({ db: prisma, segredoToken, baseUrl });
+  if (!baseUrl) return undefined;
+  return criarWrapperPort({ db: prisma, baseUrl });
 }
 
 /** Deps default dos producers — Shopee REAL (construído do ambiente). */

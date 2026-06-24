@@ -1,23 +1,23 @@
 // REDIRECT — testes do get-or-create do redirect_wrapper. PUROS (store em memória).
 //
 // Cobertura:
-//  - cria 1 wrapper na 1ª chamada e devolve URL /r/:batch/:grupo/:token assinada
+//  - cria 1 wrapper na 1ª chamada e devolve URL curta /r/:slug (slug = id)
 //  - get-or-create: 2ª chamada do mesmo par NÃO recria (1 só wrapper, mesmo id)
 //  - destino é o link real persistido; a 2ª chamada mantém o destino original
-//  - a URL embute o token determinístico (verificável pelo segredo)
+//  - a URL é UM segmento = o slug/id (sem token HMAC no caminho)
 //  - pares distintos → wrappers distintos
+//  - gerarSlugCurto: base62 inadivinhável, curto, sem colisão em massa
 
 import { describe, expect, it } from "vitest";
 
 import {
   obterOuCriarWrapper,
+  gerarSlugCurto,
   type WrapperRepoDeps,
   type WrapperRow,
   type WrapperStore,
 } from "./wrapper-repo.js";
-import { verificarToken } from "./token.js";
 
-const SEGREDO = "segredo-de-teste-32-bytes-aaaaaa";
 const BASE = "https://r.divulga.app";
 const CONTA = "conta-1";
 
@@ -47,7 +47,6 @@ function deps(store: WrapperStore): WrapperRepoDeps {
   let n = 0;
   return {
     store,
-    segredoToken: SEGREDO,
     baseUrl: BASE,
     gerarSlug: () => `slug-${++n}`,
   };
@@ -61,28 +60,15 @@ const p = {
 };
 
 describe("obterOuCriarWrapper", () => {
-  it("cria o wrapper e devolve URL /r/:batch/:grupo/:token assinada", async () => {
+  it("cria o wrapper e devolve URL curta /r/:slug (slug = id)", async () => {
     const store = memStore();
     const w = await obterOuCriarWrapper(deps(store), p);
 
     expect(store.rows).toHaveLength(1);
     expect(w.id).toBe("slug-1");
     expect(w.destino).toBe(p.destino);
-    expect(w.url).toMatch(/^https:\/\/r\.divulga\.app\/r\/batch-1\/grupo-1\/[0-9a-f]{32}$/);
-  });
-
-  it("URL embute token verificável pelo segredo", async () => {
-    const store = memStore();
-    const w = await obterOuCriarWrapper(deps(store), p);
-    const token = w.url.split("/").pop()!;
-    expect(
-      verificarToken(SEGREDO, {
-        contaId: CONTA,
-        batchId: p.batchId,
-        grupoId: p.grupoId,
-        token,
-      }),
-    ).toBe(true);
+    // UM segmento = o slug; sem batch/grupo/token no caminho.
+    expect(w.url).toBe("https://r.divulga.app/r/slug-1");
   });
 
   it("get-or-create: 2ª chamada do mesmo par NÃO recria (1 wrapper, mesmo id)", async () => {
@@ -107,5 +93,20 @@ describe("obterOuCriarWrapper", () => {
     expect(store.rows).toHaveLength(2);
     expect(a.id).not.toBe(b.id);
     expect(a.url).not.toBe(b.url);
+  });
+});
+
+describe("gerarSlugCurto", () => {
+  it("gera slug curto base62 (~9-11 chars), inadivinhável", () => {
+    const s = gerarSlugCurto();
+    expect(s).toMatch(/^[0-9A-Za-z]+$/);
+    expect(s.length).toBeGreaterThanOrEqual(8);
+    expect(s.length).toBeLessThanOrEqual(11);
+  });
+
+  it("sem colisão em massa (10k slugs únicos)", () => {
+    const set = new Set<string>();
+    for (let i = 0; i < 10_000; i++) set.add(gerarSlugCurto());
+    expect(set.size).toBe(10_000);
   });
 });

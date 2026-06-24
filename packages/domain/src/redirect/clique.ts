@@ -3,12 +3,14 @@
 // Dois caminhos, ambos APPEND-ONLY (cada tap = 1 evento; nunca dedup/update —
 // o evento é um sinal cru pras métricas, que agregam depois):
 //
-//   /r/:batch_id/:grupo_id/:token  → clique de PRODUTO  → 302 pro link real
+//   /r/:slug                       → clique de PRODUTO  → 302 pro link real
 //   /c/:convite_link/:origem       → clique de CAPTAÇÃO → 302 pro convite do grupo
 //
-// Ordem do clique de produto: valida token (forja → 404) → resolve wrapper
-// (inexistente → 404) → grava evento → 302. O evento é gravado ANTES do 302 e
-// independe do redirect dar certo (engajamento é o sinal; o destino é só UX).
+// Ordem do clique de produto: resolve wrapper pelo SLUG (inexistente → 404) →
+// grava evento → 302. O slug é um token curto aleatório (inadivinhável): ele
+// É a chave anti-forja — sem wrapper p/ o slug, é 404 (não há mais HMAC no
+// caminho). O evento é gravado ANTES do 302 e independe do redirect dar certo
+// (engajamento é o sinal; o destino é só UX).
 
 import {
   type CliquePort,
@@ -16,47 +18,34 @@ import {
   type Resultado,
   type WrapperPort,
 } from "./tipos.js";
-import { verificarToken } from "./token.js";
 
 export interface CliqueProdutoDeps {
   wrappers: WrapperPort;
   cliques: CliquePort;
-  /** Segredo HMAC do token anti-forja (env na borda). */
-  segredoToken: string;
   now?: () => Date;
 }
 
 export interface CliqueProdutoParams {
-  batchId: string;
-  grupoId: string;
-  token: string;
+  /** Slug curto da rota /r/:slug (= id do wrapper). Chave inadivinhável. */
+  slug: string;
   uaHash?: string | null;
   ipHash?: string | null;
 }
 
 /**
- * Handler do clique de PRODUTO. Valida o token (anti-forja), resolve o wrapper,
- * grava o clique_evento (append-only) e devolve o 302 pro link real.
+ * Handler do clique de PRODUTO. Resolve o wrapper pelo SLUG, grava o
+ * clique_evento (append-only) e devolve o 302 pro link real. A atribuição do
+ * clique usa o par (batch_id, grupo_id) do PRÓPRIO wrapper resolvido.
  *
- * 404 (nao_encontrado) quando: token inválido/forjado OU par sem wrapper.
+ * 404 (nao_encontrado) quando: slug sem wrapper (slug inadivinhável = anti-forja).
  */
 export async function registrarCliqueProduto(
   deps: CliqueProdutoDeps,
   params: CliqueProdutoParams,
 ): Promise<Resultado> {
-  const wrapper = await deps.wrappers.resolver(params.batchId, params.grupoId);
-  // Sem wrapper → não há conta_id confiável p/ validar o token; trata como 404.
-  // (A validação do token usa o conta_id do wrapper resolvido — o par no caminho
-  //  só é "verdadeiro" se existir um wrapper que o emitiu.)
+  const wrapper = await deps.wrappers.resolver(params.slug);
+  // Sem wrapper p/ o slug → 404. O slug é inadivinhável: não existir = forja/lixo.
   if (!wrapper) return { tipo: "nao_encontrado" };
-
-  const tokenOk = verificarToken(deps.segredoToken, {
-    contaId: wrapper.contaId,
-    batchId: params.batchId,
-    grupoId: params.grupoId,
-    token: params.token,
-  });
-  if (!tokenOk) return { tipo: "nao_encontrado" };
 
   const ts = (deps.now ?? (() => new Date()))();
   await deps.cliques.gravarProduto({
