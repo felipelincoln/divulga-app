@@ -16,7 +16,7 @@ import {
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
 const appearanceFormSchema = z.object({
-  theme: z.enum(['system', 'light', 'dark']),
+  theme: z.enum(['light', 'dark']),
 })
 
 type AppearanceFormValues = z.infer<typeof appearanceFormSchema>
@@ -26,7 +26,7 @@ export function AppearanceForm() {
 
   // This can come from your database or API.
   const defaultValues: Partial<AppearanceFormValues> = {
-    theme: theme as 'system' | 'light' | 'dark',
+    theme: theme as 'light' | 'dark',
   }
 
   const form = useForm<AppearanceFormValues>({
@@ -49,49 +49,13 @@ export function AppearanceForm() {
           render={({ field }) => (
             <FormItem>
               <FormLabel>Tema</FormLabel>
-              <FormDescription>
-                Selecione o tema do painel.
-              </FormDescription>
+              <FormDescription>Selecione o tema do painel.</FormDescription>
               <FormMessage />
               <RadioGroup
                 onValueChange={field.onChange}
                 defaultValue={field.value}
-                className='grid max-w-md grid-cols-3 gap-8 pt-2'
+                className='grid max-w-md grid-cols-2 gap-8 pt-2'
               >
-                <FormItem>
-                  <FormLabel className='[&:has([data-state=checked])>div]:border-primary'>
-                    <FormControl>
-                      <RadioGroupItem value='system' className='sr-only' />
-                    </FormControl>
-                    <div className='items-center rounded-md border-2 border-muted p-1 hover:border-accent'>
-                      <div className='flex space-y-0 overflow-hidden rounded-sm'>
-                        <div className='w-1/2 space-y-2 bg-[#ecedef] p-2'>
-                          <div className='space-y-2 rounded-md bg-white p-2 shadow-xs'>
-                            <div className='h-2 w-10 rounded-lg bg-[#ecedef]' />
-                            <div className='h-2 w-12 rounded-lg bg-[#ecedef]' />
-                          </div>
-                          <div className='flex items-center space-x-2 rounded-md bg-white p-2 shadow-xs'>
-                            <div className='h-4 w-4 rounded-full bg-[#ecedef]' />
-                            <div className='h-2 w-12 rounded-lg bg-[#ecedef]' />
-                          </div>
-                        </div>
-                        <div className='w-1/2 space-y-2 bg-slate-950 p-2'>
-                          <div className='space-y-2 rounded-md bg-slate-800 p-2 shadow-xs'>
-                            <div className='h-2 w-10 rounded-lg bg-slate-400' />
-                            <div className='h-2 w-12 rounded-lg bg-slate-400' />
-                          </div>
-                          <div className='flex items-center space-x-2 rounded-md bg-slate-800 p-2 shadow-xs'>
-                            <div className='h-4 w-4 rounded-full bg-slate-400' />
-                            <div className='h-2 w-12 rounded-lg bg-slate-400' />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <span className='block w-full p-2 text-center font-normal'>
-                      Sistema
-                    </span>
-                  </FormLabel>
-                </FormItem>
                 <FormItem>
                   <FormLabel className='[&:has([data-state=checked])>div]:border-primary'>
                     <FormControl>
