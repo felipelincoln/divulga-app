@@ -27,12 +27,13 @@ import {
   type TransporteEtiquetado,
 } from "@divulga/transport";
 import {
-  comporThumbnail,
+  comporHero,
   criarShopeeDoEnv,
   lerSubidCampanhaMapa,
   parsearRefImagem,
   sondarChavesConta,
   transporteFetch,
+  type HeroComposto,
 } from "@divulga/shopee";
 import {
   chavesContaDecifradas,
@@ -298,12 +299,13 @@ async function pipelineDepsDaConta(contaId: string): Promise<PipelineDeps> {
 }
 
 /**
- * Resolve a thumbnail do card ANTES do envio e a anexa em `content.previa
- * .thumbnailJpeg` (Buffer pronto que o transporte burro repassa como
- * `jpegThumbnail`). Compõe pela imagem segura (`previa.imagem`, ref opaca) via
- * `comporThumbnail` (fetch anti-SSRF + sharp). MEMOIZA por (url,mode,bg) — o
- * MESMO produto fanado p/ N grupos compõe 1× só. Falha (fetch/sharp) → LOGA e
- * segue SEM imagem (nunca bloqueia o envio).
+ * Resolve o HERO do card ANTES do envio e o anexa em `content.previa.hero`
+ * (imagem CHEIA + thumb 192px + dimensões). O transporte FAZ UPLOAD da imagem
+ * cheia (waUploadToServer) e monta o `highQualityThumbnail` do WAUrlInfo →
+ * HERO GRANDE do WhatsApp. Compõe pela imagem segura (`previa.imagem`, ref
+ * opaca) via `comporHero` (fetch anti-SSRF + sharp). MEMOIZA por (url,mode,bg) —
+ * o MESMO produto fanado p/ N grupos compõe 1× só. Falha (fetch/sharp) → LOGA e
+ * segue SEM hero (fallback: preview pequeno/nada; nunca bloqueia o envio).
  *
  * Envolve o `send` do transporte na borda (worker), mantendo o objeto/typo
  * `BaileysTransport` intacto — o domínio (ChipRunner) continua chamando `send`
@@ -313,28 +315,39 @@ function ligarResolucaoThumbnail(
   transport: { send: BaileysTransporteSend },
   chipId: string,
 ): void {
-  // Cache por (url,mode,bg) → Promise<Buffer|null>: dedup do fan-out do mesmo
-  // produto (N grupos) e dos reenvios determinísticos.
-  const memo = new Map<string, Promise<Buffer | null>>();
+  // Cache por (url,mode,bg) → Promise<HeroComposto|null>: dedup do fan-out do
+  // mesmo produto (N grupos) e dos reenvios determinísticos.
+  const memo = new Map<string, Promise<HeroComposto | null>>();
   const sendOriginal = transport.send.bind(transport);
 
   transport.send = async (jid: Jid, content: SendContent, messageId: MessageId) => {
     const ref = content.previa?.imagem;
-    if (ref && !content.previa?.thumbnailJpeg) {
+    if (ref && !content.previa?.hero) {
       const { url, mode, bg } = parsearRefImagem(ref);
       const chave = `${url}|${mode}|${bg}`;
       let p = memo.get(chave);
       if (!p) {
-        p = comporThumbnail(url, mode, bg).catch((e) => {
-          console.warn(`[${APP_NAME}] thumbnail chip ${chipId} (${url})`, e);
+        p = comporHero(url, mode, bg).catch((e) => {
+          console.warn(`[${APP_NAME}] hero chip ${chipId} (${url})`, e);
           return null;
         });
         memo.set(chave, p);
       }
-      const thumb = await p;
-      if (thumb) {
+      const hero = await p;
+      if (hero) {
         // Anexa sem mutar o post persistido: spread raso da prévia.
-        content = { ...content, previa: { ...content.previa, thumbnailJpeg: thumb } };
+        content = {
+          ...content,
+          previa: {
+            ...content.previa,
+            hero: {
+              imagem: hero.image,
+              thumb: hero.thumb,
+              largura: hero.width,
+              altura: hero.height,
+            },
+          },
+        };
       }
     }
     return sendOriginal(jid, content, messageId);

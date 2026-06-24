@@ -51,22 +51,35 @@ function hexParaRgb(hex: string): { r: number; g: number; b: number } {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
+/** Resultado da composição do HERO: imagem CHEIA + thumb 192px + dimensões. */
+export interface HeroComposto {
+  /** Imagem CHEIA (paisagem 1200×630 ou original ≤1080) — JPEG. É a que sobe. */
+  readonly image: Buffer;
+  /** Thumb pequena (192px de largura) — JPEG, p/ o `jpegThumbnail` do card. */
+  readonly thumb: Buffer;
+  /** Largura da imagem cheia (sharp.metadata) — vai no `imageMessage.width`. */
+  readonly width: number;
+  /** Altura da imagem cheia (sharp.metadata) — vai no `imageMessage.height`. */
+  readonly height: number;
+}
+
 /**
- * Compõe a thumbnail do card a partir da imagem segura:
- *  - baixa os bytes da imagem pelo fetch anti-SSRF que já existe (rede.ts);
+ * Compõe o HERO do card a partir da imagem segura — replica o `composeHero` do
+ * divulgador legado (server/src/wa/thumbnail.ts). Devolve a imagem CHEIA (a que
+ * o transporte FAZ UPLOAD p/ disparar o hero GRANDE do WhatsApp), a thumb 192px
+ * (preview leve) e as dimensões (sharp.metadata) — ou `null` se o fetch/sharp
+ * falhar (o caller segue SEM hero, nunca bloqueia o envio).
+ *
+ *  - baixa os bytes pelo fetch anti-SSRF que já existe (rede.ts);
  *  - "original": a imagem nativa normalizada a ≤1080px de largura;
  *  - "paisagem": o produto 1:1 (630×630, contain sobre `bg`) centrado num
- *    canvas 1200×630 da cor `bg` — razão paisagem dispara o hero do WhatsApp;
- *  - SEMPRE re-encoda numa thumb pequena (192px de largura, JPEG) p/ o card.
- *
- * Devolve o Buffer da thumb final, ou `null` se o fetch/sharp falhar (o caller
- * decide seguir sem imagem — nunca bloquear o envio).
+ *    canvas 1200×630 da cor `bg` — razão paisagem dispara o hero do WhatsApp.
  */
-export async function comporThumbnail(
+export async function comporHero(
   imagemSeguraUrl: string,
   mode: ModoThumbnail,
   bg: string,
-): Promise<Buffer | null> {
+): Promise<HeroComposto | null> {
   try {
     // REUSE do fetch anti-SSRF (host+IP+bytes+dimensão) — devolve JPEG re-encodado.
     const segura = await buscarThumbnailReal(imagemSeguraUrl);
@@ -84,10 +97,26 @@ export async function comporThumbnail(
         .toBuffer();
     }
 
-    // Thumb final pequena (192px) — é o que o `jpegThumbnail` do card carrega.
-    return await sharp(image).resize({ width: 192 }).jpeg().toBuffer();
+    const thumb = await sharp(image).resize({ width: 192 }).jpeg().toBuffer();
+    const meta = await sharp(image).metadata();
+    return { image, thumb, width: meta.width ?? 1200, height: meta.height ?? 630 };
   } catch {
-    // fetch/sharp falhou → null: o caller loga e segue SEM imagem (nunca bloqueia).
+    // fetch/sharp falhou → null: o caller loga e segue SEM hero (nunca bloqueia).
     return null;
   }
+}
+
+/**
+ * Compõe SÓ a thumbnail pequena (192px) do card a partir da imagem segura.
+ * Reusa `comporHero` (mesma composição) e devolve só a `thumb` — mantido p/
+ * compat com o caminho legado de `jpegThumbnail` (preview PEQUENO). O caminho
+ * principal hoje é o HERO grande (`comporHero` + upload no transporte).
+ */
+export async function comporThumbnail(
+  imagemSeguraUrl: string,
+  mode: ModoThumbnail,
+  bg: string,
+): Promise<Buffer | null> {
+  const hero = await comporHero(imagemSeguraUrl, mode, bg);
+  return hero ? hero.thumb : null;
 }

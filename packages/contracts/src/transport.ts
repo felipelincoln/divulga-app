@@ -88,8 +88,28 @@ export const sendContentSchema = postSchema;
 // `jpegThumbnail` do card. (frente RUNTIME — imagem no preview)
 export type SendContent = Omit<Post, "previa"> & {
   previa?: PostPrevia & {
-    /** Thumbnail 192px JÁ composta (worker), pronta p/ o jpegThumbnail do card. */
+    /**
+     * Thumbnail 192px JÁ composta (worker), pronta p/ o `jpegThumbnail` do card.
+     * Caminho LEGADO (preview PEQUENO); o caminho principal hoje é o `hero`.
+     */
     thumbnailJpeg?: Uint8Array;
+    /**
+     * HERO do card JÁ composto pelo worker (imagem CHEIA + thumb + dimensões).
+     * RUNTIME-only (fora do schema Zod — não persiste no post nem viaja no wire):
+     * o transporte FAZ UPLOAD da `imagem` cheia e monta o `highQualityThumbnail`
+     * do WAUrlInfo, disparando o HERO GRANDE do WhatsApp. (frente RUNTIME — imagem
+     * no preview, replicando o divulgador legado buildHeroLinkPreview)
+     */
+    hero?: {
+      /** Imagem CHEIA (paisagem 1200×630 ou original) — sobe via waUploadToServer. */
+      imagem: Uint8Array;
+      /** Thumb pequena (192px) — vai no `jpegThumbnail` do WAUrlInfo. */
+      thumb: Uint8Array;
+      /** Largura da imagem cheia → `imageMessage.width`. */
+      largura: number;
+      /** Altura da imagem cheia → `imageMessage.height`. */
+      altura: number;
+    };
   };
 };
 

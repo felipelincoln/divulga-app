@@ -35,8 +35,10 @@ export * from "./hash.js";
 //             REUSA o fetch anti-SSRF de rede.ts (NÃO cria GET cru); devolve a
 //             thumb 192px pronta p/ o jpegThumbnail do card.
 export {
+  comporHero,
   comporThumbnail,
   parsearRefImagem,
+  type HeroComposto,
   type ModoThumbnail,
   type RefImagemParseada,
 } from "./thumbnail.js";

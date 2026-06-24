@@ -26,6 +26,7 @@ import {
   jidNormalizedUser,
   isJidGroup,
   areJidsSameUser,
+  prepareWAMessageMedia,
   proto,
 } from "baileys";
 import type {
@@ -40,6 +41,8 @@ import type {
   MessageUpsertType,
   SignalKeyStore,
   SignalDataSet,
+  WAUrlInfo,
+  WAMediaUploadFunction,
 } from "baileys";
 
 import type {
@@ -188,15 +191,20 @@ export function primeiroLink(texto: string): string | undefined {
 /** Card da prévia nativa (WAUrlInfo manual). */
 export interface ConteudoCardWA {
   text: string;
-  linkPreview?: {
-    "canonical-url": string;
-    "matched-text": string;
-    title: string;
-    description: string;
-    // jpegThumbnail (Buffer) do WAUrlInfo do Baileys, quando a montagem/worker
-    // já resolveu a thumb. O transporte só REPASSA o Buffer pronto — sem I/O.
-    jpegThumbnail?: Buffer;
-  };
+  linkPreview?:
+    | {
+        "canonical-url": string;
+        "matched-text": string;
+        title: string;
+        description: string;
+        // jpegThumbnail (Buffer) do WAUrlInfo do Baileys, quando a montagem/worker
+        // já resolveu a thumb. O transporte só REPASSA o Buffer pronto — sem I/O.
+        jpegThumbnail?: Buffer;
+      }
+    // HERO grande: o WAUrlInfo completo (com `highQualityThumbnail` = a
+    // imageMessage da imagem CHEIA uploadada). Montado ASSÍNCRONO no envio
+    // (upload), não em montarConteudoCard. (ver montarCardHero)
+    | WAUrlInfo;
 }
 
 /**
@@ -240,6 +248,49 @@ export function montarConteudoCard(content: SendContent): ConteudoCardWA {
       ...(thumb ? { jpegThumbnail: Buffer.from(thumb) } : {}),
     },
   };
+}
+
+/**
+ * Monta o card com o HERO GRANDE (replica buildHeroLinkPreview do divulgador).
+ * ASSÍNCRONO porque FAZ UPLOAD da imagem CHEIA (`previa.hero.imagem`) via
+ * `waUploadToServer`: o `highQualityThumbnail` (a imageMessage da imagem cheia
+ * uploadada, com width/height) é o que dispara o hero grande do WhatsApp. O
+ * `matched-text` (o link) já aparece no corpo da mensagem (o texto tem o link).
+ *
+ * Devolve `null` quando NÃO há hero (sem link / sem prévia / sem previa.hero) —
+ * o caller cai no fallback síncrono (montarConteudoCard, jpegThumbnail/nada).
+ */
+export async function montarCardHero(
+  content: SendContent,
+  upload: WAMediaUploadFunction,
+): Promise<ConteudoCardWA | null> {
+  const text = content.texto;
+  const previa = content.previa;
+  const url = primeiroLink(text);
+  const hero = previa?.hero;
+  if (!url || !previa || !hero) return null;
+
+  // Upload da imagem CHEIA → imageMessage (mediaTypeOverride "thumbnail-link"),
+  // EXATO como buildHeroLinkPreview. width/height vêm do worker (sharp.metadata).
+  const prepared = await prepareWAMessageMedia(
+    { image: Buffer.from(hero.imagem), jpegThumbnail: Buffer.from(hero.thumb) } as never,
+    { upload, mediaTypeOverride: "thumbnail-link" } as never,
+  );
+  const img = prepared.imageMessage;
+  if (!img) return null;
+  img.width = hero.largura;
+  img.height = hero.altura;
+
+  const linkPreview: WAUrlInfo = {
+    "canonical-url": url,
+    "matched-text": url,
+    // title=" " (espaço) esconde a barra de texto (hero puro); com título mostra o nome.
+    title: previa.titulo ?? " ",
+    ...(previa.descricao ? { description: previa.descricao } : {}),
+    jpegThumbnail: Buffer.from(hero.thumb),
+    highQualityThumbnail: img,
+  };
+  return { text, linkPreview };
 }
 
 // ── LEITURAS DE GRUPO (A17) — núcleo PURO p/ testar sem socket. ───────────────
@@ -915,7 +966,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     // inventado. (jitter_min/max vêm de fora.)
     await this.aplicarJitter();
 
-    const mensagem = this.montarConteudoWA(content);
+    const mensagem = await this.montarConteudoWA(content);
 
     try {
       // messageId DETERMINÍSTICO como key da mensagem no wire → o WhatsApp
@@ -941,8 +992,24 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     }
   }
 
-  /** Traduz o SendContent (post renderizado) p/ o AnyMessageContent do Baileys. */
-  private montarConteudoWA(content: SendContent): Parameters<WASocket["sendMessage"]>[1] {
+  /**
+   * `waUploadToServer` do sock — upload de mídia ao servidor WhatsApp. Usado
+   * pelo caminho do HERO (prepareWAMessageMedia da imagem cheia). Throw se não
+   * houver socket (o `send` só chega aqui com socket aberto).
+   */
+  private get waUploadToServer(): WAMediaUploadFunction {
+    if (!this.sock) throw this.erro("NotConnected", "socket não está open (waUploadToServer)");
+    return this.sock.waUploadToServer;
+  }
+
+  /**
+   * Traduz o SendContent (post renderizado) p/ o AnyMessageContent do Baileys.
+   * ASSÍNCRONO: o caminho do CARD pode subir o HERO (upload) antes de montar o
+   * linkPreview. Mídia e card-sem-hero não tocam a rede aqui.
+   */
+  private async montarConteudoWA(
+    content: SendContent,
+  ): Promise<Parameters<WASocket["sendMessage"]>[1]> {
     if (content.tipo === "midia" && content.midia) {
       const md = content.midia;
       const caption = content.texto || md.caption;
@@ -957,9 +1024,13 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       }
       return { document: url, caption, mimetype: md.mimetype ?? "application/octet-stream" };
     }
-    // Card: texto + PRÉVIA NATIVA do link (link preview do WhatsApp). A montagem
-    // do conteúdo é PURA (montarConteudoCard) — testável sem socket.
-    return montarConteudoCard(content) as Parameters<WASocket["sendMessage"]>[1];
+    // Card: texto + PRÉVIA NATIVA do link. Quando o worker resolveu o HERO
+    // (previa.hero), faz o UPLOAD da imagem cheia e monta o WAUrlInfo com
+    // `highQualityThumbnail` (hero GRANDE). Sem hero (só thumbnailJpeg/nada), cai
+    // no fallback PURO (montarConteudoCard) — preview pequeno, testável sem socket.
+    const cardHero = await montarCardHero(content, this.waUploadToServer);
+    const card = cardHero ?? montarConteudoCard(content);
+    return card as Parameters<WASocket["sendMessage"]>[1];
   }
 
   private async aplicarJitter(): Promise<void> {
