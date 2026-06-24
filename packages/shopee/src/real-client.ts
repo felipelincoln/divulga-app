@@ -261,9 +261,13 @@ class RealConta implements ClienteConta {
     let scrollId: string | undefined;
 
     do {
+      // ao-vivo: janela [desde,ate] em segundos. validado: SEM janela — o
+      // validatedReport não aceita args de tempo e varre TODO o conjunto validado
+      // por scrollId (desde/ate são ignorados aqui; a reconciliação é idempotente
+      // por conversionId).
       const body =
         p.modo === "validado"
-          ? bodyValidatedReport(unixSeg(p.desde), unixSeg(p.ate), scrollId)
+          ? bodyValidatedReport(scrollId)
           : bodyConversionReport(unixSeg(p.desde), unixSeg(p.ate), scrollId);
 
       // Reassina a CADA página (timestamp fresco). Assina com as chaves DA CONTA.
@@ -292,8 +296,11 @@ class RealConta implements ClienteConta {
           conversionId: n.conversionId,
           utmContent: n.utmContent ?? "",
           receitaAoVivo: numReais(n.totalCommission),
+          // No validatedReport `totalCommission` JÁ É a comissão validada (o
+          // relatório inteiro é o conjunto validado); não existe campo
+          // `validatedCommission`. Ao-vivo não tem receita validada.
           receitaValidada:
-            p.modo === "validado" ? numReais(n.validatedCommission) : null,
+            p.modo === "validado" ? numReais(n.totalCommission) : null,
         });
       }
       scrollId =
@@ -336,18 +343,18 @@ function numReais(v: string | null | undefined): number {
  */
 function erroDeCodigoConversao(code: number): ShopeeError {
   if (code === ERRO_RATE_LIMIT) {
-    return new ShopeeError("chaves_invalidas", `generateShortLink rate-limit (10030) nas chaves da conta`);
+    return new ShopeeError("chaves_invalidas", `Shopee rate-limit (10030) nas chaves da conta`);
   }
   if (code === ERRO_SEM_ACESSO) {
-    return new ShopeeError("chaves_invalidas", `generateShortLink sem acesso à Open API (10035)`);
+    return new ShopeeError("chaves_invalidas", `Shopee sem acesso à Open API (10035)`);
   }
   if (ERROS_INVALID_SIGN.includes(code)) {
-    return new ShopeeError("chaves_invalidas", `generateShortLink assinatura inválida (${code})`);
+    return new ShopeeError("chaves_invalidas", `Shopee assinatura inválida (${code})`);
   }
   if (code === ERRO_SUBID) {
-    return new ShopeeError("subid_invalido", `generateShortLink rejeitou o subId (11001)`);
+    return new ShopeeError("subid_invalido", `Shopee rejeitou o subId (11001)`);
   }
-  return new ShopeeError("chaves_invalidas", `generateShortLink falhou (código ${code})`);
+  return new ShopeeError("chaves_invalidas", `Shopee falhou (código ${code})`);
 }
 
 function degradadoDe(par: ParCanonico): ProdutoCanonico {

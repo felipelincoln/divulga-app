@@ -663,6 +663,9 @@ export function iniciarSchedulerComissao(opts: {
 
     // Puxa ao-vivo e validado. O validado avança o estado ao_vivo→validada e
     // alimenta o balde "fora da plataforma" (total validado vs. atribuído).
+    // NB: o validatedReport NÃO tem janela de tempo — ele VARRE TODO o conjunto
+    // validado (desde/ate são ignorados nesse modo); a reconciliação é idempotente
+    // por conversionId, então re-varrer é seguro.
     for (const modo of ["ao_vivo", "validado"] as const) {
       const conversions = await shopee.conta.puxarRelatorioComissao({ desde, ate, modo });
 

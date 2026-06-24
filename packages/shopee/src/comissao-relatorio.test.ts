@@ -48,10 +48,21 @@ describe("bodyConversionReport / bodyValidatedReport", () => {
     expect(q).toContain('scrollId:"CURSOR99"');
   });
 
-  it("validatedReport pede o campo validatedCommission", () => {
-    const q = JSON.parse(bodyValidatedReport(1, 2)).query as string;
+  it("validatedReport NÃO tem janela de tempo (só limit/scrollId)", () => {
+    const q = JSON.parse(bodyValidatedReport()).query as string;
     expect(q).toContain("validatedReport");
-    expect(q).toContain("validatedCommission");
+    expect(q).toContain("limit:500");
+    expect(q).toContain("totalCommission");
+    // sem janela de tempo e sem o campo inexistente validatedCommission.
+    expect(q).not.toContain("purchaseTimeStart");
+    expect(q).not.toContain("purchaseTimeEnd");
+    expect(q).not.toContain("validatedCommission");
+    expect(q).not.toContain("scrollId:");
+  });
+
+  it("validatedReport inclui o scrollId (entre aspas) nas páginas seguintes", () => {
+    const q = JSON.parse(bodyValidatedReport("CURSOR99")).query as string;
+    expect(q).toContain('scrollId:"CURSOR99"');
   });
 });
 
@@ -124,27 +135,31 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     expect(payloads[1]).toContain('scrollId:\\"P2\\"');
   });
 
-  it("validado: popula receitaValidada do node", async () => {
+  it("validado: receitaValidada vem de totalCommission (não há validatedCommission)", async () => {
     const resp: RespostaHttp = {
       status: 200,
       json: {
         data: {
           validatedReport: {
-            nodes: [
-              { conversionId: "v1", utmContent: "c-g", totalCommission: "9", validatedCommission: "9.00" },
-            ],
+            nodes: [{ conversionId: "v1", utmContent: "c-g", totalCommission: "9.00" }],
             pageInfo: { hasNextPage: false },
           },
         },
       },
     };
-    const cli = clienteComConta(async () => resp);
+    const payloads: string[] = [];
+    const cli = clienteComConta(async (_e, _h, payload) => {
+      payloads.push(payload);
+      return resp;
+    });
     const out = await cli.conta!.puxarRelatorioComissao({
       desde: new Date(0),
       ate: new Date(1000),
       modo: "validado",
     });
-    expect(out[0]).toMatchObject({ conversionId: "v1", receitaValidada: 9 });
+    expect(out[0]).toMatchObject({ conversionId: "v1", receitaValidada: 9, receitaAoVivo: 9 });
+    // o body validado não manda janela de tempo.
+    expect(payloads[0]).not.toContain("purchaseTimeStart");
   });
 
   it("assina com as chaves DA CONTA (Authorization carrega o appId da conta)", async () => {

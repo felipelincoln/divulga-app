@@ -85,21 +85,21 @@ export function bodyConversionReport(
 }
 
 /**
- * Body do `validatedReport` (confirmado/pagável) — mesma janela/cursor; o node
- * carrega `validatedCommission`. // VALIDAR-E2E os nomes exatos (BR).
+ * Body do `validatedReport` (relatório de comissão VALIDADA, confirmado/pagável).
+ *
+ * Ao contrário do `conversionReport`, o `validatedReport` NÃO tem janela de tempo
+ * (schema REAL BR, confirmado e2e): só aceita `validationId:Int64`, `limit:Int` e
+ * `scrollId:String` — passar `purchaseTimeStart`/`purchaseTimeEnd` retorna
+ * "Unknown argument" (extensions.code=10010). O relatório INTEIRO já é o conjunto
+ * validado, então varremos TUDO paginando por `scrollId`; o caller deduplica por
+ * `conversionId` (a reconciliação é idempotente). O node tem `totalCommission` —
+ * que É a comissão validada (NÃO existe campo `validatedCommission`).
  */
-export function bodyValidatedReport(
-  desdeSeg: number,
-  ateSeg: number,
-  scrollId?: string,
-): string {
-  const args =
-    `purchaseTimeStart:${desdeSeg.toString()},purchaseTimeEnd:${ateSeg.toString()},limit:500` +
-    (scrollId ? `,scrollId:${JSON.stringify(scrollId)}` : "");
+export function bodyValidatedReport(scrollId?: string): string {
   return JSON.stringify({
     query:
-      `{validatedReport(${args}){` +
-      `nodes{conversionId utmContent totalCommission validatedCommission}` +
+      `{validatedReport(limit:500${scrollId ? `,scrollId:${JSON.stringify(scrollId)}` : ""}){` +
+      `nodes{conversionId utmContent totalCommission}` +
       `pageInfo{hasNextPage scrollId}}}`,
   });
 }
@@ -108,9 +108,16 @@ export function bodyValidatedReport(
 export interface ConversionReportNode {
   conversionId: string;
   utmContent?: string | null;
-  /** comissão ao-vivo (reais como string). */
+  /**
+   * Comissão (reais como string). No `conversionReport` é a projeção ao-vivo; no
+   * `validatedReport` é a comissão JÁ validada (o relatório inteiro é o conjunto
+   * validado). É a fonte de receita em AMBOS os modos.
+   */
   totalCommission?: string | null;
-  /** comissão validada/confirmada (reais como string) — só no validatedReport. */
+  /**
+   * Não existe no schema REAL BR (nem em conversionReport nem em validatedReport);
+   * mantido opcional só por compat. A receita validada vem de `totalCommission`.
+   */
   validatedCommission?: string | null;
 }
 

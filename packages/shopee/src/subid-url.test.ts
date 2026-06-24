@@ -50,10 +50,12 @@ describe("reconstruirLinkProduto", () => {
 });
 
 describe("bodyGenerateShortLink", () => {
-  it("usa subIds posicionais [campanha, grupo] e o originUrl limpo", () => {
+  it("usa subIds posicionais [campanha, grupo] e o originUrl limpo, INLINE", () => {
     const body = bodyGenerateShortLink("https://shopee.com.br/product/1/2", { campanha: "camp", grupo: "grp" });
     const parsed = JSON.parse(body);
-    expect(parsed.variables.input.subIds).toEqual(["camp", "grp"]);
-    expect(parsed.variables.input.originUrl).toBe("https://shopee.com.br/product/1/2");
+    // inline (sem `variables`) — a Shopee BR rejeita `$input:GenerateShortLinkInput!`.
+    expect(parsed.variables).toBeUndefined();
+    expect(parsed.query).toContain('originUrl:"https://shopee.com.br/product/1/2"');
+    expect(parsed.query).toContain('subIds:["camp","grp"]');
   });
 });
