@@ -16,7 +16,7 @@ import {
   sendErroSchema,
   grupoLeituraErroSchema,
 } from "./enums.js";
-import { postSchema } from "./post.js";
+import { postSchema, type Post, type PostPrevia } from "./post.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PAYLOADS DOS HOOKS
@@ -81,7 +81,17 @@ export type ReceiptsEvento = z.infer<typeof receiptsEventoSchema>;
 // com socket `open`; senão erro síncrono distinto (NotConnected), sem ack, sem
 // consumir. (integracao-zap.md §Envio)
 export const sendContentSchema = postSchema;
-export type SendContent = z.infer<typeof sendContentSchema>;
+// SendContent = o post renderizado + um campo RUNTIME-only `previa.thumbnailJpeg`
+// (Buffer/Uint8Array). NÃO entra no schema Zod (não persiste no post nem viaja no
+// wire-JSON — o post serializado é JSON puro): a thumb é resolvida pelo worker
+// ANTES do envio e anexada na borda; o transporte burro só a repassa como
+// `jpegThumbnail` do card. (frente RUNTIME — imagem no preview)
+export type SendContent = Omit<Post, "previa"> & {
+  previa?: PostPrevia & {
+    /** Thumbnail 192px JÁ composta (worker), pronta p/ o jpegThumbnail do card. */
+    thumbnailJpeg?: Uint8Array;
+  };
+};
 
 // Ack cru do servidor ("aceito") devolvido pelo send. Idempotente por messageId
 // (reenvio com mesmo messageId devolve ack normalmente; o transporte não

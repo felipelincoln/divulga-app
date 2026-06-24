@@ -12,6 +12,7 @@ allowBuilds:
   msgpackr-extract: true
   prisma: true
   protobufjs: true
+  sharp: true
 
 # baileys depende de `libsignal` publicado SÓ via git (git+https://.../libsignal-node).
 # É legítimo (impl do protocolo Signal), então liberamos subdeps "exóticos".

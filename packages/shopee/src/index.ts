@@ -31,6 +31,16 @@ export * from "./token-bucket.js";
 export * from "./anti-ssrf.js";
 export * from "./hash.js";
 
+// thumbnail : composição da imagem do card (sharp) a partir da imagem segura.
+//             REUSA o fetch anti-SSRF de rede.ts (NÃO cria GET cru); devolve a
+//             thumb 192px pronta p/ o jpegThumbnail do card.
+export {
+  comporThumbnail,
+  parsearRefImagem,
+  type ModoThumbnail,
+  type RefImagemParseada,
+} from "./thumbnail.js";
+
 export {
   criarRealShopeeClient,
   type RealClientDeps,

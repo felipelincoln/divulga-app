@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -100,6 +101,14 @@ function NovaCampanhaDialog() {
   const [gruposAlvoIds, setGruposAlvoIds] = useState<string[]>([])
   const [converterAfiliado, setConverterAfiliado] = useState(false)
 
+  // ── Prévia do post ── (vai no campo `preview` do trpc.campanhas.create)
+  const [previewTitulo, setPreviewTitulo] = useState(true)
+  const [previewDescricao, setPreviewDescricao] = useState(true)
+  const [previewImagem, setPreviewImagem] = useState<'original' | 'paisagem'>(
+    'original'
+  )
+  const [previewCorFundo, setPreviewCorFundo] = useState('#ffffff')
+
   // Selects/multiselect alimentados por listas reais do backend.
   const gruposQuery = useQuery(trpc.grupos.list.queryOptions({}))
   const grupos = gruposQuery.data?.items ?? []
@@ -115,6 +124,10 @@ function NovaCampanhaDialog() {
     setCupomId(NENHUM)
     setGruposAlvoIds([])
     setConverterAfiliado(false)
+    setPreviewTitulo(true)
+    setPreviewDescricao(true)
+    setPreviewImagem('original')
+    setPreviewCorFundo('#ffffff')
   }
 
   const criar = useMutation(
@@ -148,6 +161,13 @@ function NovaCampanhaDialog() {
       nome: nome.trim(),
       fonte,
       converterAfiliado,
+      preview: {
+        titulo: previewTitulo,
+        descricao: previewDescricao,
+        imagem: previewImagem,
+        // cor de fundo só faz sentido no modo paisagem.
+        ...(previewImagem === 'paisagem' ? { corFundo: previewCorFundo } : {}),
+      },
       ...(templateId !== NENHUM ? { templateId } : {}),
       ...(cupomId !== NENHUM ? { cupomId } : {}),
       ...(gruposAlvoIds.length > 0 ? { gruposAlvoIds } : {}),
@@ -304,6 +324,90 @@ function NovaCampanhaDialog() {
               checked={converterAfiliado}
               onCheckedChange={setConverterAfiliado}
             />
+          </div>
+
+          {/* ── Prévia do post ── */}
+          <div className='space-y-3 rounded-md border p-3'>
+            <div className='space-y-0.5'>
+              <Label>Prévia do post</Label>
+              <p className='text-xs text-muted-foreground'>
+                O que aparece na mensagem enviada para os grupos.
+              </p>
+            </div>
+
+            {/* Título on/off */}
+            <div className='flex items-center justify-between'>
+              <Label
+                htmlFor='preview-titulo'
+                className='font-normal text-muted-foreground'
+              >
+                Título
+              </Label>
+              <Switch
+                id='preview-titulo'
+                checked={previewTitulo}
+                onCheckedChange={setPreviewTitulo}
+              />
+            </div>
+
+            {/* Descrição/preço on/off */}
+            <div className='flex items-center justify-between'>
+              <Label
+                htmlFor='preview-descricao'
+                className='font-normal text-muted-foreground'
+              >
+                Descrição / preço
+              </Label>
+              <Switch
+                id='preview-descricao'
+                checked={previewDescricao}
+                onCheckedChange={setPreviewDescricao}
+              />
+            </div>
+
+            {/* Imagem: original | paisagem */}
+            <div className='space-y-2'>
+              <Label className='font-normal text-muted-foreground'>Imagem</Label>
+              <RadioGroup
+                value={previewImagem}
+                onValueChange={(v) =>
+                  setPreviewImagem(v as 'original' | 'paisagem')
+                }
+                className='flex gap-4'
+              >
+                <div className='flex items-center gap-2'>
+                  <RadioGroupItem value='original' id='preview-img-original' />
+                  <Label htmlFor='preview-img-original' className='font-normal'>
+                    Original
+                  </Label>
+                </div>
+                <div className='flex items-center gap-2'>
+                  <RadioGroupItem value='paisagem' id='preview-img-paisagem' />
+                  <Label htmlFor='preview-img-paisagem' className='font-normal'>
+                    Paisagem
+                  </Label>
+                </div>
+              </RadioGroup>
+            </div>
+
+            {/* Cor de fundo — só no modo paisagem */}
+            {previewImagem === 'paisagem' ? (
+              <div className='flex items-center justify-between'>
+                <Label
+                  htmlFor='preview-cor-fundo'
+                  className='font-normal text-muted-foreground'
+                >
+                  Cor de fundo
+                </Label>
+                <Input
+                  id='preview-cor-fundo'
+                  type='color'
+                  value={previewCorFundo}
+                  onChange={(e) => setPreviewCorFundo(e.target.value)}
+                  className='h-8 w-14 cursor-pointer p-1'
+                />
+              </div>
+            ) : null}
           </div>
 
           {criar.isError ? (

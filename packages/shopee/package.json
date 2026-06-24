@@ -19,6 +19,7 @@
     "@divulga/contracts": "workspace:*",
     "@divulga/crypto": "workspace:*",
     "@divulga/db": "workspace:*",
+    "sharp": "^0.34.5",
     "zod": "^3.24.1"
   }
 }

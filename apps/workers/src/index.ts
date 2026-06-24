@@ -27,8 +27,10 @@ import {
   type TransporteEtiquetado,
 } from "@divulga/transport";
 import {
+  comporThumbnail,
   criarShopeeDoEnv,
   lerSubidCampanhaMapa,
+  parsearRefImagem,
   sondarChavesConta,
   transporteFetch,
 } from "@divulga/shopee";
@@ -58,6 +60,7 @@ import type {
   FeedbackTerminal,
   InboundEvento,
   ReceiptsEvento,
+  SendContent,
   Transport,
   LeitorGrupoTransport,
 } from "@divulga/contracts";
@@ -79,6 +82,7 @@ import {
   iniciarRelay,
   onInbound,
   carregarCampanhaPorGrupoEntrada,
+  criarWrapperPort,
   revogarAoConfirmar,
   contabilizarTerminalCampanha,
   contabilizarTerminalDisparo,
@@ -268,8 +272,70 @@ export interface RegistryChips {
 // resolveria com a fachada só-central e `converterAfiliado` nunca geraria link
 // real. Notif liga a porta da conta (chaves_shopee/resolucao_indisponivel).
 async function pipelineDepsDaConta(contaId: string): Promise<PipelineDeps> {
-  return { shopee: await shopeeDaConta(contaId), db: prisma, notif: criarNotifPort(contaId) };
+  return {
+    shopee: await shopeeDaConta(contaId),
+    db: prisma,
+    notif: criarNotifPort(contaId),
+    // CLICK-TRACKING: embrulha o link real do produto no redirect_wrapper → o
+    // link do post vira a URL curta `/r/:batch/:grupo/:token` (get-or-create
+    // idempotente por campanha×grupo, dentro de withConta/RLS).
+    wrapper: criarWrapperPort({
+      db: prisma,
+      segredoToken: process.env.REDIRECT_TOKEN_SECRET!,
+      baseUrl: process.env.REDIRECT_BASE_URL!,
+    }),
+  };
 }
+
+/**
+ * Resolve a thumbnail do card ANTES do envio e a anexa em `content.previa
+ * .thumbnailJpeg` (Buffer pronto que o transporte burro repassa como
+ * `jpegThumbnail`). Compõe pela imagem segura (`previa.imagem`, ref opaca) via
+ * `comporThumbnail` (fetch anti-SSRF + sharp). MEMOIZA por (url,mode,bg) — o
+ * MESMO produto fanado p/ N grupos compõe 1× só. Falha (fetch/sharp) → LOGA e
+ * segue SEM imagem (nunca bloqueia o envio).
+ *
+ * Envolve o `send` do transporte na borda (worker), mantendo o objeto/typo
+ * `BaileysTransport` intacto — o domínio (ChipRunner) continua chamando `send`
+ * sem saber da resolução.
+ */
+function ligarResolucaoThumbnail(
+  transport: { send: BaileysTransporteSend },
+  chipId: string,
+): void {
+  // Cache por (url,mode,bg) → Promise<Buffer|null>: dedup do fan-out do mesmo
+  // produto (N grupos) e dos reenvios determinísticos.
+  const memo = new Map<string, Promise<Buffer | null>>();
+  const sendOriginal = transport.send.bind(transport);
+
+  transport.send = async (jid: Jid, content: SendContent, messageId: MessageId) => {
+    const ref = content.previa?.imagem;
+    if (ref && !content.previa?.thumbnailJpeg) {
+      const { url, mode, bg } = parsearRefImagem(ref);
+      const chave = `${url}|${mode}|${bg}`;
+      let p = memo.get(chave);
+      if (!p) {
+        p = comporThumbnail(url, mode, bg).catch((e) => {
+          console.warn(`[${APP_NAME}] thumbnail chip ${chipId} (${url})`, e);
+          return null;
+        });
+        memo.set(chave, p);
+      }
+      const thumb = await p;
+      if (thumb) {
+        // Anexa sem mutar o post persistido: spread raso da prévia.
+        content = { ...content, previa: { ...content.previa, thumbnailJpeg: thumb } };
+      }
+    }
+    return sendOriginal(jid, content, messageId);
+  };
+}
+
+type BaileysTransporteSend = (
+  jid: Jid,
+  content: SendContent,
+  messageId: MessageId,
+) => Promise<import("@divulga/contracts").SendAck>;
 
 /** Horas da janela ativa de chips da conta (base do piso de cadência). */
 function janelaHorasDaConta(
@@ -353,6 +419,11 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     chip_id: chipId as never,
     echoGuard,
   });
+
+  // RUNTIME (imagem): resolve a thumb do card ANTES do envio e a anexa em
+  // content.previa.thumbnailJpeg (memoizado por url/mode/bg p/ o fan-out do
+  // mesmo produto). O transporte continua burro (só repassa o Buffer pronto).
+  ligarResolucaoThumbnail(transport, chipId);
 
   // RECIBOS (§3) — onReceipts é per-chip (transporte etiquetado). O recibo NÃO
   // muda estado de sessão, então é ligado AQUI direto no transporte (fora da

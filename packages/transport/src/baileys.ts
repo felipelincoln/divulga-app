@@ -185,7 +185,7 @@ export function primeiroLink(texto: string): string | undefined {
   return m ? m[0] : undefined;
 }
 
-/** Card da prévia nativa (WAUrlInfo manual) — sem thumbnail própria. */
+/** Card da prévia nativa (WAUrlInfo manual). */
 export interface ConteudoCardWA {
   text: string;
   linkPreview?: {
@@ -193,6 +193,9 @@ export interface ConteudoCardWA {
     "matched-text": string;
     title: string;
     description: string;
+    // jpegThumbnail (Buffer) do WAUrlInfo do Baileys, quando a montagem/worker
+    // já resolveu a thumb. O transporte só REPASSA o Buffer pronto — sem I/O.
+    jpegThumbnail?: Buffer;
   };
 }
 
@@ -223,6 +226,10 @@ export function montarConteudoCard(content: SendContent): ConteudoCardWA {
     return { text };
   }
 
+  // thumbnailJpeg vem JÁ pronta (worker compôs antes do envio). O WAUrlInfo do
+  // Baileys aceita `jpegThumbnail: Buffer`; só anexa se houver — o transporte
+  // continua burro (nenhum I/O de rede p/ baixar a imagem aqui).
+  const thumb = previa.thumbnailJpeg;
   return {
     text,
     linkPreview: {
@@ -230,6 +237,7 @@ export function montarConteudoCard(content: SendContent): ConteudoCardWA {
       "matched-text": url,
       title: previa.titulo ?? "",
       description: previa.descricao ?? "",
+      ...(thumb ? { jpegThumbnail: Buffer.from(thumb) } : {}),
     },
   };
 }
