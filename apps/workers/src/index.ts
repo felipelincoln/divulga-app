@@ -23,9 +23,10 @@ import { criarFila } from "@divulga/queue";
 import {
   criarTransporte,
   criarEchoGuard,
-  InMemoryOutboundStore,
+  prismaEchoStore,
   type TransporteEtiquetado,
 } from "@divulga/transport";
+import { criarShopeeDoEnv } from "@divulga/shopee";
 import {
   decryptChipAuth,
   encryptChipAuth,
@@ -36,11 +37,15 @@ import {
 import type {
   AuthStore,
   Jid,
+  MessageId,
+  ChipId as ChipIdContrato,
   FeedbackTerminal,
+  InboundEvento,
   ReceiptsEvento,
+  Transport,
 } from "@divulga/contracts";
 // Ids no sabor que os objetos da fila/domínio carregam (casa sem casts).
-import type { ChipId, Fila, GrupoId, Unsubscribe } from "@divulga/queue";
+import type { ContaId, ChipId, Fila, GrupoId, Unsubscribe } from "@divulga/queue";
 import {
   Atribuidor,
   Cadencia,
@@ -52,12 +57,22 @@ import {
   diaNoFuso,
   garantirSaldoDia,
   saldoRestante,
+  curvaAquecimento,
+  diasDecorridos,
   iniciarRelay,
+  onInbound,
+  carregarCampanhaPorGrupoEntrada,
+  revogarAoConfirmar,
   contabilizarTerminalCampanha,
   resolverReservaTerminal,
   persistirRecibos,
   emitir,
   resolver,
+  type CadenciaConfig,
+  type InboundMsg,
+  type PipelineDeps,
+  type ReacaoFinal,
+  type ReverterDeps,
   type NotificacoesPort,
 } from "@divulga/domain";
 
@@ -65,6 +80,14 @@ export const APP_NAME = "@divulga/workers";
 
 const LEASE_TTL_MS = 30_000;
 const LEASE_RAIA_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
+
+// Mapa de reação (link-status) → emoji do wire. ⌛ na chegada; ✅/⚠️/❌ no fecho.
+const EMOJI: Record<"ampulheta" | ReacaoFinal, string> = {
+  ampulheta: "⌛", // ⌛
+  check: "✅", // ✅
+  warn: "⚠️", // ⚠️
+  x: "❌", // ❌
+};
 
 // ───────────────────────────────────────────────────────────────────────────
 // PublicadorSse — contrato FINO que a borda de runtime (apps/api/dev.ts) ligará
@@ -182,7 +205,51 @@ export interface RunnerHandle {
   sessao: SessaoChip;
   heartbeat: HeartbeatRaia;
   transport: TransporteEtiquetado;
+  /** Recomputa a cadência do chip vivo (A7: passo de rampa / reset diário). */
+  reconfigurarCadencia: (cfg: CadenciaConfig) => void;
   parar: () => Promise<void>;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// RegistryChips — port MÍNIMO que o supervisor expõe p/ os schedulers
+// (rampa/reset/reação) alcançarem um chip VIVO: resolver seu transporte (revoke/
+// react) e recomputar sua cadência (A7). Sem isto os schedulers só tocariam o DB
+// e o runtime do chip ficaria defasado até o próximo boot.
+// ───────────────────────────────────────────────────────────────────────────
+export interface RegistryChips {
+  handle(chipId: string): RunnerHandle | undefined;
+  transporteDe(chipId: string): Transport | null;
+  todos(): Array<{ chipId: string; handle: RunnerHandle }>;
+}
+
+// Deps de PIPELINE compartilhadas (ingestão reusa o MESMO conjunto da colagem da
+// api): Shopee real + Prisma. Notif/wrapper ficam no default (best-effort).
+function criarPipelineDeps(): PipelineDeps {
+  return { shopee: criarShopeeDoEnv(), db: prisma };
+}
+
+/** Horas da janela ativa de chips da conta (base do piso de cadência). */
+function janelaHorasDaConta(
+  janela: { hora_ini: number; hora_fim: number } | null | undefined,
+): number {
+  return janela ? Math.max(1, janela.hora_fim - janela.hora_ini) : 24;
+}
+
+/**
+ * A7 — monta a `CadenciaConfig` de um chip p/ um limite efetivo do dia. O MESMO
+ * efeito que o boot, a rampa e o reset disparam (extraído p/ não divergir).
+ */
+function cadenciaConfigDeChip(
+  chip: { jitterMinMs?: number; jitterMaxMs?: number } | null,
+  janelaHoras: number,
+  limiteEfetivoDia: number,
+): CadenciaConfig {
+  return {
+    janelaAtivaHoras: janelaHoras,
+    limiteEfetivoDia,
+    jitterMinMs: chip?.jitterMinMs ?? 1000,
+    jitterMaxMs: chip?.jitterMaxMs ?? 5000,
+  };
 }
 
 export interface IniciarChipOpts {
@@ -195,6 +262,12 @@ export interface IniciarChipOpts {
   fila: Fila;
   /** Borda de runtime (SSE). Default no-op (worker standalone). */
   publicador?: PublicadorSse;
+  /**
+   * Resolve o transporte de QUALQUER chip vivo (revogar-ao-confirmar precisa do
+   * número que despachou, não necessariamente este). Opcional — sem ele o
+   * revoke vira no-op "nao_acionavel". Fiado pelo supervisor com seu registry.
+   */
+  transportePorChip?: (chipId: string) => Transport | null;
 }
 
 export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> {
@@ -202,7 +275,10 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   const pub = opts.publicador ?? PUBLICADOR_NOOP;
   const despachoStore = new DespachoStore({ db: prisma });
   const atribuidor = new Atribuidor({ db: prisma });
-  const echoGuard = criarEchoGuard(new InMemoryOutboundStore());
+  // C2 — echo-guard DURÁVEL (chip_outbound_durable): sobrevive a restart, então
+  // a msg fromMe deste chip nunca re-vira ingestão. `marcar` é idempotente por
+  // PK [chip_id,message_id]; o reenvio determinístico continua no-op.
+  const echoGuard = criarEchoGuard(prismaEchoStore({ db: prisma, contaId }));
 
   // AbortController POR CHIP, encadeado ao sinal raiz: descer o chip
   // (disable/archive/logout) aborta o loop deste runner SEM derrubar os demais.
@@ -243,6 +319,40 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     void persistirRecibos({ db: prisma }, contaId, recibos).catch((e) =>
       console.error(`[${APP_NAME}] recibos chip ${chipId}`, e),
     );
+  });
+
+  // C1 — INGESTÃO (§5). Espelha o padrão recibos: assina o hook cru `onInbound`
+  // do transporte e delega a LÓGICA pronta `onInbound` (domínio). O echo-guard
+  // durável vira o `ehEco`; o react ⌛/✅/⚠️/❌ sai pelo transporte DESTE chip
+  // (dono do socket no grupo de entrada). A campanha-alvo é resolvida pelo
+  // grupo de entrada (carregarCampanhaPorGrupoEntrada). Best-effort: um inbound
+  // nunca derruba o runner.
+  const pipelineDeps = criarPipelineDeps();
+  const unsubInbound = transport.onInbound((e: InboundEvento) => {
+    const msg: InboundMsg = {
+      contaId: contaId as ContaId,
+      grupoEntradaJid: e.group_jid as string,
+      messageId: e.message_id as string,
+      key: e.key,
+      texto: e.text,
+      chipId,
+    };
+    void onInbound(
+      {
+        ...pipelineDeps,
+        carregarCampanhaPorGrupoEntrada: (cid, jid) =>
+          carregarCampanhaPorGrupoEntrada(prisma, cid, jid),
+        ehEco: (cid, mid) => echoGuard.ehNosso(cid as ChipIdContrato, mid as MessageId),
+        aplicarReact: async (m, reacao) => {
+          await transport.react(
+            m.grupoEntradaJid as Jid,
+            m.messageId as MessageId,
+            EMOJI[reacao],
+          );
+        },
+      },
+      msg,
+    ).catch((err) => console.error(`[${APP_NAME}] inbound chip ${chipId}`, err));
   });
 
   const cadencia = new Cadencia();
@@ -314,14 +424,9 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   const janela = (await prisma.conta.findUnique({ where: { id: contaId } }))?.janelaAtivaChips as
     | { hora_ini: number; hora_fim: number }
     | undefined;
-  const janelaHoras = janela ? Math.max(1, janela.hora_fim - janela.hora_ini) : 24;
+  const janelaHoras = janelaHorasDaConta(janela);
   const limiteEfetivo = chipRow?.limiteEfetivoHoje ?? 200;
-  cadencia.configurar(chipId, {
-    janelaAtivaHoras: janelaHoras,
-    limiteEfetivoDia: limiteEfetivo,
-    jitterMinMs: chipRow?.jitterMinMs ?? 1000,
-    jitterMaxMs: chipRow?.jitterMaxMs ?? 5000,
-  });
+  cadencia.configurar(chipId, cadenciaConfigDeChip(chipRow, janelaHoras, limiteEfetivo));
   const dia = () => diaNoFuso(new Date(), fusoConta);
   const diaStr = (): string => dia().toISOString().slice(0, 10);
   await garantirSaldoDia({ db: prisma }, contaId, chipId, dia(), limiteEfetivo);
@@ -345,6 +450,25 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     },
   });
 
+  // C12 — REVOGAR-AO-CONFIRMAR. Deps de controles/reverter p/ o hook pós-ack: o
+  // ack confirma um pedido que controles pode ter marcado "revogacao_pendente"
+  // (em voo). `transportePorChip` resolve o número que DESPACHOU (via registry do
+  // supervisor — pode não ser este chip); `jidDoGrupo` lê o jid do grupo do
+  // banco. Idempotente: sem item pendente → no-op.
+  const reverterDeps: ReverterDeps = {
+    db: prisma,
+    fila: { cancelar: (cid, alvo) => fila.cancelar(cid as ContaId, alvo) },
+    transportePorChip: (cid) => opts.transportePorChip?.(cid) ?? null,
+    jidDoGrupo: async (grupoId) => {
+      const g = await prisma.grupo.findUnique({
+        where: { id: grupoId },
+        select: { jid: true },
+      });
+      return g?.jid ?? null;
+    },
+    notif: criarNotifPort(contaId),
+  };
+
   const runner = new ChipRunner({
     chip: { id: chipId, contaId, jidDoGrupo },
     fila,
@@ -359,6 +483,11 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     leaseRaiaTtlMs: LEASE_RAIA_TTL_MS,
     // Pós-ack: publica saldo ao vivo na borda (best-effort).
     onEnvioOk: () => void publicarSaldoAtual(),
+    // Pós-ack: dispara revogar-ao-confirmar (C12). Best-effort/idempotente.
+    aoConfirmarAck: (idPedido) =>
+      void revogarAoConfirmar(reverterDeps, contaId, idPedido as string).catch((e) =>
+        console.error(`[${APP_NAME}] revogar-ao-confirmar ${idPedido}`, e),
+      ),
     // Pós-reserva: aprende as raias detidas (epoch) p/ o heartbeat renovar o
     // lease com o epoch exato e p/ o leaseGuard refletir posse REAL. Reconcilia
     // o Map ao conjunto detido AGORA (some raias que o owner não detém mais).
@@ -377,6 +506,8 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     sessao,
     heartbeat,
     transport,
+    // A7 — recomputa o piso de cadência ao vivo (passo de rampa / reset diário).
+    reconfigurarCadencia: (cfg) => cadencia.configurar(chipId, cfg),
     parar: async () => {
       // Descer o chip: ABORTA o loop deste runner (cessa consumo), para o
       // heartbeat, e DESTRÓI o socket (sessao.perdeuLease → transport.destroy +
@@ -387,6 +518,7 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       heartbeat.parar();
       sessao.parar();
       unsubRecibos();
+      unsubInbound();
       try {
         await sessao.perdeuLease();
       } catch (e) {
@@ -420,6 +552,157 @@ export function iniciarReaper(opts: {
         await reaper.tick(opts.contaId);
       } catch (e) {
         console.error(`[${APP_NAME}] reaper`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// GATING singleton (C3) — promove `aguardando_janela → elegivel` quando a janela
+// /espaçamento abre. A LÓGICA é toda da fila (fila.tickGating, espaçamento global
+// por rate_key); aqui só a AGENDA (loop por relógio, latência baixa p/ destravar
+// o envio). Best-effort por tick; honra o AbortSignal raiz.
+// ───────────────────────────────────────────────────────────────────────────
+export function iniciarGating(opts: {
+  contaId: string;
+  fila: Fila;
+  intervaloMs: number;
+  sinal: AbortSignal;
+}): { parar: () => void } {
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await opts.fila.tickGating(opts.contaId as ContaId);
+      } catch (e) {
+        console.error(`[${APP_NAME}] gating`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// RAMPA DE AQUECIMENTO (C5/A7) — avança a curva (~7 dias aquecendo→aquecido),
+// recomputa `limiteEfetivoHoje`, persiste no saldo do dia e reconfigura a
+// cadência do chip vivo. A curva é PURA (curvaAquecimento/diasDecorridos em
+// @divulga/domain); aqui só a AGENDA + persistência. A curva avança no máx. 1×/dia
+// → tick barato (~60s). Best-effort; chip sem rampa ligada é ignorado.
+// ───────────────────────────────────────────────────────────────────────────
+export function iniciarRampaAquecimento(opts: {
+  contaId: string;
+  fusoConta: string;
+  intervaloMs: number;
+  sinal: AbortSignal;
+  registryChips: RegistryChips;
+}): { parar: () => void } {
+  const tick = async (): Promise<void> => {
+    const agora = new Date();
+    const dia = diaNoFuso(agora, opts.fusoConta);
+    const janela = (await prisma.conta.findUnique({ where: { id: opts.contaId } }))
+      ?.janelaAtivaChips as { hora_ini: number; hora_fim: number } | undefined;
+    const janelaHoras = janelaHorasDaConta(janela);
+
+    const chips = await prisma.chip.findMany({
+      where: { contaId: opts.contaId, estado: "ativo", aquecimentoLigado: true },
+    });
+    for (const chip of chips) {
+      if (!chip.rampaInicio) continue; // rampa ligada mas sem início → ignora.
+      const dias = diasDecorridos(chip.rampaInicio, agora, opts.fusoConta);
+      const aquecido = dias >= 7;
+      const limiteNovo = aquecido
+        ? chip.limiteDiario
+        : curvaAquecimento(dias, chip.limiteDiario);
+
+      // Só persiste/recomputa quando o limite efetivo muda (idempotente).
+      if (limiteNovo === chip.limiteEfetivoHoje && (!aquecido || chip.estadoRampa === "aquecido")) {
+        continue;
+      }
+      await withConta(
+        opts.contaId,
+        (tx) =>
+          tx.chip.update({
+            where: { id: chip.id },
+            data: {
+              limiteEfetivoHoje: limiteNovo,
+              estadoRampa: aquecido ? "aquecido" : "aquecendo",
+            },
+          }),
+        prisma,
+      );
+      // Reflete no saldo do dia (preserva consumido — só atualiza limite_efetivo).
+      await garantirSaldoDia({ db: prisma }, opts.contaId, chip.id as ChipId, dia, limiteNovo);
+      // A7 — recomputa a cadência do chip vivo (o piso depende do limite do dia).
+      opts.registryChips
+        .handle(chip.id)
+        ?.reconfigurarCadencia(cadenciaConfigDeChip(chip, janelaHoras, limiteNovo));
+    }
+  };
+
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await tick();
+      } catch (e) {
+        console.error(`[${APP_NAME}] rampa`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// RESET DIÁRIO (C6/A7) — detecta a virada do dia no FUSO da conta; cria a linha
+// de saldo do novo dia (consumido:0), e recomputa a cadência. A LÓGICA
+// (garantirSaldoDia/diaNoFuso) já existe; aqui só a AGENDA + a detecção de virada
+// (estado em memória `ultimoDia`). O loop do runner reavalia saldo a cada tick,
+// então basta a linha existir p/ "acordar consumo". Granularidade de minuto basta.
+// ───────────────────────────────────────────────────────────────────────────
+export function iniciarResetDiario(opts: {
+  contaId: string;
+  fusoConta: string;
+  intervaloMs: number;
+  sinal: AbortSignal;
+  registryChips: RegistryChips;
+}): { parar: () => void } {
+  let ultimoDia = diaNoFuso(new Date(), opts.fusoConta).toISOString().slice(0, 10);
+
+  const tick = async (): Promise<void> => {
+    const dia = diaNoFuso(new Date(), opts.fusoConta);
+    const diaStr = dia.toISOString().slice(0, 10);
+    if (diaStr === ultimoDia) return; // mesmo dia → no-op.
+
+    const janela = (await prisma.conta.findUnique({ where: { id: opts.contaId } }))
+      ?.janelaAtivaChips as { hora_ini: number; hora_fim: number } | undefined;
+    const janelaHoras = janelaHorasDaConta(janela);
+
+    const chips = await prisma.chip.findMany({
+      where: { contaId: opts.contaId, estado: "ativo" },
+    });
+    for (const chip of chips) {
+      // Usa o limiteEfetivoHoje corrente (já reflete o passo de rampa do dia).
+      const limite = chip.limiteEfetivoHoje;
+      await garantirSaldoDia({ db: prisma }, opts.contaId, chip.id as ChipId, dia, limite);
+      // A7 — recomputa a cadência do chip vivo p/ o limite do novo dia.
+      opts.registryChips
+        .handle(chip.id)
+        ?.reconfigurarCadencia(cadenciaConfigDeChip(chip, janelaHoras, limite));
+    }
+    ultimoDia = diaStr;
+  };
+
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await tick();
+      } catch (e) {
+        console.error(`[${APP_NAME}] reset-diario`, e);
       }
       await sleep(opts.intervaloMs, opts.sinal);
     }
@@ -569,8 +852,17 @@ export function iniciarSupervisorChips(opts: {
   sinal: AbortSignal;
   publicador: PublicadorSse;
   fila: Fila;
-}): { parar: () => Promise<void> } {
+}): { parar: () => Promise<void>; registry: RegistryChips } {
   const ativos = new Map<string, RunnerHandle>();
+
+  // Registry exposto p/ os schedulers (rampa/reset → recompute cadência; reverter
+  // → revoke pelo número que despachou). Lê o Map vivo por closure.
+  const registry: RegistryChips = {
+    handle: (chipId) => ativos.get(chipId),
+    transporteDe: (chipId) => ativos.get(chipId)?.transport ?? null,
+    todos: () => [...ativos.entries()].map(([chipId, handle]) => ({ chipId, handle })),
+  };
+
   const loop = async (): Promise<void> => {
     while (!opts.sinal.aborted) {
       let querSet: Set<string> | undefined;
@@ -600,6 +892,9 @@ export function iniciarSupervisorChips(opts: {
                 sinal: opts.sinal,
                 fila: opts.fila,
                 publicador: opts.publicador,
+                // C12 — reverter resolve o transporte do número que despachou
+                // pelo registry vivo (pode não ser o chip que recebeu o ack).
+                transportePorChip: (chipId) => registry.transporteDe(chipId),
               }),
             );
           } catch (e) {
@@ -625,6 +920,7 @@ export function iniciarSupervisorChips(opts: {
   };
   void loop();
   return {
+    registry,
     parar: async () => {
       const handles = [...ativos.values()];
       ativos.clear();
@@ -656,22 +952,9 @@ export async function iniciarOrquestracao(opts: {
   // feedback de disparo TÊM de compartilhar a mesma instância).
   const fila = criarFila({ db: prisma });
 
-  // 1. RELAY — pedidos já gravados pela api fluem p/ a fila.
-  const pararRelay = iniciarRelayOutbox({ contaId, intervaloMs: 1_000, sinal, fila });
-
-  // 2. FEEDBACK DISPARO — registra onTerminal ANTES de qualquer envio.
-  const pararFeedback = iniciarFeedbackDisparo({ contaId, publicador, fila });
-
-  // 2b. FEEDBACK CAMPANHA — MESMA Fila/onTerminal, filtra origem=campanha: fecha
-  //     reserva_cooldown (definitiva|liberada) + agrega o campanha_link_status
-  //     (✅ só quando TODOS entregam, ⚠️ parcial, ❌ nenhum).
-  const pararFeedbackCampanha = iniciarFeedbackCampanha({ contaId, fila });
-
-  // 3. REAPER — recupera leases órfãos / fecha incertos + varre cobertura
-  //    (aguardando_cobertura → grupo_descoberto).
-  const reaper = iniciarReaper({ contaId, fusoConta, intervaloMs: 5_000, sinal, fila });
-
-  // 4. SUPERVISOR — sobe/derruba ChipRunners (consumo+cadência+sessão+heartbeat).
+  // SUPERVISOR primeiro: os schedulers (rampa/reset) e o adaptador de reação (A6)
+  // dependem do seu `registry` p/ alcançar um chip vivo. O loop interno só começa
+  // a subir chips de forma assíncrona, então criá-lo aqui é seguro.
   const sup = iniciarSupervisorChips({
     contaId,
     fusoConta,
@@ -682,6 +965,52 @@ export async function iniciarOrquestracao(opts: {
     fila,
   });
 
+  // A6 — adaptador de REAÇÃO compartilhado: linkStatusId → (messageId,key,jid de
+  // entrada) → react ✅/⚠️/❌ pelo transporte de QUALQUER chip vivo no grupo de
+  // entrada (todos veem o mesmo grupo). Best-effort: nunca propaga throw.
+  const aplicarReacao = (linkStatusId: string, reacao: ReacaoFinal): void => {
+    void aplicarReacaoFinal(contaId, sup.registry, linkStatusId, reacao).catch((e) =>
+      console.error(`[${APP_NAME}] aplicar-reacao ${linkStatusId}`, e),
+    );
+  };
+
+  // 1. RELAY — pedidos já gravados pela api fluem p/ a fila.
+  const pararRelay = iniciarRelayOutbox({ contaId, intervaloMs: 1_000, sinal, fila });
+
+  // 2. FEEDBACK DISPARO — registra onTerminal ANTES de qualquer envio.
+  const pararFeedback = iniciarFeedbackDisparo({ contaId, publicador, fila });
+
+  // 2b. FEEDBACK CAMPANHA — MESMA Fila/onTerminal, filtra origem=campanha: fecha
+  //     reserva_cooldown (definitiva|liberada) + agrega o campanha_link_status
+  //     (✅ só quando TODOS entregam, ⚠️ parcial, ❌ nenhum) e aplica a reação
+  //     final no grupo de entrada (A6).
+  const pararFeedbackCampanha = iniciarFeedbackCampanha({ contaId, fila, aplicarReacao });
+
+  // 3. REAPER — recupera leases órfãos / fecha incertos + varre cobertura
+  //    (aguardando_cobertura → grupo_descoberto; A5 JÁ ligado dentro de reaper.tick).
+  const reaper = iniciarReaper({ contaId, fusoConta, intervaloMs: 5_000, sinal, fila });
+
+  // 4. GATING (C3) — promove aguardando_janela → elegivel (latência baixa).
+  const pararGating = iniciarGating({ contaId, fila, intervaloMs: 1_000, sinal });
+
+  // 5. RAMPA (C5/A7) — avança a curva de aquecimento + recomputa limite/cadência.
+  const pararRampa = iniciarRampaAquecimento({
+    contaId,
+    fusoConta,
+    intervaloMs: 60_000,
+    sinal,
+    registryChips: sup.registry,
+  });
+
+  // 6. RESET DIÁRIO (C6/A7) — cria a linha de saldo na virada do dia + cadência.
+  const pararReset = iniciarResetDiario({
+    contaId,
+    fusoConta,
+    intervaloMs: 60_000,
+    sinal,
+    registryChips: sup.registry,
+  });
+
   console.log(`[${APP_NAME}] orquestração iniciada (conta=${contaId}, fuso=${fusoConta})`);
 
   return {
@@ -689,12 +1018,56 @@ export async function iniciarOrquestracao(opts: {
     parar: async () => {
       // ordem inversa do boot.
       await sup.parar();
+      pararReset.parar();
+      pararRampa.parar();
+      pararGating.parar();
+      reaper.parar();
       pararFeedbackCampanha();
       pararFeedback();
-      reaper.parar();
       pararRelay();
     },
   };
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// A6 — aplica a reação FINAL (✅/⚠️/❌) na mensagem do grupo de entrada que
+// originou um link-status. Resolve messageId+key+jid de entrada do
+// campanha_link_status + conta/fonteConfig; reage pelo transporte de QUALQUER
+// chip vivo (todos veem o mesmo grupo de entrada). Best-effort.
+// ───────────────────────────────────────────────────────────────────────────
+async function aplicarReacaoFinal(
+  contaId: string,
+  registry: RegistryChips,
+  linkStatusId: string,
+  reacao: ReacaoFinal,
+): Promise<void> {
+  const cls = await prisma.campanhaLinkStatus.findUnique({
+    where: { id: linkStatusId },
+    select: { messageId: true, campanha: { select: { fonteConfig: true } } },
+  });
+  if (!cls) return;
+
+  // jid do grupo de entrada: por-campanha (fonteConfig) ?? central (conta).
+  const cfg = cls.campanha.fonteConfig as { grupo_entrada_jid?: string } | null;
+  let jidEntrada = cfg?.grupo_entrada_jid;
+  if (!jidEntrada) {
+    const conta = await prisma.conta.findUnique({
+      where: { id: contaId },
+      select: { grupoEntradaJid: true },
+    });
+    jidEntrada = conta?.grupoEntradaJid ?? undefined;
+  }
+  if (!jidEntrada) return; // sem grupo de entrada conhecido → nada a reagir.
+
+  // Qualquer chip vivo serve (todos no mesmo grupo de entrada).
+  const vivo = registry.todos()[0];
+  if (!vivo) return; // nenhum chip vivo p/ reagir agora.
+
+  await vivo.handle.transport.react(
+    jidEntrada as Jid,
+    cls.messageId as MessageId,
+    EMOJI[reacao],
+  );
 }
 
 // ───────────────────────────────────────────────────────────────────────────

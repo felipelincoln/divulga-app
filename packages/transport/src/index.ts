@@ -26,6 +26,12 @@ export {
 } from "./echo-guard.js";
 export type { EchoGuard, OutboundStore } from "./echo-guard.js";
 
+// Store durável Postgres do echo-guard (chip_outbound_durable). Importa
+// @divulga/db, então só os runners de produção que querem durabilidade real o
+// usam — o núcleo testável segue no in-memory store acima.
+export { prismaEchoStore } from "./echo-guard-prisma.js";
+export type { PrismaOutboundStoreDeps } from "./echo-guard-prisma.js";
+
 // Re-exporta a interface Transport de @divulga/contracts por conveniência.
 export type {
   Transport,

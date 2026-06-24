@@ -65,6 +65,14 @@ export interface ChipRunnerDeps {
    * socket. Best-effort/aditivo: NÃO altera o caminho de envio.
    */
   onRaiasDetidas?: (raias: ReadonlyArray<{ grupo: GrupoId; epoch: number }>) => void;
+  /**
+   * Hook OPCIONAL pós-ack confirmado (efeito colateral aditivo). Quando o ack do
+   * pedido finalmente chega, controles/reverter pode ter marcado um
+   * "revogar-ao-confirmar" para ele: a fiação (apps/workers) liga isto a
+   * `revogarAoConfirmar`, que dispara o revoke agora. Best-effort/aditivo: NÃO
+   * altera o caminho de envio. No-op quando não há marca pendente.
+   */
+  aoConfirmarAck?: (idPedido: string) => void;
   now?: () => Date;
   sleep?: (ms: number, sinal: AbortSignal) => Promise<void>;
 }
@@ -181,6 +189,9 @@ export class ChipRunner {
     this.d.cadencia.registrarEnvio(this.d.chip.id, this.now());
     // Hook aditivo pós-ack (publica saldo ao vivo na borda; no-op se não fiado).
     this.d.onEnvioOk?.(this.d.chip.id);
+    // Hook aditivo pós-ack: dispara revogar-ao-confirmar p/ este pedido (controles
+    // pode tê-lo marcado "em voo"). No-op se não fiado / sem marca pendente.
+    this.d.aoConfirmarAck?.(idPedido);
     void sinal;
   }
 

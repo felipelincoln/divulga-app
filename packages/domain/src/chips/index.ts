@@ -17,6 +17,7 @@ export type { CadenciaConfig, Rng } from "./cadencia.js";
 export { DespachoStore } from "./despacho.js";
 export type { DespachoRow, DespachoStoreDeps } from "./despacho.js";
 export { diaNoFuso, garantirSaldoDia, saldoRestante } from "./saldo.js";
+export { curvaAquecimento, diasDecorridos, DIAS_RAMPA } from "./rampa.js";
 export { Reaper } from "./reaper.js";
 export type { ReaperDeps, ReaperResultado } from "./reaper.js";
 export { varrerCobertura } from "./cobertura.js";

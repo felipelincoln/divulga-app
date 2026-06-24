@@ -49,6 +49,11 @@ export type { RelayDeps } from "./relay.js";
 export { onInbound, extrairLinkShopee } from "./ingestao.js";
 export type { IngestaoDeps, IngestaoResultado } from "./ingestao.js";
 
+export {
+  carregarCampanhaSnapshot,
+  carregarCampanhaPorGrupoEntrada,
+} from "./snapshot.js";
+
 export type {
   PipelineDeps,
   CampanhaSnapshot,
