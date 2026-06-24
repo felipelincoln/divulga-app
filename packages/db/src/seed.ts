@@ -12,8 +12,8 @@ import { PrismaClient, CONTA_PADRAO, withConta } from "./client.js";
 const TEMPLATE_DEFAULT_DE_POR = [
   "🔥 *$nome_produto*",
   "",
-  "{{cupom}}De: ~R$ $preco~",
-  "Por: *R$ $preco_com_cupom* 🎟️ Cupom: $cupom{{/cupom}}{{^cupom}}💰 *R$ $preco*{{/cupom}}",
+  "{{cupom}}De: ~$preco~",
+  "Por: *$preco_com_cupom* 🎟️ Cupom: $cupom{{/cupom}}{{^cupom}}💰 *$preco*{{/cupom}}",
   "",
   "🛒 $link_produto",
 ].join("\n");
