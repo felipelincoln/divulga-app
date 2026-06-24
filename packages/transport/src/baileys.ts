@@ -1047,19 +1047,19 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     jid: Jid,
     messageId: MessageId,
     emoji: string,
-    participant?: string,
+    chaveOriginal?: unknown,
   ): Promise<void> {
     if (!this.aberto || !this.sock) return; // best-effort
     try {
-      // Reagir exige a key da mensagem-alvo. fromMe:false (inbound de terceiro).
-      // Em GRUPO o `participant` (quem postou) é OBRIGATÓRIO — sem ele o WhatsApp
-      // não casa a mensagem e o react NÃO aplica (era o bug da reação invisível).
-      const key: WAMessageKey = {
-        remoteJid: jid,
-        id: messageId as string,
-        fromMe: false,
-        ...(participant ? { participant } : {}),
-      };
+      // Reagir exige a key EXATA da mensagem-alvo. Usa a key ORIGINAL inteira (do
+      // inbound/`campanha_link_status.key`) quando vier — ela traz `fromMe` E
+      // `participant` corretos. A msg do PRÓPRIO dono em grupo (postada por outro
+      // device do mesmo número) é `fromMe:true`; o WhatsApp WEB é estrito e NÃO
+      // casa a mensagem com `fromMe` errado → react invisível na web (o celular
+      // tolera). Fallback (sem key): reconstrói o mínimo p/ inbound de terceiro.
+      const ko = chaveOriginal as WAMessageKey | null | undefined;
+      const key: WAMessageKey =
+        ko && ko.id ? ko : { remoteJid: jid, id: messageId as string, fromMe: false };
       await this.sock.sendMessage(jid, { react: { text: emoji, key } });
     } catch (e) {
       // best-effort — não propaga, mas LOGA (antes era catch silencioso → falha invisível).

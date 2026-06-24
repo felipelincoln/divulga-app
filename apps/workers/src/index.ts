@@ -135,16 +135,6 @@ const EMOJI: Record<"ampulheta" | ReacaoFinal, string> = {
   x: "❌", // ❌
 };
 
-/**
- * Extrai o `participant` (jid de quem postou) da key crua do Baileys — guardada
- * opaca no inbound (`InboundEvento.key`) e na coluna `campanha_link_status.key`.
- * É OBRIGATÓRIO p/ reagir a mensagem de GRUPO; sem ele o react não aplica.
- */
-function participantDeKey(key: unknown): string | undefined {
-  const p = (key as { participant?: unknown } | null)?.participant;
-  return typeof p === "string" && p.length > 0 ? p : undefined;
-}
-
 // ───────────────────────────────────────────────────────────────────────────
 // PublicadorSse — contrato FINO que a borda de runtime (apps/api/dev.ts) ligará
 // ao SseBus + Topicos. Definido AQUI (não em @divulga/api) p/ manter a
@@ -487,7 +477,7 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
                 m.grupoEntradaJid as Jid,
                 m.messageId as MessageId,
                 EMOJI[reacao],
-                participantDeKey(m.key),
+                m.key, // key crua inteira (fromMe+participant exatos p/ a web)
               );
             },
           },
@@ -1633,7 +1623,7 @@ async function aplicarReacaoFinal(
     jidEntrada as Jid,
     cls.messageId as MessageId,
     EMOJI[reacao],
-    participantDeKey(cls.key),
+    cls.key, // key crua inteira (fromMe+participant exatos p/ a web)
   );
 }
 

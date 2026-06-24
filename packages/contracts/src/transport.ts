@@ -192,10 +192,11 @@ export interface Transport {
   ): Promise<SendAck>;
   /**
    * Reage a uma mensagem (ingestão: ⌛→✅/⚠️/❌). Best-effort.
-   * `participant` = quem postou (jid). É OBRIGATÓRIO p/ reagir em GRUPO — sem ele
-   * o WhatsApp não casa a mensagem-alvo e o react não aplica.
+   * `chaveOriginal` = a key CRUA da mensagem-alvo (WAMessageKey do inbound, opaca
+   * aqui). É o caminho correto: traz `fromMe` + `participant` exatos — sem ela o
+   * WhatsApp Web não casa a mensagem-alvo (a msg do próprio dono é `fromMe:true`).
    */
-  react(jid: Jid, messageId: MessageId, emoji: string, participant?: string): Promise<void>;
+  react(jid: Jid, messageId: MessageId, emoji: string, chaveOriginal?: unknown): Promise<void>;
   /**
    * "Apagar para todos" — best-effort: só o número que enviou, dentro da janela
    * de revoke. Usado por controles (reverter). (integracao-zap.md §Envio)
