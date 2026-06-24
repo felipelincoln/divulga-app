@@ -334,7 +334,7 @@ export function Performance() {
             ) : serie.length === 0 ? (
               <EstadoVazio>{COPY_SEM_COMISSAO}</EstadoVazio>
             ) : (
-              <ChartContainer config={chartConfigSerie} className='w-full'>
+              <ChartContainer config={chartConfigSerie} className='aspect-auto h-[300px] w-full'>
                 <AreaChart data={serie} margin={{ left: 12, right: 12 }}>
                   <CartesianGrid vertical={false} />
                   <XAxis
@@ -415,7 +415,7 @@ export function Performance() {
             ) : dadosCampanha.length === 0 ? (
               <EstadoVazio>{COPY_SEM_COMISSAO}</EstadoVazio>
             ) : (
-              <ChartContainer config={chartConfigCampanha} className='w-full'>
+              <ChartContainer config={chartConfigCampanha} className='aspect-auto h-[300px] w-full'>
                 <BarChart data={dadosCampanha} margin={{ left: 12, right: 12 }}>
                   <CartesianGrid vertical={false} />
                   <XAxis
