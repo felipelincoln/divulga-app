@@ -1,0 +1,27 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+# pnpm v11 ignora onlyBuiltDependencies em package.json.
+# A allowlist de build scripts (postinstall etc.) tem que ficar aqui.
+allowBuilds:
+  "@prisma/client": true
+  "@prisma/engines": true
+  baileys: true
+  esbuild: true
+  msgpackr-extract: true
+  prisma: true
+  protobufjs: true
+
+# baileys depende de `libsignal` publicado SÓ via git (git+https://.../libsignal-node).
+# É legítimo (impl do protocolo Signal), então liberamos subdeps "exóticos".
+blockExoticSubdeps: false
+
+# O resolver não declara dependência em zod, então seu `import 'zod/v4/core'`
+# caía no zod@3 hoistado (cujo shim v4/core reporta version.minor=0) e quebrava a
+# inferência do zodResolver com schemas zod v4 (minor=4) → "No overload matches".
+# Injetamos zod@4 como dependência do resolver p/ que ele resolva o v4/core certo.
+packageExtensions:
+  "@hookform/resolvers":
+    dependencies:
+      zod: "^4.0.0"

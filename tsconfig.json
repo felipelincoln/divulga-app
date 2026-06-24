@@ -1,0 +1,15 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/contracts" },
+    { "path": "packages/db" },
+    { "path": "packages/crypto" },
+    { "path": "packages/queue" },
+    { "path": "packages/transport" },
+    { "path": "packages/shopee" },
+    { "path": "packages/domain" },
+    { "path": "apps/api" },
+    { "path": "apps/workers" },
+    { "path": "apps/redirector" }
+  ]
+}

@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: divulga-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: divulga
+      POSTGRES_USER: divulga
+      POSTGRES_PASSWORD: divulga
+    ports:
+      - "5432:5432"
+    volumes:
+      - divulga-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U divulga -d divulga"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: divulga-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - divulga-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  divulga-pgdata:
+  divulga-redisdata:

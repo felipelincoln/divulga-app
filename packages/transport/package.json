@@ -1,0 +1,27 @@
+{
+  "name": "@divulga/transport",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./prisma": {
+      "types": "./dist/echo-guard-prisma.d.ts",
+      "import": "./dist/echo-guard-prisma.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@divulga/contracts": "workspace:*",
+    "@divulga/db": "workspace:*",
+    "baileys": "6.7.23"
+  }
+}

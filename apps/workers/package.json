@@ -1,0 +1,29 @@
+{
+  "name": "@divulga/workers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@divulga/contracts": "workspace:*",
+    "@divulga/crypto": "workspace:*",
+    "@divulga/db": "workspace:*",
+    "@divulga/domain": "workspace:*",
+    "@divulga/queue": "workspace:*",
+    "@divulga/shopee": "workspace:*",
+    "@divulga/transport": "workspace:*"
+  }
+}

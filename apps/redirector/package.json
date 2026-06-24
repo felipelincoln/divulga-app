@@ -1,0 +1,19 @@
+{
+  "name": "@divulga/redirector",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@divulga/contracts": "workspace:*",
+    "@divulga/db": "workspace:*",
+    "@divulga/domain": "workspace:*",
+    "fastify": "^5.2.0"
+  }
+}

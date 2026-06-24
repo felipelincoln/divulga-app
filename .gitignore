@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+.env
+.env.local
+
+# Prisma
+prisma/*.db
+prisma/*.db-journal
+**/generated/
+
+# Logs / misc
+*.log
+.DS_Store
+coverage/

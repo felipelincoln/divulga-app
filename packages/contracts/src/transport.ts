@@ -1,0 +1,177 @@
+// INTERFACE Transport — o gateway burro por número (1 chip = 1 número = 1 socket).
+//
+// Entrega MECANISMOS crus: abrir sessão, enviar, receber, listar grupos,
+// recibos — e nada mais. Não conhece produto/campanha/pedido/cooldown; não
+// inventa ritmo; não atribui grupo. Expõe HOOKS crus; quem consome cada um é da
+// camada de cima. Implementações: BaileysTransport (real) e FakeTransport (mock,
+// selecionado por env TRANSPORT=fake|baileys). (integracao-zap.md; arquitetura.md §4/§9)
+//
+// Os nomes/payloads dos hooks vêm de integracao-zap.md §"O que é" e §"Conversa com".
+
+import { z } from "zod";
+import { jidSchema, messageIdSchema } from "./ids.js";
+import type { Jid, MessageId } from "./ids.js";
+import {
+  classeDesconexaoSchema,
+  sendErroSchema,
+} from "./enums.js";
+import { postSchema } from "./post.js";
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PAYLOADS DOS HOOKS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// onQr — QR cru pro front pintar (connection.update → evento `qr`).
+export const qrEventoSchema = z.object({ qr: z.string() });
+export type QrEvento = z.infer<typeof qrEventoSchema>;
+
+// onOpen(phone) — sessão abriu; telefone do número conectado.
+export const openEventoSchema = z.object({ telefone: z.string() });
+export type OpenEvento = z.infer<typeof openEventoSchema>;
+
+// onLoggedOut — desconexão TERMINAL (401/403/device_removed): descarta cred,
+// alerta o dono, pede QR novo. Não reconecta.
+export const loggedOutEventoSchema = z.object({
+  // classe sempre "terminal" aqui; carregada p/ rastreio.
+  classe: classeDesconexaoSchema,
+  status_code: z.number().int().optional(),
+  motivo: z.string().optional(),
+});
+export type LoggedOutEvento = z.infer<typeof loggedOutEventoSchema>;
+
+// onGroups — discovery no `open` (groupFetchAllParticipating). Snapshot de
+// membership {jid, subject}[]. Vira a curadoria por chip.
+export const grupoDescobertoSchema = z.object({
+  jid: jidSchema,
+  subject: z.string(),
+});
+export type GrupoDescoberto = z.infer<typeof grupoDescobertoSchema>;
+export const groupsEventoSchema = z.array(grupoDescobertoSchema);
+export type GroupsEvento = z.infer<typeof groupsEventoSchema>;
+
+// onInbound — msg de grupo já filtrada na borda (notify/append, só @g.us,
+// anti-replay 90s, echo-guard via `sent`, dedup nível-1 `seen` por-conexão).
+// `key` opaca (p/ aplicar react a jusante). (integracao-zap.md §Ingestão)
+export const inboundEventoSchema = z.object({
+  group_jid: jidSchema,
+  message_id: messageIdSchema,
+  text: z.string(),
+  // key crua do Baileys (WAMessageKey) — opaca aqui; usada p/ react/revoke.
+  key: z.unknown(),
+});
+export type InboundEvento = z.infer<typeof inboundEventoSchema>;
+
+// onReceipts — recibo por-participante em grupo, CRU (volátil, parcial, só
+// positivos). userJid é um LID (pseudônimo estável por pessoa, não o telefone).
+// Interpretar (piso de alcance ≥N) e atribuir (pela messageId) é a jusante.
+// (integracao-zap.md §Receipts)
+export const reciboSchema = z.object({
+  message_id: messageIdSchema,
+  user_jid: z.string(), // LID
+  delivered_at: z.date().optional(),
+  read_at: z.date().optional(),
+});
+export type Recibo = z.infer<typeof reciboSchema>;
+export const receiptsEventoSchema = z.array(reciboSchema);
+export type ReceiptsEvento = z.infer<typeof receiptsEventoSchema>;
+
+// send(jid, content, messageId) — content é o post renderizado (opaco p/ o
+// transporte). messageId vem de FORA (determinístico do id_pedido). Só envia
+// com socket `open`; senão erro síncrono distinto (NotConnected), sem ack, sem
+// consumir. (integracao-zap.md §Envio)
+export const sendContentSchema = postSchema;
+export type SendContent = z.infer<typeof sendContentSchema>;
+
+// Ack cru do servidor ("aceito") devolvido pelo send. Idempotente por messageId
+// (reenvio com mesmo messageId devolve ack normalmente; o transporte não
+// distingue "deduplicado pelo WhatsApp" de "entregue agora").
+export const sendAckSchema = z.object({
+  message_id: messageIdSchema,
+  aceito_em: z.date(),
+});
+export type SendAck = z.infer<typeof sendAckSchema>;
+
+// Erro síncrono do send — recusado sem ack, sem consumir.
+export const sendErroResultadoSchema = z.object({
+  erro: sendErroSchema,
+  detalhe: z.string().optional(),
+});
+export type SendErroResultado = z.infer<typeof sendErroResultadoSchema>;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CONFIG do runner do transporte (jitter recebido de fora — nunca inventado).
+// ═══════════════════════════════════════════════════════════════════════════
+export const transportConfigSchema = z.object({
+  jitter_min_ms: z.number().int().nonnegative(),
+  jitter_max_ms: z.number().int().nonnegative(),
+});
+export type TransportConfig = z.infer<typeof transportConfigSchema>;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// A INTERFACE — TS puro (callbacks de registro de hook + ações). Zero I/O aqui;
+// as implementações (Baileys/Fake) vivem em packages/transport.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Função de cancelamento de inscrição de um hook. */
+export type Unsubscribe = () => void;
+
+/**
+ * Persistência de auth — o transporte só conhece estes dois hooks; cripto
+ * (AES-256-GCM, key_id) e banco ficam FORA dele. loadAuth devolve o blob
+ * `{creds, keys}` (opaco) ou null para pareamento fresco. (integracao-zap.md §Sessão)
+ */
+export interface AuthStore {
+  loadAuth(): Promise<unknown | null>;
+  saveAuth(blob: unknown): Promise<void>;
+}
+
+/**
+ * Transporte burro por número. Os `on*` registram hooks crus (o transporte não
+ * sabe quem consome); as ações (send/react/revoke/connect/logout/destroy)
+ * operam o socket. A vida do socket é amarrada a um lease vivo (single-owner),
+ * cujo algoritmo é da fila/orquestração — o transporte só o consome.
+ */
+export interface Transport {
+  // ── Hooks de sessão / descoberta ──────────────────────────────────────────
+  /** QR cru pro front pintar. */
+  onQr(cb: (e: QrEvento) => void): Unsubscribe;
+  /** Sessão abriu — telefone do número. */
+  onOpen(cb: (e: OpenEvento) => void): Unsubscribe;
+  /** Desconexão terminal — descartar cred, pedir QR novo. */
+  onLoggedOut(cb: (e: LoggedOutEvento) => void): Unsubscribe;
+  /** Discovery de grupos no `open` (snapshot de membership). */
+  onGroups(cb: (e: GroupsEvento) => void): Unsubscribe;
+
+  // ── Hooks de ingestão / métricas ─────────────────────────────────────────
+  /** Msg de grupo já filtrada na borda (notify/append, anti-replay, echo-guard). */
+  onInbound(cb: (e: InboundEvento) => void): Unsubscribe;
+  /** Recibo cru por-participante (piso de alcance; interpretar é a jusante). */
+  onReceipts(cb: (e: ReceiptsEvento) => void): Unsubscribe;
+
+  // ── Ações de envio ────────────────────────────────────────────────────────
+  /**
+   * Envia ao grupo. messageId vem de FORA (determinístico do id_pedido). Só com
+   * socket `open`; senão rejeita síncrono com SendErroResultado (sem ack, sem
+   * consumir). Reenvio com o mesmo messageId é idempotente no wire.
+   */
+  send(
+    jid: Jid,
+    content: SendContent,
+    messageId: MessageId
+  ): Promise<SendAck>;
+  /** Reage a uma mensagem (ingestão: ⌛→✅/⚠️/❌). Best-effort. */
+  react(jid: Jid, messageId: MessageId, emoji: string): Promise<void>;
+  /**
+   * "Apagar para todos" — best-effort: só o número que enviou, dentro da janela
+   * de revoke. Usado por controles (reverter). (integracao-zap.md §Envio)
+   */
+  revoke(jid: Jid, messageId: MessageId): Promise<void>;
+
+  // ── Ciclo de vida do socket ──────────────────────────────────────────────
+  /** Sobe o socket (dispara onQr no pareamento; onOpen ao escanear). */
+  connect(): Promise<void>;
+  /** Desloga (descarta cred cifrada). */
+  logout(): Promise<void>;
+  /** Para o runner / fecha o socket (perda de lease → stop imediato). */
+  destroy(): Promise<void>;
+}

@@ -1,0 +1,25 @@
+{
+  "name": "divulga-app",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "db:generate": "pnpm --filter @divulga/db db:generate",
+    "db:migrate": "pnpm --filter @divulga/db db:migrate",
+    "db:seed": "pnpm --filter @divulga/db db:seed",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "prettier": "^3.4.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
