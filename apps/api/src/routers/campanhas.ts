@@ -26,7 +26,7 @@ import type { ReverterDeps } from "@divulga/domain";
 import type { Cancelamento } from "@divulga/contracts";
 
 import { router, publicProcedure, efeitoExternoProcedure } from "../trpc.js";
-import { acionarColagem, depsPadrao } from "../acionar.js";
+import { acionarColagem } from "../acionar.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -257,7 +257,10 @@ export const campanhasRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const deps = depsPadrao(ctx.shopee);
+      // C7 — deps resolvidas POR CONTA dentro de acionarColagem: o ShopeeClient
+      // carrega as chaves DA CONTA (estado=ativa → conversão de afiliado real).
+      // NÃO passamos ctx.shopee (fachada só-central da request); deixar acionar
+      // resolver via depsPadraoDaConta.
       const resultadoPorLinha: Array<{
         link: string;
         status: "valido" | "invalido" | "loja_nao_suportada" | "resolucao_indisponivel";
@@ -268,7 +271,7 @@ export const campanhasRouter = router({
 
       for (const link of input.links) {
         try {
-          const r = await acionarColagem(ctx.contaId, input.id, link, deps);
+          const r = await acionarColagem(ctx.contaId, input.id, link);
           resultadoPorLinha.push({
             link,
             status:

@@ -23,8 +23,10 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { withConta } from "@divulga/db";
-import { encrypt, keyProviderFromEnv } from "@divulga/crypto";
-import type { KeyProvider } from "@divulga/crypto";
+import { decrypt, encrypt, keyProviderFromEnv } from "@divulga/crypto";
+import type { EncryptedBlob, KeyProvider } from "@divulga/crypto";
+import { sondarChavesConta, transporteFetch } from "@divulga/shopee";
+import { invalidarShopeeConta } from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -210,10 +212,8 @@ export const configRouter = router({
       return { id: chave.id, estado: chave.estado, appId: chave.appId };
     }),
 
-    // HEALTH-CHECK — revalida as chaves e dispara o sinal de chaves.
-    // WIRE-RUNTIME: a sondagem real (decifrar appSecretRef + chamada autenticada
-    // à Shopee p/ confirmar credencial) é runtime da frente SHOPEE; aqui marcamos
-    // a verificação (healthCheckEm) e mantemos o contrato { estado, ultima_verificacao }.
+    // HEALTH-CHECK — sonda REAL assinada com as chaves DA CONTA, deriva o estado
+    // real e dispara o sinal de chaves. (integracao-shopee §Ciclo de vida.)
     healthCheck: publicProcedure.mutation(async ({ ctx }) => {
       const chave = await withConta(
         ctx.contaId,
@@ -230,19 +230,44 @@ export const configRouter = router({
           message: "nenhuma chave Shopee configurada nesta conta",
         });
       }
-      // WIRE-RUNTIME: decifrar (decrypt(JSON.parse(chave.appSecretRef), keyProvider()))
-      // + sondar a API Shopee p/ derivar estado real (ativa|invalida|revogada) e
-      // emitir a notificação "chaves Shopee falharam" via ctx.notif em caso de erro.
+
+      // (1) DECIFRA o appSecret em memória (nunca persistido/logado).
+      const blob = JSON.parse(chave.appSecretRef) as EncryptedBlob;
+      const appSecret = decrypt(blob, keyProvider()).toString("utf8");
+
+      // (2) SONDA real assinada com as chaves da conta. `null` = transitório
+      //     (5xx/rede): NÃO rebaixa — só carimba a verificação, mantém o estado.
+      const estadoReal = await sondarChavesConta(
+        { appId: chave.appId, appSecret },
+        transporteFetch(),
+      );
+      const novoEstado = estadoReal ?? chave.estado;
+
       const agora = new Date();
       const atualizada = await withConta(
         ctx.contaId,
         (tx) =>
           tx.chaveShopeeConta.update({
             where: { id: chave.id },
-            data: { healthCheckEm: agora },
+            data: { estado: novoEstado, healthCheckEm: agora },
           }),
         ctx.db,
       );
+
+      // O ShopeeClient memoizado da conta pode ter ficado obsoleto (estado mudou):
+      // invalida p/ a próxima conversão refletir o estado novo.
+      invalidarShopeeConta(ctx.contaId);
+
+      // (3) TRANSIÇÃO ativa → não-ativa EM OPERAÇÃO → pausa + notifica
+      //     ("reconecte suas chaves"). sem-acesso-desde-sempre é silencioso
+      //     (caminho default genérico). (integracao-shopee §Ciclo de vida.)
+      if (chave.estado === "ativa" && novoEstado !== "ativa") {
+        await ctx.notif.emitir({
+          tipo: "chaves_shopee_falharam",
+          entidadeRef: ctx.contaId,
+        });
+      }
+
       return {
         estado: atualizada.estado,
         ultimaVerificacao: atualizada.healthCheckEm,

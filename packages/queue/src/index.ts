@@ -10,7 +10,7 @@
 
 export const PACKAGE_NAME = "@divulga/queue";
 
-export { criarFila } from "./fila.js";
+export { criarFila, intervaloLiberado } from "./fila.js";
 export type {
   Fila,
   DepositoResultado,

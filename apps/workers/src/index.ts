@@ -26,12 +26,24 @@ import {
   prismaEchoStore,
   type TransporteEtiquetado,
 } from "@divulga/transport";
-import { criarShopeeDoEnv } from "@divulga/shopee";
 import {
+  criarShopeeDoEnv,
+  lerSubidCampanhaMapa,
+  sondarChavesConta,
+  transporteFetch,
+} from "@divulga/shopee";
+import {
+  chavesContaDecifradas,
+  invalidarShopeeConta,
+  shopeeDaConta,
+} from "./shopee-conta.js";
+import {
+  decrypt,
   decryptChipAuth,
   encryptChipAuth,
   keyProviderFromEnv,
   type ChipAuthState,
+  type EncryptedBlob,
   type KeyProvider,
 } from "@divulga/crypto";
 import type {
@@ -66,6 +78,8 @@ import {
   contabilizarTerminalCampanha,
   resolverReservaTerminal,
   persistirRecibos,
+  reconciliarComissao,
+  registrarComissaoForaPlataforma,
   emitir,
   resolver,
   type CadenciaConfig,
@@ -77,6 +91,16 @@ import {
 } from "@divulga/domain";
 
 export const APP_NAME = "@divulga/workers";
+
+// Borda das chaves Shopee da conta (decifra + monta o client real). Re-exportado
+// p/ a api (acionadores) usar a MESMA resolução por-conta. (C7)
+export {
+  chavesContaDecifradas,
+  shopeeDaConta,
+  invalidarShopeeConta,
+  type ChavesContaDecifradas,
+  type EstadoChaveConta,
+} from "./shopee-conta.js";
 
 const LEASE_TTL_MS = 30_000;
 const LEASE_RAIA_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
@@ -222,10 +246,12 @@ export interface RegistryChips {
   todos(): Array<{ chipId: string; handle: RunnerHandle }>;
 }
 
-// Deps de PIPELINE compartilhadas (ingestão reusa o MESMO conjunto da colagem da
-// api): Shopee real + Prisma. Notif/wrapper ficam no default (best-effort).
-function criarPipelineDeps(): PipelineDeps {
-  return { shopee: criarShopeeDoEnv(), db: prisma };
+// Deps de PIPELINE da ingestão por CONTA: Shopee real JÁ com as chaves da conta
+// (C7 — memoizado por contaId, TTL curto), Prisma + notif. Sem isto a ingestão
+// resolveria com a fachada só-central e `converterAfiliado` nunca geraria link
+// real. Notif liga a porta da conta (chaves_shopee/resolucao_indisponivel).
+async function pipelineDepsDaConta(contaId: string): Promise<PipelineDeps> {
+  return { shopee: await shopeeDaConta(contaId), db: prisma, notif: criarNotifPort(contaId) };
 }
 
 /** Horas da janela ativa de chips da conta (base do piso de cadência). */
@@ -327,7 +353,6 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   // (dono do socket no grupo de entrada). A campanha-alvo é resolvida pelo
   // grupo de entrada (carregarCampanhaPorGrupoEntrada). Best-effort: um inbound
   // nunca derruba o runner.
-  const pipelineDeps = criarPipelineDeps();
   const unsubInbound = transport.onInbound((e: InboundEvento) => {
     const msg: InboundMsg = {
       contaId: contaId as ContaId,
@@ -337,22 +362,28 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       texto: e.text,
       chipId,
     };
-    void onInbound(
-      {
-        ...pipelineDeps,
-        carregarCampanhaPorGrupoEntrada: (cid, jid) =>
-          carregarCampanhaPorGrupoEntrada(prisma, cid, jid),
-        ehEco: (cid, mid) => echoGuard.ehNosso(cid as ChipIdContrato, mid as MessageId),
-        aplicarReact: async (m, reacao) => {
-          await transport.react(
-            m.grupoEntradaJid as Jid,
-            m.messageId as MessageId,
-            EMOJI[reacao],
-          );
-        },
-      },
-      msg,
-    ).catch((err) => console.error(`[${APP_NAME}] inbound chip ${chipId}`, err));
+    // Resolve as deps por-conta NO MOMENTO do inbound: o shopee carrega as chaves
+    // DA CONTA (memoizado, TTL curto) → converterAfiliado gera link real. (C7)
+    void pipelineDepsDaConta(contaId)
+      .then((pipelineDeps) =>
+        onInbound(
+          {
+            ...pipelineDeps,
+            carregarCampanhaPorGrupoEntrada: (cid, jid) =>
+              carregarCampanhaPorGrupoEntrada(prisma, cid, jid),
+            ehEco: (cid, mid) => echoGuard.ehNosso(cid as ChipIdContrato, mid as MessageId),
+            aplicarReact: async (m, reacao) => {
+              await transport.react(
+                m.grupoEntradaJid as Jid,
+                m.messageId as MessageId,
+                EMOJI[reacao],
+              );
+            },
+          },
+          msg,
+        ),
+      )
+      .catch((err) => console.error(`[${APP_NAME}] inbound chip ${chipId}`, err));
   });
 
   const cadencia = new Cadencia();
@@ -578,6 +609,167 @@ export function iniciarGating(opts: {
         await opts.fila.tickGating(opts.contaId as ContaId);
       } catch (e) {
         console.error(`[${APP_NAME}] gating`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// SCHEDULER DE COMISSÃO (C9) — puxa o relatório Shopee DA CONTA (ao-vivo +
+// validado) e reconcilia em `comissao` (idempotente por conversionId). Só roda
+// com chaves da conta ATIVAS (sem chaves → sem afiliado → sem relatório). A
+// LÓGICA de reconciliação é pura/idempotente (@divulga/domain); aqui só a AGENDA
+// + a puxada paginada. Janela móvel ≤90d (7d cobre last-click). Best-effort.
+// ───────────────────────────────────────────────────────────────────────────
+export function iniciarSchedulerComissao(opts: {
+  contaId: string;
+  intervaloMs: number;
+  sinal: AbortSignal;
+}): { parar: () => void } {
+  const tick = async (): Promise<void> => {
+    const cc = await chavesContaDecifradas(opts.contaId);
+    if (!cc || cc.estado !== "ativa") return; // sem chaves ativas → sem relatório.
+
+    const shopee = criarShopeeDoEnv({ chavesConta: cc.chaves, estadoChavesConta: "ativa" });
+    if (!shopee.conta) return; // fachada só-central (defensivo).
+
+    const ate = new Date();
+    const desde = new Date(ate.getTime() - 7 * 86_400_000); // janela móvel 7d (≤90d).
+
+    // subId1 → campanha_id interno (mapa inverso append-only). A reconciliação
+    // resolve o grupo (subId2) via subid_mapa por dentro.
+    const resolverCampanha = async (subId1: string): Promise<string> =>
+      (await lerSubidCampanhaMapa(opts.contaId, subId1)) ?? subId1;
+
+    // Puxa ao-vivo e validado. O validado avança o estado ao_vivo→validada e
+    // alimenta o balde "fora da plataforma" (total validado vs. atribuído).
+    for (const modo of ["ao_vivo", "validado"] as const) {
+      const conversions = await shopee.conta.puxarRelatorioComissao({ desde, ate, modo });
+
+      // Pré-resolve o mapa subId1→campanha p/ as conversions desta puxada (o
+      // resolver da reconciliação é SÍNCRONO; pré-carrega assíncrono aqui).
+      const mapa = new Map<string, string>();
+      for (const c of conversions) {
+        const sub1 = c.utmContent.split("-")[0]?.trim();
+        if (sub1 && !mapa.has(sub1)) mapa.set(sub1, await resolverCampanha(sub1));
+      }
+
+      await reconciliarComissao(
+        opts.contaId,
+        { desde, ate, conversions },
+        {
+          campanhaIdResolver: (subId1) => mapa.get(subId1) ?? subId1,
+          onAnomalia: (i) =>
+            console.warn(`[${APP_NAME}] comissão anomalia atribuição`, i),
+        },
+      );
+
+      // Balde fora-da-plataforma: total do validatedReport vs. atribuído.
+      if (modo === "validado") {
+        const totalValidado = conversions.reduce(
+          (acc, c) => acc + (c.receitaValidada ?? 0),
+          0,
+        );
+        await registrarComissaoForaPlataforma(
+          opts.contaId,
+          { desde, ate },
+          totalValidado,
+        );
+      }
+    }
+  };
+
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await tick();
+      } catch (e) {
+        console.error(`[${APP_NAME}] scheduler-comissao`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// HEALTH-CHECK SHOPEE (C8) — sonda periódica das chaves da conta. Espelha o
+// health-check do router config: decifra na borda + sonda assinada + atualiza o
+// estado (ativa→invalida/sem_acesso quando perde acesso EM OPERAÇÃO → notifica),
+// e invalida o cache do ShopeeClient da conta. Best-effort; transitório (null)
+// não rebaixa. (integracao-shopee §Ciclo de vida "ao conectar E periodicamente".)
+// ───────────────────────────────────────────────────────────────────────────
+export function iniciarHealthCheckShopee(opts: {
+  contaId: string;
+  intervaloMs: number;
+  sinal: AbortSignal;
+}): { parar: () => void } {
+  const notif = criarNotifPort(opts.contaId);
+
+  const tick = async (): Promise<void> => {
+    const chaves = await prisma.chaveShopeeConta.findMany({
+      where: { contaId: opts.contaId },
+    });
+    for (const chave of chaves) {
+      // Sonda só faz sentido p/ chaves que podem virar ativas (ativa/sem_acesso).
+      if (chave.estado === "revogada") continue;
+
+      let appSecret: string;
+      try {
+        const blob = JSON.parse(chave.appSecretRef) as EncryptedBlob;
+        appSecret = decrypt(blob, keyProviderFromEnv()).toString("utf8");
+      } catch (e) {
+        console.error(`[${APP_NAME}] health-check decrypt ${chave.id}`, e);
+        continue;
+      }
+
+      const estadoReal = await sondarChavesConta(
+        { appId: chave.appId, appSecret },
+        transporteFetch(),
+      );
+      const novoEstado = estadoReal ?? chave.estado; // transitório → mantém.
+      if (novoEstado === chave.estado) {
+        // só carimba a verificação (sem mudança de estado).
+        await withConta(
+          opts.contaId,
+          (tx) =>
+            tx.chaveShopeeConta.update({
+              where: { id: chave.id },
+              data: { healthCheckEm: new Date() },
+            }),
+          prisma,
+        );
+        continue;
+      }
+
+      await withConta(
+        opts.contaId,
+        (tx) =>
+          tx.chaveShopeeConta.update({
+            where: { id: chave.id },
+            data: { estado: novoEstado, healthCheckEm: new Date() },
+          }),
+        prisma,
+      );
+      invalidarShopeeConta(opts.contaId);
+
+      // ativa → não-ativa EM OPERAÇÃO → pausa + notifica.
+      if (chave.estado === "ativa" && novoEstado !== "ativa") {
+        await notif.emitir({ tipo: "chaves_shopee_falharam", entidadeRef: opts.contaId });
+      }
+    }
+  };
+
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await tick();
+      } catch (e) {
+        console.error(`[${APP_NAME}] health-check-shopee`, e);
       }
       await sleep(opts.intervaloMs, opts.sinal);
     }
@@ -1011,6 +1203,20 @@ export async function iniciarOrquestracao(opts: {
     registryChips: sup.registry,
   });
 
+  // 7. HEALTH-CHECK SHOPEE (C8) — sonda periódica das chaves da conta (~6h).
+  const pararHealthShopee = iniciarHealthCheckShopee({
+    contaId,
+    intervaloMs: 6 * 60 * 60 * 1000,
+    sinal,
+  });
+
+  // 8. SCHEDULER DE COMISSÃO (C9) — puxa relatório + reconcilia (~30min).
+  const pararComissao = iniciarSchedulerComissao({
+    contaId,
+    intervaloMs: 30 * 60 * 1000,
+    sinal,
+  });
+
   console.log(`[${APP_NAME}] orquestração iniciada (conta=${contaId}, fuso=${fusoConta})`);
 
   return {
@@ -1018,6 +1224,8 @@ export async function iniciarOrquestracao(opts: {
     parar: async () => {
       // ordem inversa do boot.
       await sup.parar();
+      pararComissao.parar();
+      pararHealthShopee.parar();
       pararReset.parar();
       pararRampa.parar();
       pararGating.parar();

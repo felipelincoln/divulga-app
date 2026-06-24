@@ -19,10 +19,18 @@ import { buscarThumbnailSegura } from "./anti-ssrf.js";
 import type { ThumbnailSegura, DnsResolver, Fetcher } from "./anti-ssrf.js";
 import { assinarRequisicao } from "./assinatura.js";
 import type { MaterialAssinatura } from "./assinatura.js";
-import type { ClienteCentral, ClienteConta, ShopeeClient } from "./client.js";
+import type {
+  ClienteCentral,
+  ClienteConta,
+  ConversionShopee,
+  ModoRelatorioComissao,
+  ShopeeClient,
+} from "./client.js";
 import {
+  bodyConversionReport,
   bodyGenerateShortLink,
   bodyProductOffer,
+  bodyValidatedReport,
   codigoErro,
   ENDPOINT_BR,
   ERRO_RATE_LIMIT,
@@ -30,7 +38,11 @@ import {
   ERRO_SUBID,
   ERROS_INVALID_SIGN,
 } from "./graphql.js";
-import type { ProductOfferNode, RespostaGraphQL } from "./graphql.js";
+import type {
+  ProductOfferNode,
+  RelatorioRespostaGraphQL,
+  RespostaGraphQL,
+} from "./graphql.js";
 import type { TokenBucket } from "./token-bucket.js";
 import { assertSubIdValido, ShopeeError } from "./types.js";
 import type {
@@ -239,6 +251,71 @@ class RealConta implements ClienteConta {
     }
     return short;
   }
+
+  async puxarRelatorioComissao(p: {
+    desde: Date;
+    ate: Date;
+    modo: ModoRelatorioComissao;
+  }): Promise<readonly ConversionShopee[]> {
+    const out: ConversionShopee[] = [];
+    let scrollId: string | undefined;
+
+    do {
+      const body =
+        p.modo === "validado"
+          ? bodyValidatedReport(unixSeg(p.desde), unixSeg(p.ate), scrollId)
+          : bodyConversionReport(unixSeg(p.desde), unixSeg(p.ate), scrollId);
+
+      // Reassina a CADA página (timestamp fresco). Assina com as chaves DA CONTA.
+      const material: MaterialAssinatura = this.chaves;
+      const ass = assinarRequisicao(material, body, this.agora());
+
+      // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
+      const resp = await this.transporte(ENDPOINT_BR, ass.headers, ass.payload);
+
+      // 5xx do gateway = transitório (a campanha/scheduler reagenda), NÃO falha de
+      // chave — não pausa a conta por um soluço do endpoint.
+      if (resp.status >= 500) {
+        throw new ShopeeError("erro_transitorio", `relatório de comissão 5xx (${resp.status})`);
+      }
+
+      const gql = resp.json as RespostaGraphQL<RelatorioRespostaGraphQL>;
+      const code = codigoErro(gql);
+      if (code != null) {
+        // erros de auth/sem-acesso → sinal de chaves (chaves_invalidas).
+        throw erroDeCodigoConversao(code);
+      }
+
+      const pg = gql.data?.conversionReport ?? gql.data?.validatedReport;
+      for (const n of pg?.nodes ?? []) {
+        out.push({
+          conversionId: n.conversionId,
+          utmContent: n.utmContent ?? "",
+          receitaAoVivo: numReais(n.totalCommission),
+          receitaValidada:
+            p.modo === "validado" ? numReais(n.validatedCommission) : null,
+        });
+      }
+      scrollId =
+        pg?.pageInfo.hasNextPage && pg.pageInfo.scrollId
+          ? pg.pageInfo.scrollId
+          : undefined;
+    } while (scrollId);
+
+    return out;
+  }
+}
+
+/** Unix em SEGUNDOS (a Shopee usa segundos; a janela do relatório é em seg). */
+function unixSeg(d: Date): number {
+  return Math.floor(d.getTime() / 1000);
+}
+
+/** Reais (string "12.34") → number; ausente/NaN → 0. */
+function numReais(v: string | null | undefined): number {
+  if (v == null) return 0;
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) ? n : 0;
 }
 
 // ────────────────────────────────────────────────────────────────────────────

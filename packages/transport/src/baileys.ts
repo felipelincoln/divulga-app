@@ -170,6 +170,65 @@ function longParaNumero(v: number | { toString(): string } | null | undefined): 
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Extrai a 1ª URL http(s) do texto (o link de produto/redirect do post) p/ o
+ * `canonical-url` da prévia nativa. Sem link → undefined (texto puro). Função
+ * pura, sem I/O — o transporte continua burro.
+ */
+export function primeiroLink(texto: string): string | undefined {
+  const m = texto.match(/https?:\/\/[^\s]+/);
+  return m ? m[0] : undefined;
+}
+
+/** Card da prévia nativa (WAUrlInfo manual) — sem thumbnail própria. */
+export interface ConteudoCardWA {
+  text: string;
+  linkPreview?: {
+    "canonical-url": string;
+    "matched-text": string;
+    title: string;
+    description: string;
+  };
+}
+
+/**
+ * Monta o conteúdo do CARD (PURO): texto + PRÉVIA NATIVA do link (link preview do
+ * WhatsApp). Sem compositor de imagem (decisão do dono: prévia nativa, não hero).
+ * Honra os controles da prévia (título/descrição/imagem ON/OFF) conforme o que a
+ * montagem populou em `content.previa` (campo ausente = controle desligado).
+ *
+ * `jpegThumbnail` exige um Buffer; `previa.imagem` aqui é uma URL/ref OPACA
+ * (post.ts §previa.imagem). O transporte é BURRO — NÃO faz I/O de rede p/ baixar
+ * a imagem (anti-SSRF + anti-ban vivem na montagem). Quando a montagem passar a
+ * gravar a thumbnail JÁ como Buffer/base64, ligar `jpegThumbnail` aqui. Por ora,
+ * prévia nativa por metadados (title/description + canonical-url).
+ *
+ * // VALIDAR-E2E: shape exato do WAUrlInfo aceito pelo Baileys (canonical-url/
+ * // matched-text/title/description) e se jpegThumbnail exige Buffer.
+ */
+export function montarConteudoCard(content: SendContent): ConteudoCardWA {
+  const text = content.texto;
+  const previa = content.previa;
+  const url = primeiroLink(text);
+
+  // Sem prévia configurada OU sem link no texto → texto puro (o WhatsApp ainda
+  // pode desdobrar o link sozinho; não forçamos card; generateHighQualityLinkPreview
+  // continua OFF por anti-ban, ver options do sendMessage).
+  if (!url || !previa || (!previa.titulo && !previa.descricao && !previa.imagem)) {
+    return { text };
+  }
+
+  return {
+    text,
+    linkPreview: {
+      "canonical-url": url,
+      "matched-text": url,
+      title: previa.titulo ?? "",
+      description: previa.descricao ?? "",
+    },
+  };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // TtlSet — conjunto em memória com expiração por entrada (o `seen` por-conexão).
 // ═══════════════════════════════════════════════════════════════════════════
@@ -853,9 +912,9 @@ export class BaileysTransport implements Transport {
       }
       return { document: url, caption, mimetype: md.mimetype ?? "application/octet-stream" };
     }
-    // Card: texto + (opcional) link preview. generateHighQualityLinkPreview está
-    // desligado por anti-ban; o preview rico fica a cargo do próprio WhatsApp.
-    return { text: content.texto };
+    // Card: texto + PRÉVIA NATIVA do link (link preview do WhatsApp). A montagem
+    // do conteúdo é PURA (montarConteudoCard) — testável sem socket.
+    return montarConteudoCard(content) as Parameters<WASocket["sendMessage"]>[1];
   }
 
   private async aplicarJitter(): Promise<void> {

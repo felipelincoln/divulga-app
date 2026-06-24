@@ -7,6 +7,7 @@
 
 import { prisma } from "@divulga/db";
 import { criarShopeeDoEnv, type ShopeeClient } from "@divulga/shopee";
+import { shopeeDaConta } from "@divulga/workers";
 import {
   carregarCampanhaSnapshot as carregarCampanhaSnapshotDb,
   dispararRapido,
@@ -37,26 +38,39 @@ export function depsPadrao(shopee: ShopeeClient = criarShopeeDoEnv()): PipelineD
 }
 
 /**
+ * Deps dos producers JÁ com as chaves DA CONTA (C7): resolve o ShopeeClient
+ * por-conta (decifra o appSecret na borda; memoizado). Com chaves ativas,
+ * `deps.shopee.conta` fica exposto → a colagem com `converterAfiliado` gera link
+ * real. Sem chaves → fachada só-central (genérico).
+ */
+export async function depsPadraoDaConta(contaId: string): Promise<PipelineDeps> {
+  return { shopee: await shopeeDaConta(contaId), db: prisma };
+}
+
+/**
  * Rota CAMPANHA via COLAGEM: a UI cola 1 link → resolve/reserva/monta/grava por
  * grupo. (Sem onInbound/dedup de wire; o pipeline é o mesmo da ingestão.)
+ * Resolve as deps por-conta (chaves Shopee da conta) ANTES de processar.
  */
 export async function acionarColagem(
   contaId: string,
   campanhaId: string,
   linkCru: string,
-  deps: PipelineDeps = depsPadrao(),
+  deps?: PipelineDeps,
 ): Promise<ProcessarLinkResultado> {
+  const d = deps ?? (await depsPadraoDaConta(contaId));
   const campanha = await carregarCampanhaSnapshot(contaId, campanhaId);
   if (!campanha) {
     throw new Error(`campanha ${campanhaId} não encontrada`);
   }
-  return processarLink(deps, { contaId: contaId as ContaId, campanha, linkCru });
+  return processarLink(d, { contaId: contaId as ContaId, campanha, linkCru });
 }
 
 /** Rota DISPARO RÁPIDO: msg crua + grupos ad-hoc (passagem-livre). */
 export async function acionarDisparoRapido(
   e: DisparoRapidoEntrada,
-  deps: PipelineDeps = depsPadrao(),
+  deps?: PipelineDeps,
 ): Promise<{ aceitos: number }> {
-  return dispararRapido(deps, e);
+  const d = deps ?? (await depsPadraoDaConta(e.contaId as string));
+  return dispararRapido(d, e);
 }

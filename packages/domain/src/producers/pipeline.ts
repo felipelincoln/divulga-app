@@ -24,6 +24,7 @@ import {
   lerResolucao,
   reconstruirLinkProduto,
   registrarSubidMapa,
+  registrarSubidCampanhaMapa,
   ShopeeError,
 } from "@divulga/shopee";
 import type { ProdutoCanonico as ShopeeProduto } from "@divulga/shopee";
@@ -163,7 +164,12 @@ async function linkDoGrupo(
     // TODA comissão de campanha própria cai em "não atribuído". Registramos
     // ANTES de gerar o link (append-only/idempotente; ON CONFLICT DO NOTHING).
     const subId2Grupo = subIdSeguro(grupoId);
+    const subId1Campanha = subIdSeguro(e.campanha.campanhaId);
     await registrarSubidMapa(e.contaId, subId2Grupo, grupoId, deps.db);
+    // subId1 = subIdSeguro(campanha_id) é namespaced/lossy → grava o mapa inverso
+    // subId1→campanha_id (append-only) p/ a reconciliação resolver a campanha do
+    // relatório Shopee. Sem isto a comissão atribuiria pelo subId cru. (C9)
+    await registrarSubidCampanhaMapa(e.contaId, subId1Campanha, e.campanha.campanhaId, deps.db);
     const { shortLink } = await getOrCreateLinkAfiliado(
       {
         contaId: e.contaId,
@@ -174,7 +180,7 @@ async function linkDoGrupo(
       () =>
         deps.shopee.conta!.gerarLinkAfiliado(
           { shopId: produto.shopId, itemId: produto.itemId },
-          { campanha: subIdSeguro(e.campanha.campanhaId), grupo: subId2Grupo },
+          { campanha: subId1Campanha, grupo: subId2Grupo },
         ),
       deps.db,
     );

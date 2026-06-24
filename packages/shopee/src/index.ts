@@ -26,6 +26,7 @@ export * from "./url.js";
 export * from "./client.js";
 export * from "./assinatura.js";
 export * from "./graphql.js";
+export * from "./health.js";
 export * from "./token-bucket.js";
 export * from "./anti-ssrf.js";
 export * from "./hash.js";
@@ -69,6 +70,8 @@ export {
   getOrCreateLinkAfiliado,
   registrarSubidMapa,
   lerSubidMapa,
+  registrarSubidCampanhaMapa,
+  lerSubidCampanhaMapa,
   ehConflitoUnico,
   type RegistroResolucao,
   type ResolucaoDesfechoDb,

@@ -270,11 +270,13 @@ model Conta {
   resolucaoCaches      ResolucaoCache[]
   chaveShopee          ChaveShopeeConta[]
   subidMapas           SubidMapa[]
+  subidCampanhaMapas   SubidCampanhaMapa[]
   linkAfiliadoCaches   LinkAfiliadoCache[]
   templates            Template[]
   variaveis            Variavel[]
   cupons               Cupom[]
   pedidos              Pedido[]
+  rateKeyLiberacoes    RateKeyLiberacao[]
   outboxItens          Outbox[]
   disparos            Disparo[]
   reservasCooldown     ReservaCooldown[]
@@ -523,6 +525,7 @@ model Campanha {
   grupos               CampanhaGrupo[]
   campanhaLinkStatuses CampanhaLinkStatus[]
   linkAfiliadoCaches   LinkAfiliadoCache[]
+  subidCampanhaMapas   SubidCampanhaMapa[]
   acoesForcar          AcaoForcar[]
 
   @@index([contaId, status])
@@ -695,6 +698,25 @@ model SubidMapa {
   @@map("subid_mapa")
 }
 
+/// subId1 → campanha, append-only por conta. Espelha SubidMapa (subId2→grupo): o
+/// pipeline grava subId1 = subIdSeguro(campanha_id) (namespaced, lossy), então a
+/// reconciliação precisa do mapa inverso p/ resolver o campanha_id interno do
+/// relatório Shopee. Append-only: relatórios atrasados (até 90d) sempre resolvem.
+model SubidCampanhaMapa {
+  contaId String @map("conta_id")
+  conta   Conta  @relation(fields: [contaId], references: [id])
+  subid1  String
+
+  campanhaId String   @map("campanha_id")
+  campanha   Campanha @relation(fields: [campanhaId], references: [id])
+
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@id([contaId, subid1])
+  @@index([campanhaId])
+  @@map("subid_campanha_mapa")
+}
+
 /// get-or-create atômico por (conta, produto, campanha, grupo).
 model LinkAfiliadoCache {
   contaId           String          @map("conta_id")
@@ -845,6 +867,22 @@ model Pedido {
   @@index([batchId])
   @@index([contaId, estado])
   @@map("pedido")
+}
+
+/// Última liberação por chave de ritmo — enforce do intervalo_seg por campanha
+/// (C4). O tickGating só promove um pedido de uma rate_key quando
+/// `ultima_em + intervalo_seg <= agora`; o UPSERT roda na MESMA TX da promoção
+/// (atômico) → duas instâncias de gating concorrentes nunca promovem dentro do
+/// mesmo intervalo. (fila-de-envios.md §Gating "o intervalo espaça as liberações
+/// por rate_key, global por chave".)
+model RateKeyLiberacao {
+  contaId  String   @map("conta_id")
+  conta    Conta    @relation(fields: [contaId], references: [id])
+  rateKey  String   @map("rate_key")
+  ultimaEm DateTime @map("ultima_em")
+
+  @@id([contaId, rateKey])
+  @@map("rate_key_liberacao")
 }
 
 /// Tombstone durável — sobrevive ao terminal; replay = no-op.

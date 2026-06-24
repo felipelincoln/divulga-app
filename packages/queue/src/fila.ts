@@ -521,15 +521,25 @@ class FilaImpl implements Fila {
     return withConta(
       conta_id,
       async (tx) => {
-        // Espaçamento GLOBAL por rate_key: no máx. um pedido por rate_key vira
-        // elegível por tick — serializa as liberações da mesma chave entre raias
-        // e consumidores. Postgres NÃO permite DISTINCT ON + FOR UPDATE na mesma
-        // query, então: (1) `travados` tranca as linhas devidas com SKIP LOCKED
-        // (sem DISTINCT); (2) `eleitos` escolhe o 1º de cada rate_key via DISTINCT
-        // ON sobre as travadas; (3) o UPDATE promove só os eleitos.
+        // Espaçamento GLOBAL por rate_key + ENFORCE do intervalo_seg por campanha
+        // (C4): no máx. um pedido por rate_key vira elegível por tick, E só quando
+        // `ultima_liberacao + intervalo_seg <= agora`. Postgres NÃO permite
+        // DISTINCT ON + FOR UPDATE na mesma query, então:
+        //  (1) `travados` tranca as linhas devidas com SKIP LOCKED (serializa a
+        //      raia entre ticks concorrentes) e lê o intervalo_seg da política;
+        //  (2) `eleitos` escolhe o 1º de cada rate_key (DISTINCT ON) FILTRANDO
+        //      pela última liberação da rate_key (rate_key_liberacao) +
+        //      intervalo_seg;
+        //  (3) `promovidos` promove os eleitos a elegivel (RETURNING);
+        //  (4) o UPSERT em rate_key_liberacao carimba a liberação na MESMA TX —
+        //      atômico: duas instâncias de gating concorrentes nunca promovem
+        //      dentro do mesmo intervalo (a 2ª vê o ultima_em bumpado ou trava no
+        //      lock da linha). disparo_rapido tem intervalo_seg=0 e nasce elegivel
+        //      no depósito, então não entra aqui.
         const promovidos = await tx.$queryRaw<{ id_pedido: string }[]>`
           WITH travados AS (
-            SELECT id_pedido, rate_key, disponivel_em, depositado_em
+            SELECT id_pedido, rate_key, disponivel_em, depositado_em,
+                   COALESCE((politica_disparo->>'intervalo_seg')::int, 0) AS intervalo_seg
             FROM pedido
             WHERE conta_id = ${conta_id}
               AND estado = 'pendente'
@@ -538,15 +548,28 @@ class FilaImpl implements Fila {
             FOR UPDATE SKIP LOCKED
           ),
           eleitos AS (
-            SELECT DISTINCT ON (rate_key) id_pedido
-            FROM travados
-            ORDER BY rate_key, disponivel_em ASC NULLS FIRST, depositado_em ASC
+            SELECT DISTINCT ON (t.rate_key) t.id_pedido, t.rate_key
+            FROM travados t
+            LEFT JOIN rate_key_liberacao l
+              ON l.conta_id = ${conta_id} AND l.rate_key = t.rate_key
+            WHERE l.ultima_em IS NULL
+               OR l.ultima_em + (t.intervalo_seg || ' seconds')::interval <= ${agora}
+            ORDER BY t.rate_key, t.disponivel_em ASC NULLS FIRST, t.depositado_em ASC
+          ),
+          promovidos AS (
+            UPDATE pedido p
+            SET sub_estado = 'elegivel', atualizado_em = ${agora}
+            FROM eleitos e
+            WHERE p.id_pedido = e.id_pedido
+            RETURNING p.id_pedido, p.rate_key
+          ),
+          carimbo AS (
+            INSERT INTO rate_key_liberacao (conta_id, rate_key, ultima_em)
+            SELECT ${conta_id}, rate_key, ${agora} FROM promovidos
+            ON CONFLICT (conta_id, rate_key)
+              DO UPDATE SET ultima_em = EXCLUDED.ultima_em
           )
-          UPDATE pedido p
-          SET sub_estado = 'elegivel', atualizado_em = ${agora}
-          FROM eleitos e
-          WHERE p.id_pedido = e.id_pedido
-          RETURNING p.id_pedido
+          SELECT id_pedido FROM promovidos
         `;
         return promovidos.map((r) => r.id_pedido as IdPedido);
       },
@@ -569,6 +592,25 @@ class RollbackSemErro extends Error {
     super("rollback-sem-erro");
     this.name = "RollbackSemErro";
   }
+}
+
+/**
+ * Predicado PURO do enforce de `intervalo_seg` por rate_key (C4) — espelha a
+ * cláusula SQL do `tickGating` (`l.ultima_em IS NULL OR l.ultima_em +
+ * intervalo_seg <= agora`). Exposto p/ teste determinístico do cálculo do
+ * intervalo (a query real é a fonte da verdade; este é o mesmo cálculo em TS).
+ *
+ * @param ultimaEm    última liberação da rate_key (null = nunca liberada).
+ * @param intervaloSeg espaçamento por campanha em segundos (0 = sem espaçamento).
+ * @param agora       instante do tick.
+ */
+export function intervaloLiberado(
+  ultimaEm: Date | null | undefined,
+  intervaloSeg: number,
+  agora: Date,
+): boolean {
+  if (!ultimaEm) return true; // nunca liberada → libera.
+  return ultimaEm.getTime() + intervaloSeg * 1000 <= agora.getTime();
 }
 
 /**

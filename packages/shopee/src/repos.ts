@@ -241,6 +241,52 @@ export async function registrarSubidMapa(
   );
 }
 
+/**
+ * Registra o mapa subId1→campanha de forma APPEND-ONLY (espelha registrarSubidMapa
+ * p/ subId2→grupo). O pipeline grava subId1 = subIdSeguro(campanha_id) — lossy e
+ * namespaced —, então a reconciliação precisa deste mapa inverso p/ resolver o
+ * campanha_id interno do utmContent. Idempotente: regravar o mesmo par é no-op;
+ * nunca sobrescreve o campanha de um subId1 existente (relatórios atrasados até
+ * 90d resolvem à campanha original).
+ */
+export async function registrarSubidCampanhaMapa(
+  contaId: string,
+  subid1: string,
+  campanhaId: string,
+  client: PrismaClient = prismaSingleton,
+): Promise<void> {
+  await withConta(
+    contaId,
+    async (tx) => {
+      await tx.subidCampanhaMapa.upsert({
+        where: { contaId_subid1: { contaId, subid1 } },
+        create: { contaId, subid1, campanhaId },
+        update: {}, // append-only: não toca a campanha existente.
+      });
+    },
+    client,
+  );
+}
+
+/** Lê o campanha_id de um subId1 (pra reconciliar o relatório de comissão). */
+export async function lerSubidCampanhaMapa(
+  contaId: string,
+  subid1: string,
+  client: PrismaClient = prismaSingleton,
+): Promise<string | null> {
+  return withConta(
+    contaId,
+    async (tx) => {
+      const r = await tx.subidCampanhaMapa.findUnique({
+        where: { contaId_subid1: { contaId, subid1 } },
+        select: { campanhaId: true },
+      });
+      return r?.campanhaId ?? null;
+    },
+    client,
+  );
+}
+
 /** Lê o grupo de um subId2 (pra reconciliar o relatório de comissão). */
 export async function lerSubidMapa(
   contaId: string,

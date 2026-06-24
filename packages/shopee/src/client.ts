@@ -18,6 +18,25 @@ import type { ThumbnailSegura } from "./anti-ssrf.js";
 import type { DesfechoResolucao, ParCanonico, SubIds } from "./types.js";
 
 /**
+ * Uma conversion do relatório Shopee (conversionReport / validatedReport),
+ * normalizada. `utmContent` traz os subIds concatenados por hífen
+ * (subId1-subId2-…); a reconciliação (@divulga/domain) faz o parse posicional.
+ * `receitaValidada` presente ⇒ a Shopee VALIDOU; ausente/null ⇒ projeção ao-vivo.
+ *
+ * Estruturalmente idêntico ao `ConversionShopee` que `reconciliarComissao`
+ * consome (metricas) — fechamento limpo sem acoplar domínio↔shopee por tipo.
+ */
+export interface ConversionShopee {
+  readonly conversionId: string;
+  readonly utmContent: string;
+  readonly receitaAoVivo: number;
+  readonly receitaValidada?: number | null;
+}
+
+/** Modo da puxada de relatório: ao-vivo (projeção) ou validado (confirmado). */
+export type ModoRelatorioComissao = "ao_vivo" | "validado";
+
+/**
  * Cliente da CHAVE CENTRAL — só-leitura. Resolve/valida produto e busca a
  * thumbnail segura. NÃO tem `gerarLinkAfiliado`: a separação é física, não
  * convencional. O flag `geraLink` é SEMPRE `false` aqui (assertível em runtime).
@@ -56,6 +75,18 @@ export interface ClienteConta {
    * genérico em silêncio).
    */
   gerarLinkAfiliado(produto: ParCanonico, subIds: SubIds): Promise<string>;
+
+  /**
+   * Puxa o relatório de comissão DA CONTA (`conversionReport` ao-vivo /
+   * `validatedReport` confirmado), paginado por `scrollId`, assinado com as
+   * chaves da conta. Devolve a lista normalizada que `reconciliarComissao`
+   * consome. Janela ≤ 90d (integracao-shopee §Comissão).
+   */
+  puxarRelatorioComissao(p: {
+    readonly desde: Date;
+    readonly ate: Date;
+    readonly modo: ModoRelatorioComissao;
+  }): Promise<readonly ConversionShopee[]>;
 }
 
 /**

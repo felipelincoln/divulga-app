@@ -51,6 +51,77 @@ export function bodyGenerateShortLink(originUrl: string, subIds: SubIds): string
   });
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// Relatório de comissão (conversionReport ao-vivo / validatedReport confirmado)
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Body do `conversionReport` (ao vivo, projeção) — janela [desdeSeg, ateSeg] em
+ * Unix SEGUNDOS, paginado por `scrollId` (cursor de ~30s). Os subIds voltam
+ * concatenados no `utmContent` (subId1-subId2-…) → a reconciliação faz o parse
+ * posicional.
+ *
+ * // VALIDAR-E2E: os nomes exatos dos campos do relatório BR (corpo + cursor),
+ * // o formato do `utmContent` com 2 subIds e a vida do `scrollId`.
+ */
+export function bodyConversionReport(
+  desdeSeg: number,
+  ateSeg: number,
+  scrollId?: string,
+): string {
+  const args =
+    `purchaseTimeStart:${desdeSeg.toString()},purchaseTimeEnd:${ateSeg.toString()},limit:500` +
+    (scrollId ? `,scrollId:${JSON.stringify(scrollId)}` : "");
+  return JSON.stringify({
+    query:
+      `{conversionReport(${args}){` +
+      `nodes{conversionId utmContent totalCommission}` +
+      `pageInfo{hasNextPage scrollId}}}`,
+  });
+}
+
+/**
+ * Body do `validatedReport` (confirmado/pagável) — mesma janela/cursor; o node
+ * carrega `validatedCommission`. // VALIDAR-E2E os nomes exatos (BR).
+ */
+export function bodyValidatedReport(
+  desdeSeg: number,
+  ateSeg: number,
+  scrollId?: string,
+): string {
+  const args =
+    `purchaseTimeStart:${desdeSeg.toString()},purchaseTimeEnd:${ateSeg.toString()},limit:500` +
+    (scrollId ? `,scrollId:${JSON.stringify(scrollId)}` : "");
+  return JSON.stringify({
+    query:
+      `{validatedReport(${args}){` +
+      `nodes{conversionId utmContent totalCommission validatedCommission}` +
+      `pageInfo{hasNextPage scrollId}}}`,
+  });
+}
+
+/** Node de uma linha do relatório de comissão (conversion/validated). */
+export interface ConversionReportNode {
+  conversionId: string;
+  utmContent?: string | null;
+  /** comissão ao-vivo (reais como string). */
+  totalCommission?: string | null;
+  /** comissão validada/confirmada (reais como string) — só no validatedReport. */
+  validatedCommission?: string | null;
+}
+
+/** Página do relatório (nodes + cursor). */
+export interface RelatorioPaginaGraphQL {
+  nodes: ConversionReportNode[];
+  pageInfo: { hasNextPage: boolean; scrollId?: string | null };
+}
+
+/** Resposta do relatório (conversionReport OU validatedReport — chave variável). */
+export interface RelatorioRespostaGraphQL {
+  conversionReport?: RelatorioPaginaGraphQL;
+  validatedReport?: RelatorioPaginaGraphQL;
+}
+
 /** Forma do node retornado por productOfferV2. */
 export interface ProductOfferNode {
   productName?: string | null;
