@@ -11,7 +11,6 @@
 //
 // Mapeamento procedure → função de domínio (03-api §7):
 //   visaoGeral   → visaoGeral(contaId, { desde, ate, client }).
-//   serie        → serie(contaId, { desde, ate, client }).
 //   porCampanha  → porCampanha(contaId, { desde, ate, client }).
 //   porGrupo     → porGrupo(contaId, campanhaId, { desde, ate, client }).
 //   funil        → funil(contaId, campanhaId, { desde, ate, client }).
@@ -22,7 +21,6 @@ import { z } from "zod";
 
 import {
   visaoGeral,
-  serie,
   porCampanha,
   porGrupo,
   funil,
@@ -97,18 +95,6 @@ export const metricasRouter = router({
   // leitores_distintos(piso) + nao_atribuido. Janela explícita no payload.
   visaoGeral: publicProcedure.input(periodoInput).query(async ({ ctx, input }) => {
     return visaoGeral(ctx.contaId, {
-      desde: input.desde,
-      ate: input.ate,
-      client: ctx.db,
-    });
-  }),
-
-  // ── SÉRIE (tendência por dia) ───────────────────────────────────────────────
-  // Uma linha por DIA no intervalo, sem buracos: cliques(firme) do redirector +
-  // pedidos/vendas/comissao_estimada/comissao_validada = 0 por ora (sem pull
-  // Shopee). Alimenta os gráficos de linha.
-  serie: publicProcedure.input(periodoInput).query(async ({ ctx, input }) => {
-    return serie(ctx.contaId, {
       desde: input.desde,
       ate: input.ate,
       client: ctx.db,
