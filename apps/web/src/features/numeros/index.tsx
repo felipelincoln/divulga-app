@@ -43,12 +43,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Status da SESSÃO do chip (EstadoSessao no backend): desconectado | qr_pendente
@@ -347,9 +344,6 @@ export function Numeros() {
       {/* ===== Top Heading ===== */}
       <Header>
         <Search />
-        <ThemeSwitch />
-        <ConfigDrawer />
-        <ProfileDropdown />
       </Header>
 
       {/* ===== Main ===== */}

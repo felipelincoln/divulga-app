@@ -21,12 +21,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
 
 // disparo.create é uma efeitoExternoProcedure: o servidor EXIGE o header
 // `Idempotency-Key` (= disparo_id) — gerado NO CLIENTE antes do 1º POST. O
@@ -155,9 +152,6 @@ export function DisparoRapido() {
     <>
       <Header>
         <Search />
-        <ThemeSwitch />
-        <ConfigDrawer />
-        <ProfileDropdown />
       </Header>
 
       <Main>

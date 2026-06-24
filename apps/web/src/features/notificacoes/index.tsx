@@ -13,12 +13,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
 
 // Severidade real do backend (NotificacaoSeveridade): info | aviso | erro.
 // dot = cor do indicador; label = rótulo PT-BR; variant = estilo do Badge.
@@ -96,9 +93,6 @@ export function Notificacoes() {
       {/* ===== Top Heading ===== */}
       <Header>
         <Search />
-        <ThemeSwitch />
-        <ConfigDrawer />
-        <ProfileDropdown />
       </Header>
 
       {/* ===== Main ===== */}

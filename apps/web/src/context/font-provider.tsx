@@ -1,50 +1,29 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import { fonts } from '@/config/fonts'
-import { getCookie, setCookie, removeCookie } from '@/lib/cookies'
 
 type Font = (typeof fonts)[number]
 
-const FONT_COOKIE_NAME = 'font'
-const FONT_COOKIE_MAX_AGE = 60 * 60 * 24 * 365 // 1 year
+// Fonte FIXA: Inter. A escolha de fonte foi removida da UI; o provider apenas
+// aplica a classe `font-inter` ao <html> (e expõe um valor estático).
+const FIXED_FONT: Font = 'inter'
 
 type FontContextType = {
   font: Font
-  setFont: (font: Font) => void
-  resetFont: () => void
 }
 
 const FontContext = createContext<FontContextType | null>(null)
 
 export function FontProvider({ children }: { children: React.ReactNode }) {
-  const [font, _setFont] = useState<Font>(() => {
-    const savedFont = getCookie(FONT_COOKIE_NAME)
-    return fonts.includes(savedFont as Font) ? (savedFont as Font) : fonts[0]
-  })
-
   useEffect(() => {
-    const applyFont = (font: string) => {
-      const root = document.documentElement
-      root.classList.forEach((cls) => {
-        if (cls.startsWith('font-')) root.classList.remove(cls)
-      })
-      root.classList.add(`font-${font}`)
-    }
-
-    applyFont(font)
-  }, [font])
-
-  const setFont = (font: Font) => {
-    setCookie(FONT_COOKIE_NAME, font, FONT_COOKIE_MAX_AGE)
-    _setFont(font)
-  }
-
-  const resetFont = () => {
-    removeCookie(FONT_COOKIE_NAME)
-    _setFont(fonts[0])
-  }
+    const root = document.documentElement
+    root.classList.forEach((cls) => {
+      if (cls.startsWith('font-')) root.classList.remove(cls)
+    })
+    root.classList.add(`font-${FIXED_FONT}`)
+  }, [])
 
   return (
-    <FontContext value={{ font, setFont, resetFont }}>{children}</FontContext>
+    <FontContext value={{ font: FIXED_FONT }}>{children}</FontContext>
   )
 }
 

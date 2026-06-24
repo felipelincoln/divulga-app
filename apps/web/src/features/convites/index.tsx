@@ -34,12 +34,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
 
 // Estados do ConviteLink (EstadoCiclo): ativo | desabilitado | arquivado. A
 // lista nunca traz "arquivado" (filtrado no router), mas mapeamos p/ robustez.
@@ -292,9 +289,6 @@ export function Convites() {
       {/* ===== Top Heading ===== */}
       <Header>
         <Search />
-        <ThemeSwitch />
-        <ConfigDrawer />
-        <ProfileDropdown />
       </Header>
 
       {/* ===== Main ===== */}

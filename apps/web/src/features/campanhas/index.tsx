@@ -61,12 +61,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
 import { CampanhaDetalheSheet } from './campanha-detalhe'
 import { statusCampanhaInfo } from './status'
 
@@ -582,9 +579,6 @@ export function Campanhas() {
       {/* ===== Top Heading ===== */}
       <Header>
         <Search />
-        <ThemeSwitch />
-        <ConfigDrawer />
-        <ProfileDropdown />
       </Header>
 
       {/* ===== Main ===== */}

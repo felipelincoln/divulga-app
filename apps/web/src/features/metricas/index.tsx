@@ -31,12 +31,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { ThemeSwitch } from '@/components/theme-switch'
 
 // ── Formatadores ─────────────────────────────────────────────────────────────
 // Comissão = Decimal(12,2) já Number()-ado no domínio → reais (ex.: 38.5).
@@ -116,9 +113,6 @@ export function Metricas() {
       {/* ===== Top Heading ===== */}
       <Header>
         <Search />
-        <ThemeSwitch />
-        <ConfigDrawer />
-        <ProfileDropdown />
       </Header>
 
       {/* ===== Main ===== */}

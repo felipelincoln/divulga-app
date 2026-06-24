@@ -13,9 +13,10 @@ import { NavUser } from './nav-user'
 import { TeamSwitcher } from './team-switcher'
 
 export function AppSidebar() {
-  const { collapsible, variant } = useLayout()
+  const { collapsible } = useLayout()
   return (
-    <Sidebar collapsible={collapsible} variant={variant}>
+    // Sidebar FIXA em variant="inset" (a troca foi removida da UI).
+    <Sidebar collapsible={collapsible} variant='inset'>
       <SidebarHeader>
         <TeamSwitcher teams={sidebarData.teams} />
 
