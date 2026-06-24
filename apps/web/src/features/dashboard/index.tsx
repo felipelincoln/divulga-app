@@ -1,6 +1,5 @@
-import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Bell, DollarSign, MousePointerClick, Send } from 'lucide-react'
+import { Smartphone, Users, UsersRound } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import {
   Card,
@@ -16,33 +15,33 @@ import { Search } from '@/components/search'
 export function Dashboard() {
   const trpc = useTRPC()
 
-  // Janela de 30 dias p/ os KPIs de métricas (metricas.visaoGeral exige
-  // { desde, ate }). useMemo p/ não recriar as datas a cada render (evita
-  // refetch infinito por mudança de input).
-  const janela = useMemo(() => {
-    const ate = new Date()
-    const desde = new Date(ate.getTime() - 30 * 24 * 60 * 60 * 1000)
-    // O input do procedure é `{ desde: Date; ate: Date }` (server usa
-    // z.coerce.date). Passamos Date direto — o httpBatchLink serializa p/ ISO no
-    // transporte e o z.coerce.date reconstrói a Date no servidor.
-    return { desde, ate }
-  }, [])
+  // Resumo do painel inicial: chips conectados, grupos cobertos ativos e total
+  // de membros — agregados no servidor (inicio.resumo), sob RLS por conta.
+  const resumoQ = useQuery(trpc.inicio.resumo.queryOptions())
+  const r = resumoQ.data
 
-  // ── CARDS REAIS (tRPC) ──────────────────────────────────────────────────────
-  // Contagem de campanhas (deriva de campanhas.list), badge de avisos não-lidos
-  // e a visão geral de métricas (cliques + comissão estimada).
-  const campanhasQ = useQuery(trpc.campanhas.list.queryOptions({}))
-  const avisosQ = useQuery(trpc.notificacoes.unreadCount.queryOptions())
-  const metricasQ = useQuery(trpc.metricas.visaoGeral.queryOptions(janela))
+  const num = (v: number) => v.toLocaleString('pt-BR')
 
-  const totalCampanhas = campanhasQ.data?.items.length
-  const avisosNaoLidos = avisosQ.data?.total
-  // visaoGeral devolve cada métrica como { valor, fonte_confiabilidade, janela }.
-  const cliques = metricasQ.data?.cliques.valor
-  const comissao = metricasQ.data?.comissao_estimada.valor
-
-  const brl = (v: number) =>
-    v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+  const cards = [
+    {
+      titulo: 'Chips conectados',
+      icone: Smartphone,
+      valor: r?.chipsConectados,
+      rodape: 'sessões WhatsApp abertas',
+    },
+    {
+      titulo: 'Grupos cobertos ativos',
+      icone: Users,
+      valor: r?.gruposCobertosAtivos,
+      rodape: 'ativos e atendidos por um chip',
+    },
+    {
+      titulo: 'Total de membros',
+      icone: UsersRound,
+      valor: r?.totalMembros,
+      rodape: 'somados nos grupos cobertos',
+    },
+  ]
 
   return (
     <>
@@ -56,93 +55,27 @@ export function Dashboard() {
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Início</h1>
         </div>
-        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-              {/* REAL: comissão estimada (30d) via metricas.visaoGeral. */}
-              <Card>
-                <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-                  <CardTitle className='text-sm font-medium'>
-                    Comissão (30d)
-                  </CardTitle>
-                  <DollarSign className='h-4 w-4 text-muted-foreground' />
-                </CardHeader>
-                <CardContent>
-                  {metricasQ.isLoading ? (
-                    <Skeleton className='h-8 w-28' />
-                  ) : (
-                    <div className='text-2xl font-bold'>
-                      {comissao !== undefined ? brl(comissao) : '—'}
-                    </div>
-                  )}
-                  <p className='text-xs text-muted-foreground'>
-                    estimada · últimos 30 dias
-                  </p>
-                </CardContent>
-              </Card>
-              {/* REAL: cliques atribuídos (30d) via metricas.visaoGeral. */}
-              <Card>
-                <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-                  <CardTitle className='text-sm font-medium'>
-                    Cliques (30d)
-                  </CardTitle>
-                  <MousePointerClick className='h-4 w-4 text-muted-foreground' />
-                </CardHeader>
-                <CardContent>
-                  {metricasQ.isLoading ? (
-                    <Skeleton className='h-8 w-20' />
-                  ) : (
-                    <div className='text-2xl font-bold'>
-                      {cliques !== undefined
-                        ? cliques.toLocaleString('pt-BR')
-                        : '—'}
-                    </div>
-                  )}
-                  <p className='text-xs text-muted-foreground'>
-                    atribuídos · últimos 30 dias
-                  </p>
-                </CardContent>
-              </Card>
-              {/* REAL: contagem de campanhas via campanhas.list. */}
-              <Card>
-                <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-                  <CardTitle className='text-sm font-medium'>
-                    Campanhas
-                  </CardTitle>
-                  <Send className='h-4 w-4 text-muted-foreground' />
-                </CardHeader>
-                <CardContent>
-                  {campanhasQ.isLoading ? (
-                    <Skeleton className='h-8 w-12' />
-                  ) : (
-                    <div className='text-2xl font-bold'>
-                      {totalCampanhas ?? '—'}
-                    </div>
-                  )}
-                  <p className='text-xs text-muted-foreground'>
-                    ativas e em rascunho
-                  </p>
-                </CardContent>
-              </Card>
-              {/* REAL: avisos não-lidos via notificacoes.unreadCount. */}
-              <Card>
-                <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-                  <CardTitle className='text-sm font-medium'>
-                    Avisos não lidos
-                  </CardTitle>
-                  <Bell className='h-4 w-4 text-muted-foreground' />
-                </CardHeader>
-                <CardContent>
-                  {avisosQ.isLoading ? (
-                    <Skeleton className='h-8 w-12' />
-                  ) : (
-                    <div className='text-2xl font-bold'>
-                      {avisosNaoLidos ?? '—'}
-                    </div>
-                  )}
-                  <p className='text-xs text-muted-foreground'>
-                    notificações pendentes
-                  </p>
-                </CardContent>
-              </Card>
+        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+          {cards.map((c) => (
+            <Card key={c.titulo}>
+              <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+                <CardTitle className='text-sm font-medium'>
+                  {c.titulo}
+                </CardTitle>
+                <c.icone className='h-4 w-4 text-muted-foreground' />
+              </CardHeader>
+              <CardContent>
+                {resumoQ.isLoading ? (
+                  <Skeleton className='h-8 w-16' />
+                ) : (
+                  <div className='text-2xl font-bold tabular-nums'>
+                    {c.valor !== undefined ? num(c.valor) : '—'}
+                  </div>
+                )}
+                <p className='text-xs text-muted-foreground'>{c.rodape}</p>
+              </CardContent>
+            </Card>
+          ))}
         </div>
       </Main>
     </>

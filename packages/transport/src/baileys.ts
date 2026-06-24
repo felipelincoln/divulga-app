@@ -795,6 +795,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       const grupos: GrupoDescoberto[] = Object.values(mapa).map((g) => ({
         jid: g.id as GrupoDescoberto["jid"],
         subject: g.subject ?? "",
+        membros: g.size ?? (Array.isArray(g.participants) ? g.participants.length : 0),
       }));
       this.emit(this.groupsHooks, grupos satisfies GroupsEvento);
     } catch (e) {

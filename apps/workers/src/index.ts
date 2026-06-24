@@ -511,8 +511,18 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
           for (const g of grupos) {
             const grupo = await tx.grupo.upsert({
               where: { contaId_jid: { contaId, jid: g.jid } },
-              update: { subject: g.subject, membership: "ativo" },
-              create: { contaId, jid: g.jid, subject: g.subject, membership: "ativo" },
+              update: {
+                subject: g.subject,
+                membership: "ativo",
+                ...(g.membros != null ? { membrosCount: g.membros } : {}),
+              },
+              create: {
+                contaId,
+                jid: g.jid,
+                subject: g.subject,
+                membership: "ativo",
+                ...(g.membros != null ? { membrosCount: g.membros } : {}),
+              },
             });
             await tx.chipGrupo.upsert({
               where: { chipId_grupoId: { chipId, grupoId: grupo.id } },

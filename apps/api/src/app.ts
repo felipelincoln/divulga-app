@@ -15,9 +15,11 @@ import { metricasRouter } from "./routers/metricas.js";
 import { notificacoesRouter } from "./routers/notificacoes.js";
 import { convitesRouter } from "./routers/convites.js";
 import { configRouter } from "./routers/config.js";
+import { inicioRouter } from "./routers/inicio.js";
 
 export const appRouter = router({
   // EXEMPLARES (completos).
+  inicio: inicioRouter,
   campanhas: campanhasRouter,
   chips: chipsRouter,
   // STUBS (preencher na próxima fase — ver cabeçalho de cada arquivo).

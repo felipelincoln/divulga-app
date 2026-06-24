@@ -45,6 +45,8 @@ export type LoggedOutEvento = z.infer<typeof loggedOutEventoSchema>;
 export const grupoDescobertoSchema = z.object({
   jid: jidSchema,
   subject: z.string(),
+  /** Nº de participantes no snapshot do discovery (best-effort). */
+  membros: z.number().int().nonnegative().optional(),
 });
 export type GrupoDescoberto = z.infer<typeof grupoDescobertoSchema>;
 export const groupsEventoSchema = z.array(grupoDescobertoSchema);
