@@ -29,6 +29,8 @@ import type {
   RelatorioLeitores,
   RelatorioPorCampanha,
   RelatorioPorGrupo,
+  RelatorioSerie,
+  SerieDia,
   VisaoGeral,
 } from "./tipos.js";
 
@@ -44,6 +46,31 @@ interface Args {
 
 function janela(desde: Date, ate: Date): Janela {
   return { desde, ate };
+}
+
+/** Chave de dia UTC "YYYY-MM-DD" de um instante (bucket da série temporal). */
+function diaUTC(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Lista contínua de dias "YYYY-MM-DD" (UTC) que cobrem [desde, ate) — um por dia
+ * civil tocado pelo intervalo, sem buracos. É o eixo X da série: garante que dia
+ * sem evento ainda apareça (com 0), em vez de sumir.
+ */
+function diasDoIntervalo(desde: Date, ate: Date): string[] {
+  const dias: string[] = [];
+  // Começa no início do dia UTC de `desde`; anda de 24h até cobrir `ate`.
+  const cursor = new Date(
+    Date.UTC(desde.getUTCFullYear(), desde.getUTCMonth(), desde.getUTCDate()),
+  );
+  // `ate` é exclusivo; o último dia é o que contém o instante imediatamente antes.
+  const fim = ate.getTime();
+  while (cursor.getTime() < fim) {
+    dias.push(diaUTC(cursor));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dias;
 }
 
 /**
@@ -159,6 +186,67 @@ export async function visaoGeral(contaId: string, args: Args): Promise<VisaoGera
         leitores_distintos: { valor: lids.length, fonte_confiabilidade: "piso", janela: j },
         nao_atribuido: cli.naoAtribuidos,
       } satisfies VisaoGeral;
+    },
+    client,
+  );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// 1b) SÉRIE (tendência por dia) — alimenta os gráficos de linha
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Série diária no intervalo [desde, ate): uma linha por DIA, sem buracos (dia
+ * sem evento vem com 0). Cliques são FIRMES — agrupa o `clique_evento`
+ * (tipo=produto) por dia UTC. Pedidos/vendas/comissão ficam 0 por ora: vêm da
+ * Shopee e o pull ainda não existe (ver TODO abaixo). Sem mock — 0 é a ausência
+ * honesta do dado (metricas.md §O que NÃO promete).
+ *
+ * Diferente do `visaoGeral`, a série conta TODOS os cliques de produto do dia
+ * (não filtra órfãos): a tendência de tráfego é o sinal, e o "não atribuído"
+ * fica para os relatórios que cruzam com envio.
+ */
+export async function serie(contaId: string, args: Args): Promise<RelatorioSerie> {
+  const client = args.client ?? prismaSingleton;
+  const j = janela(args.desde, args.ate);
+
+  return withConta(
+    contaId,
+    async (tx) => {
+      // Cliques de produto na janela; bucketiza por dia UTC em JS (mesmo estilo
+      // de agregação-em-memória do `contarCliques`).
+      const cliques = await tx.cliqueEvento.findMany({
+        where: {
+          contaId,
+          tipo: "produto",
+          ts: { gte: args.desde, lt: args.ate },
+        },
+        select: { ts: true },
+      });
+
+      const cliquesPorDia = new Map<string, number>();
+      for (const c of cliques) {
+        const dia = diaUTC(c.ts);
+        cliquesPorDia.set(dia, (cliquesPorDia.get(dia) ?? 0) + 1);
+      }
+
+      // TODO(pull-shopee): pedidos/vendas/comissaoEstimada/comissaoValidada saem
+      // do rollup diário `(campanha, grupo, dia)` da Shopee (pedidos = COUNT,
+      // vendas = SUM actualAmount, comissaoEstimada = SUM conversionReport.
+      // totalCommission, comissaoValidada = SUM validatedReport.totalCommission).
+      // Enquanto o pull não existe e a conta não tem chaves ativas, ficam 0 — não
+      // inventar (metricas.md §De onde vem cada dado / §Conversa com Integração
+      // Shopee: "Conta sem chaves não produz comissão").
+      const dias: SerieDia[] = diasDoIntervalo(args.desde, args.ate).map((dia) => ({
+        dia,
+        cliques: cliquesPorDia.get(dia) ?? 0,
+        pedidos: 0,
+        vendas: 0,
+        comissaoEstimada: 0,
+        comissaoValidada: 0,
+      }));
+
+      return { janela: j, dias } satisfies RelatorioSerie;
     },
     client,
   );

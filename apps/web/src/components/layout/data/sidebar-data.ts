@@ -4,6 +4,7 @@ import {
   Zap,
   Bell,
   TrendingUp,
+  BarChart3,
   Smartphone,
   Users,
   Ticket,
@@ -39,6 +40,7 @@ export const sidebarData: SidebarData = {
         { title: 'Disparo rápido', url: '/disparo', icon: Zap },
         { title: 'Notificações', url: '/notificacoes', icon: Bell },
         { title: 'Métricas', url: '/metricas', icon: TrendingUp },
+        { title: 'Performance', url: '/performance', icon: BarChart3 },
       ],
     },
     {

@@ -19,6 +19,7 @@ import { Route as errors401RouteImport } from './routes/(errors)/401'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedTemplatesIndexRouteImport } from './routes/_authenticated/templates/index'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
+import { Route as AuthenticatedPerformanceIndexRouteImport } from './routes/_authenticated/performance/index'
 import { Route as AuthenticatedNumerosIndexRouteImport } from './routes/_authenticated/numeros/index'
 import { Route as AuthenticatedNotificacoesIndexRouteImport } from './routes/_authenticated/notificacoes/index'
 import { Route as AuthenticatedMetricasIndexRouteImport } from './routes/_authenticated/metricas/index'
@@ -82,6 +83,12 @@ const AuthenticatedSettingsIndexRoute =
     id: '/',
     path: '/',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedPerformanceIndexRoute =
+  AuthenticatedPerformanceIndexRouteImport.update({
+    id: '/performance/',
+    path: '/performance/',
+    getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedNumerosIndexRoute =
   AuthenticatedNumerosIndexRouteImport.update({
@@ -169,6 +176,7 @@ export interface FileRoutesByFullPath {
   '/metricas/': typeof AuthenticatedMetricasIndexRoute
   '/notificacoes/': typeof AuthenticatedNotificacoesIndexRoute
   '/numeros/': typeof AuthenticatedNumerosIndexRoute
+  '/performance/': typeof AuthenticatedPerformanceIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/templates/': typeof AuthenticatedTemplatesIndexRoute
 }
@@ -190,6 +198,7 @@ export interface FileRoutesByTo {
   '/metricas': typeof AuthenticatedMetricasIndexRoute
   '/notificacoes': typeof AuthenticatedNotificacoesIndexRoute
   '/numeros': typeof AuthenticatedNumerosIndexRoute
+  '/performance': typeof AuthenticatedPerformanceIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/templates': typeof AuthenticatedTemplatesIndexRoute
 }
@@ -214,6 +223,7 @@ export interface FileRoutesById {
   '/_authenticated/metricas/': typeof AuthenticatedMetricasIndexRoute
   '/_authenticated/notificacoes/': typeof AuthenticatedNotificacoesIndexRoute
   '/_authenticated/numeros/': typeof AuthenticatedNumerosIndexRoute
+  '/_authenticated/performance/': typeof AuthenticatedPerformanceIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/templates/': typeof AuthenticatedTemplatesIndexRoute
 }
@@ -238,6 +248,7 @@ export interface FileRouteTypes {
     | '/metricas/'
     | '/notificacoes/'
     | '/numeros/'
+    | '/performance/'
     | '/settings/'
     | '/templates/'
   fileRoutesByTo: FileRoutesByTo
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/metricas'
     | '/notificacoes'
     | '/numeros'
+    | '/performance'
     | '/settings'
     | '/templates'
   id:
@@ -282,6 +294,7 @@ export interface FileRouteTypes {
     | '/_authenticated/metricas/'
     | '/_authenticated/notificacoes/'
     | '/_authenticated/numeros/'
+    | '/_authenticated/performance/'
     | '/_authenticated/settings/'
     | '/_authenticated/templates/'
   fileRoutesById: FileRoutesById
@@ -366,6 +379,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings/'
       preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
+    }
+    '/_authenticated/performance/': {
+      id: '/_authenticated/performance/'
+      path: '/performance'
+      fullPath: '/performance/'
+      preLoaderRoute: typeof AuthenticatedPerformanceIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/numeros/': {
       id: '/_authenticated/numeros/'
@@ -477,6 +497,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedMetricasIndexRoute: typeof AuthenticatedMetricasIndexRoute
   AuthenticatedNotificacoesIndexRoute: typeof AuthenticatedNotificacoesIndexRoute
   AuthenticatedNumerosIndexRoute: typeof AuthenticatedNumerosIndexRoute
+  AuthenticatedPerformanceIndexRoute: typeof AuthenticatedPerformanceIndexRoute
   AuthenticatedTemplatesIndexRoute: typeof AuthenticatedTemplatesIndexRoute
 }
 
@@ -492,6 +513,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedMetricasIndexRoute: AuthenticatedMetricasIndexRoute,
   AuthenticatedNotificacoesIndexRoute: AuthenticatedNotificacoesIndexRoute,
   AuthenticatedNumerosIndexRoute: AuthenticatedNumerosIndexRoute,
+  AuthenticatedPerformanceIndexRoute: AuthenticatedPerformanceIndexRoute,
   AuthenticatedTemplatesIndexRoute: AuthenticatedTemplatesIndexRoute,
 }
 

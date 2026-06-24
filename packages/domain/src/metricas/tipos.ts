@@ -175,6 +175,43 @@ export interface RelatorioLeitores {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+// Série temporal (tendência por dia)
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Um ponto da série: as métricas do funil somadas/contadas para UM dia (chave
+ * `dia` = "YYYY-MM-DD", UTC). Cliques são FIRMES (do redirector, tempo real);
+ * pedidos/vendas/comissão vêm da Shopee e ficam em 0 enquanto o pull não existe
+ * (conta sem chaves não produz comissão — metricas.md §Conversa com / §O que
+ * NÃO promete). Sem mock: 0 é a ausência honesta do dado.
+ */
+export interface SerieDia {
+  /** Dia do ponto, "YYYY-MM-DD" (UTC). */
+  readonly dia: string;
+  /** Cliques de produto do dia. FIRME. */
+  readonly cliques: number;
+  /** # de pedidos atribuídos. DEFASADA (0 até o pull Shopee). */
+  readonly pedidos: number;
+  /** GMV (R$) do dia. DEFASADA (0 até o pull Shopee). */
+  readonly vendas: number;
+  /** Comissão estimada/ao-vivo. DEFASADA (0 até o pull Shopee). */
+  readonly comissaoEstimada: number;
+  /** Comissão validada/confirmada. DEFASADA (0 até o pull Shopee). */
+  readonly comissaoValidada: number;
+}
+
+/**
+ * Série temporal para os gráficos de tendência (03-api §7). Uma linha por DIA
+ * no intervalo [desde, ate), SEM buracos — dias sem evento vêm com 0 para a
+ * série ser contínua. Cliques são FIRMES; o resto é DEFASADO e fica 0 enquanto
+ * o pull de comissão da Shopee não existe.
+ */
+export interface RelatorioSerie {
+  readonly janela: Janela;
+  readonly dias: readonly SerieDia[];
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // Captação (clique de convite = roteador)
 // ────────────────────────────────────────────────────────────────────────────
 

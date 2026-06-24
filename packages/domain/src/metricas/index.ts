@@ -33,6 +33,8 @@ export type {
   RelatorioPorCampanha,
   RelatorioPorGrupo,
   Funil,
+  SerieDia,
+  RelatorioSerie,
   LinhaLeitor,
   RelatorioLeitores,
   LinhaCaptacao,
@@ -55,6 +57,7 @@ export type {
 // ── §B Consultas (read-only / agregações) ───────────────────────────────────
 export {
   visaoGeral,
+  serie,
   porCampanha,
   porGrupo,
   funil,
