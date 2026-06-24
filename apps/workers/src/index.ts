@@ -59,6 +59,7 @@ import type {
   InboundEvento,
   ReceiptsEvento,
   Transport,
+  LeitorGrupoTransport,
 } from "@divulga/contracts";
 // Ids no sabor que os objetos da fila/domínio carregam (casa sem casts).
 import type { ContaId, ChipId, Fila, GrupoId, Unsubscribe } from "@divulga/queue";
@@ -87,12 +88,14 @@ import {
   registrarComissaoForaPlataforma,
   emitir,
   resolver,
+  Roteador,
   type CadenciaConfig,
   type InboundMsg,
   type PipelineDeps,
   type ReacaoFinal,
   type ReverterDeps,
   type NotificacoesPort,
+  type LeitorConviteTransporte,
 } from "@divulga/domain";
 
 export const APP_NAME = "@divulga/workers";
@@ -793,6 +796,226 @@ export function iniciarHealthCheckShopee(opts: {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
+// C14a — SCHEDULER DO INVITE-CACHE (roteador-de-convite). Popula
+// `grupo_invite_cache` (invite code estável) + `grupo.membros_count` lendo, via
+// um chip ADMIN VIVO do grupo, groupInviteCode/groupMetadata — e reconcilia o
+// `espaco_estimado` de cada convite_link_grupo (Roteador.reconciliarEspaco). O
+// clique no redirector é CACHE-ONLY (não fala com zap); este loop é o ÚNICO que
+// fala com o transporte ao vivo. Best-effort por grupo (um grupo quebrado não
+// trava o tick); debounce por TTL p/ não martelar o socket (leitura = tráfego,
+// anti-ban). (roteador-de-convite.md §Conversa com; DESIGN A17/C14a)
+// ───────────────────────────────────────────────────────────────────────────
+
+/** type-guard: o transporte vivo também cumpre o port de leitura de grupo? */
+function isLeitorGrupo(t: Transport): t is Transport & LeitorGrupoTransport {
+  return (
+    typeof (t as Partial<LeitorGrupoTransport>).lerCodigoConvite === "function" &&
+    typeof (t as Partial<LeitorGrupoTransport>).lerMetadataGrupo === "function"
+  );
+}
+
+/**
+ * Resolve um leitor de grupo VIVO a partir de um chip ADMIN do grupo. Tenta os
+ * chips marcados `is_admin` primeiro; na ausência (bootstrap), cai p/ os que
+ * `participa` e descobre o admin pela própria leitura (souAdmin) — gravando o
+ * flag p/ os próximos ticks. Devolve null se nenhum chip vivo for admin.
+ */
+async function resolverLeitorAdmin(
+  contaId: string,
+  grupoId: string,
+  jid: string,
+  registry: RegistryChips,
+): Promise<(Transport & LeitorGrupoTransport) | null> {
+  // 1ª escolha: chips já conhecidos como admin (rápido, sem leitura extra).
+  const admins = await prisma.chipGrupo.findMany({
+    where: { grupoId, isAdmin: true, podeEnviar: true },
+    select: { chipId: true },
+  });
+  for (const { chipId } of admins) {
+    const t = registry.transporteDe(chipId);
+    if (t && isLeitorGrupo(t)) return t;
+  }
+
+  // Bootstrap: ninguém marcado admin (ou os marcados estão mortos). Sonda os chips
+  // que participam, testando souAdmin via groupMetadata; grava o flag ao achar.
+  const candidatos = await prisma.chipGrupo.findMany({
+    where: { grupoId, participa: true, podeEnviar: true },
+    select: { chipId: true },
+  });
+  for (const { chipId } of candidatos) {
+    const t = registry.transporteDe(chipId);
+    if (!t || !isLeitorGrupo(t)) continue;
+    try {
+      const md = await t.lerMetadataGrupo(jid as Jid);
+      // Persiste o que a leitura revelou (admin/não-admin) p/ os próximos ticks.
+      await withConta(
+        contaId,
+        (tx) =>
+          tx.chipGrupo.update({
+            where: { chipId_grupoId: { chipId, grupoId } },
+            data: { isAdmin: md.souAdmin },
+          }),
+        prisma,
+      );
+      if (md.souAdmin) return t;
+    } catch {
+      // chip caiu / leitura falhou → tenta o próximo candidato.
+    }
+  }
+  return null;
+}
+
+/**
+ * LeitorConviteTransporte (port do domínio) ligado ao registry de chips vivos:
+ * casa o `Roteador.reconciliarEspaco` (e o caminho de leitura ao vivo) ao admin
+ * resolvido. Usado SÓ no worker — o redirector usa um leitor cache-only.
+ */
+function criarLeitorConvite(
+  contaId: string,
+  registry: RegistryChips,
+): LeitorConviteTransporte {
+  const jidDoGrupo = (grupoId: string): Promise<string> =>
+    prisma.grupo
+      .findUniqueOrThrow({ where: { id: grupoId }, select: { jid: true } })
+      .then((g) => g.jid);
+  return {
+    async lerInviteCode(grupoId) {
+      const jid = await jidDoGrupo(grupoId);
+      const leitor = await resolverLeitorAdmin(contaId, grupoId, jid, registry);
+      if (!leitor) throw new Error("sem chip admin vivo");
+      const md = await leitor.lerMetadataGrupo(jid as Jid);
+      if (!md.souAdmin) throw new Error("chip não-admin");
+      return leitor.lerCodigoConvite(jid as Jid);
+    },
+    async lerContagemMembros(grupoId) {
+      const jid = await jidDoGrupo(grupoId);
+      const leitor = await resolverLeitorAdmin(contaId, grupoId, jid, registry);
+      if (!leitor) throw new Error("sem chip admin vivo");
+      return (await leitor.lerMetadataGrupo(jid as Jid)).membros;
+    },
+  };
+}
+
+export function iniciarSchedulerInviteCache(opts: {
+  contaId: string;
+  intervaloMs: number;
+  /** TTL do invite code (revalida code). Default 24h. */
+  inviteTtlMs?: number;
+  /** TTL da contagem de membros (revalida espaço). Default 5min. */
+  membrosTtlMs?: number;
+  sinal: AbortSignal;
+  registryChips: RegistryChips;
+}): { parar: () => void } {
+  const inviteTtlMs = opts.inviteTtlMs ?? 24 * 60 * 60 * 1000;
+  const membrosTtlMs = opts.membrosTtlMs ?? 5 * 60 * 1000;
+  const notif = criarNotifPort(opts.contaId);
+  // Um Roteador p/ reusar reconciliarEspaco (idempotente) sobre os links do grupo.
+  const leitor = criarLeitorConvite(opts.contaId, opts.registryChips);
+  const roteador = new Roteador({ db: prisma, transporte: leitor, inviteTtlMs, membrosTtlMs });
+
+  const tick = async (): Promise<void> => {
+    const agora = Date.now();
+    // Universo: só os grupos que ALGUM convite_link referencia (os únicos que o
+    // roteador roteia), ativos e ainda membros. Os demais não custam leitura.
+    const grupos = await prisma.grupo.findMany({
+      where: {
+        contaId: opts.contaId,
+        estado: "ativo",
+        membership: { notIn: ["saiu", "inelegivel"] },
+        conviteLinkGrupos: { some: {} },
+      },
+      select: {
+        id: true,
+        jid: true,
+        membrosCountLidoEm: true,
+        inviteCache: { select: { lidoEm: true, valido: true } },
+      },
+    });
+
+    for (const g of grupos) {
+      if (opts.sinal.aborted) return;
+      // Debounce por TTL: cache de invite válido e fresco E contagem fresca → pula.
+      const inviteFresco =
+        g.inviteCache?.valido === true &&
+        g.inviteCache.lidoEm.getTime() >= agora - inviteTtlMs;
+      const membrosFresco =
+        g.membrosCountLidoEm != null &&
+        g.membrosCountLidoEm.getTime() >= agora - membrosTtlMs;
+      if (inviteFresco && membrosFresco) continue;
+
+      try {
+        const adm = await resolverLeitorAdmin(opts.contaId, g.id, g.jid, opts.registryChips);
+        if (!adm) {
+          // Sem chip admin vivo → tombstone (inelegível até reaparecer) + notif.
+          await withConta(
+            opts.contaId,
+            (tx) =>
+              tx.grupoInviteCache.upsert({
+                where: { grupoId: g.id },
+                update: { valido: false },
+                create: { grupoId: g.id, inviteCode: "", lidoEm: new Date(), valido: false },
+              }),
+            prisma,
+          );
+          await notif.emitir({ tipo: "grupo_sem_chip_admin", entidadeRef: g.id });
+          continue;
+        }
+
+        const md = await adm.lerMetadataGrupo(g.jid as Jid);
+        if (!md.souAdmin) {
+          // O resolvedor já tenta admins; cair aqui = corrida (perdeu admin). Pula.
+          continue;
+        }
+        const code = await adm.lerCodigoConvite(g.jid as Jid);
+
+        const ts = new Date();
+        await withConta(
+          opts.contaId,
+          async (tx) => {
+            await tx.grupoInviteCache.upsert({
+              where: { grupoId: g.id },
+              update: { inviteCode: code, lidoEm: ts, valido: true },
+              create: { grupoId: g.id, inviteCode: code, lidoEm: ts, valido: true },
+            });
+            await tx.grupo.update({
+              where: { id: g.id },
+              data: { membrosCount: md.membros, membrosCountLidoEm: ts },
+            });
+          },
+          prisma,
+        );
+
+        // Reconcilia o espaço estimado de cada link que serve este grupo (a partir
+        // do snapshot fresco de membros). Idempotente; fora do caminho do clique.
+        const links = await prisma.conviteLinkGrupo.findMany({
+          where: { grupoId: g.id },
+          select: { conviteLinkId: true },
+        });
+        for (const { conviteLinkId } of links) {
+          await roteador.reconciliarEspaco(opts.contaId, conviteLinkId);
+        }
+      } catch (e) {
+        // Um grupo quebrado não trava o tick.
+        console.error(`[${APP_NAME}] invite-cache grupo ${g.id}`, e);
+      }
+    }
+  };
+
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await tick();
+      } catch (e) {
+        console.error(`[${APP_NAME}] scheduler-invite-cache`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+}
+
+// ───────────────────────────────────────────────────────────────────────────
 // RAMPA DE AQUECIMENTO (C5/A7) — avança a curva (~7 dias aquecendo→aquecido),
 // recomputa `limiteEfetivoHoje`, persiste no saldo do dia e reconfigura a
 // cadência do chip vivo. A curva é PURA (curvaAquecimento/diasDecorridos em
@@ -1243,6 +1466,16 @@ export async function iniciarOrquestracao(opts: {
     sinal,
   });
 
+  // 9. SCHEDULER DO INVITE-CACHE (C14a) — popula grupo_invite_cache + membros via
+  //    chip admin vivo e reconcilia o espaço estimado dos links (~5min; debounce
+  //    real é por-grupo via TTL). Depende do registry vivo do supervisor.
+  const pararInviteCache = iniciarSchedulerInviteCache({
+    contaId,
+    intervaloMs: 5 * 60 * 1000,
+    sinal,
+    registryChips: sup.registry,
+  });
+
   console.log(`[${APP_NAME}] orquestração iniciada (conta=${contaId}, fuso=${fusoConta})`);
 
   return {
@@ -1251,6 +1484,7 @@ export async function iniciarOrquestracao(opts: {
       // ordem inversa do boot.
       limparRuntimeControles(contaId); // C11 — handles vivos saem do registro.
       await sup.parar();
+      pararInviteCache.parar();
       pararComissao.parar();
       pararHealthShopee.parar();
       pararReset.parar();

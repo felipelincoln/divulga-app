@@ -133,3 +133,21 @@ export type ClasseDesconexao = z.infer<typeof classeDesconexaoSchema>;
 export const SEND_ERRO = ["NotConnected", "NotParticipant", "SendFailed"] as const;
 export const sendErroSchema = z.enum(SEND_ERRO);
 export type SendErro = z.infer<typeof sendErroSchema>;
+
+// ───────────────────────────────────────────────────────────────────────────
+// ERRO DE LEITURA DE GRUPO — leitura via chip ADMIN (groupInviteCode/groupMetadata)
+// p/ o roteador-de-convite. Recusa síncrona, sem efeito. (roteador-de-convite.md
+// §Conversa com "Transporte/zap"; integracao-zap.md §Gaps versão-sensível)
+//   NotConnected — socket não está `open` (fechado/reconectando/estacionado)
+//   NotAdmin     — este número não é admin no grupo (groupInviteCode rejeita)
+//   SemCodigo    — groupInviteCode devolveu vazio (sem code disponível)
+//   ReadFailed   — falha crua da leitura (groupMetadata/groupInviteCode, outros)
+// ───────────────────────────────────────────────────────────────────────────
+export const GRUPO_LEITURA_ERRO = [
+  "NotConnected",
+  "NotAdmin",
+  "SemCodigo",
+  "ReadFailed",
+] as const;
+export const grupoLeituraErroSchema = z.enum(GRUPO_LEITURA_ERRO);
+export type GrupoLeituraErro = z.infer<typeof grupoLeituraErroSchema>;

@@ -12,6 +12,17 @@
 // A ponte `criarPublicadorSse` é o ÚNICO ponto que conhece `bus`+`Topicos`; o
 // worker depende só do contrato `PublicadorSse` (@divulga/workers), nunca de
 // @divulga/api — a dependência fica num sentido só (api → workers em dev).
+//
+// REDIRECTOR / e2e de CONVITE (C14b): este all-in-one sobe api + loops, mas NÃO
+// o redirector — ele é um app/réplica PRÓPRIA (apps/redirector, porta 8080),
+// stateless e de alto RPS, e fica assim também em dev p/ ser fiel a prod (opção
+// (B) do DESIGN). Para o fluxo de convite ponta-a-ponta, suba os DOIS em
+// paralelo: `pnpm dev` (raiz) roda @divulga/api + @divulga/redirector juntos.
+// O clique `/c/:slug` é servido pelo redirector (8080); o `grupo_invite_cache`
+// que ele lê é populado pelo scheduler C14a, que roda nos LOOPS deste processo
+// (iniciarOrquestracao). Sem o C14a ter rodado ≥1× (chip admin online + leitura),
+// todo clique cai em `sem_grupo` → página de espera (capacidade esgotada honesta,
+// não bug). // WIRE-PROD: em prod redirector e worker são processos separados.
 
 import { createServer } from "./server.js";
 import { SseBus, Topicos } from "./sse.js";

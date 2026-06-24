@@ -10,12 +10,16 @@ import { createHash } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   registrarCliqueProduto,
-  registrarCliqueConvite,
   type CliqueProdutoDeps,
-  type CliqueConviteDeps,
 } from "@divulga/domain/redirect";
+import type { Roteador } from "@divulga/domain";
 
-import { cliqueAdapter, conviteAdapter, wrapperAdapter } from "./adapters.js";
+import {
+  cliqueAdapter,
+  criarRoteador,
+  resolverContaDoLink,
+  wrapperAdapter,
+} from "./adapters.js";
 
 function exigirEnv(nome: string): string {
   const v = process.env[nome];
@@ -34,7 +38,8 @@ export interface ServerOpts {
   salHash?: string;
   paginaEspera?: string;
   produtoDeps?: Partial<CliqueProdutoDeps>;
-  conviteDeps?: Partial<CliqueConviteDeps>;
+  /** Roteador-de-convite (cache-only). Override p/ testes; default = real. */
+  roteador?: Roteador;
 }
 
 export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstance> {
@@ -54,11 +59,7 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
     ...opts.produtoDeps,
   };
 
-  const conviteDeps: CliqueConviteDeps = {
-    convites: conviteAdapter(),
-    paginaEspera,
-    ...opts.conviteDeps,
-  };
+  const roteador = opts.roteador ?? criarRoteador();
 
   // Liveness — alto RPS, sem I/O.
   app.get("/health", async () => ({ ok: true }));
@@ -85,20 +86,32 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
   );
 
   // ─── /c/:convite_link/:origem? — clique de CAPTAÇÃO ───
+  //
+  // Roteia pelo ROTEADOR REAL (reserva otimista + re-rota + registro do clique),
+  // cache-only (sem chip admin no processo público — o cache é populado pelo
+  // scheduler C14a no worker). A conta é resolvida com prisma cru ANTES (o
+  // clicante não traz conta); o Roteador abre o withConta(contaId) por dentro.
   const conviteHandler = async (
     req: { params: { convite_link: string; origem?: string } },
     reply: import("fastify").FastifyReply,
   ) => {
     const { convite_link, origem } = req.params;
-    const r = await registrarCliqueConvite(conviteDeps, {
-      conviteLinkId: convite_link,
-      origem: origem ?? null,
-    });
 
-    if (r.tipo === "nao_encontrado") {
+    const link = await resolverContaDoLink(convite_link);
+    if (!link) {
       return reply.code(404).send({ erro: "nao_encontrado" });
     }
-    return reply.header("cache-control", "no-store").redirect(r.location, 302);
+
+    const r = await roteador.rotear(link.contaId, convite_link, origem ?? null);
+
+    switch (r.tipo) {
+      case "roteado":
+        return reply.header("cache-control", "no-store").redirect(r.url, 302);
+      case "sem_grupo":
+        return reply.header("cache-control", "no-store").redirect(paginaEspera, 302);
+      case "link_invalido":
+        return reply.code(404).send({ erro: "nao_encontrado" });
+    }
   };
 
   app.get<{ Params: { convite_link: string; origem: string } }>(

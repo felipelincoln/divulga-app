@@ -14,6 +14,7 @@ import type { Jid, MessageId } from "./ids.js";
 import {
   classeDesconexaoSchema,
   sendErroSchema,
+  grupoLeituraErroSchema,
 } from "./enums.js";
 import { postSchema } from "./post.js";
 
@@ -174,4 +175,53 @@ export interface Transport {
   logout(): Promise<void>;
   /** Para o runner / fecha o socket (perda de lease → stop imediato). */
   destroy(): Promise<void>;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LEITURAS DE GRUPO p/ o ROTEADOR DE CONVITE (port IRMÃO do Transport).
+//
+// Separado da interface Transport (que é o gateway de ENVIO burro/coeso): só o
+// roteador-de-convite consome estas leituras, e só via um chip ADMIN do grupo. A
+// MESMA impl (BaileysTransport) cumpre ambos — o registry de chips devolve o
+// mesmo objeto, estreitado por type-guard. (roteador-de-convite.md §Conversa com)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Erro síncrono de leitura de grupo — recusa, sem efeito. */
+export const grupoLeituraErroResultadoSchema = z.object({
+  erro: grupoLeituraErroSchema,
+  detalhe: z.string().optional(),
+});
+export type GrupoLeituraErroResultado = z.infer<
+  typeof grupoLeituraErroResultadoSchema
+>;
+
+/** Metadata de grupo lida via chip ADMIN (groupMetadata). */
+export const grupoMetadataSchema = z.object({
+  jid: jidSchema,
+  /** Contagem de membros atual (participants.length). */
+  membros: z.number().int().nonnegative(),
+  /** true se ESTE número é admin/superadmin no grupo. */
+  souAdmin: z.boolean(),
+  /** announce:true = só admin posta (revalidação pré-send / Direção). */
+  somenteAdmin: z.boolean(),
+});
+// `jid` no tipo público é o `Jid` (Brand manual de ids.ts) — o mesmo que `send`/
+// `lerCodigoConvite` recebem — em vez do brand do Zod (z.infer), p/ casar sem cast.
+export interface GrupoMetadata {
+  jid: Jid;
+  membros: number;
+  souAdmin: boolean;
+  somenteAdmin: boolean;
+}
+
+/**
+ * Leituras de grupo p/ o roteador de convite. Só o chip ADMIN do grupo obtém
+ * invite code; chip não-admin REJEITA (NotAdmin) — o roteador trata como
+ * inelegível. Port irmão do Transport (a mesma impl Baileys o cumpre).
+ */
+export interface LeitorGrupoTransport {
+  /** sock.groupInviteCode(jid). Rejeita NotConnected/NotAdmin/SemCodigo. */
+  lerCodigoConvite(jid: Jid): Promise<string>;
+  /** sock.groupMetadata(jid) → contagem + flags. Rejeita NotConnected. */
+  lerMetadataGrupo(jid: Jid): Promise<GrupoMetadata>;
 }

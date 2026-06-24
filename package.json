@@ -10,6 +10,7 @@
     "build": "pnpm -r build",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "dev": "pnpm --parallel --filter @divulga/api --filter @divulga/redirector dev",
     "db:generate": "pnpm --filter @divulga/db db:generate",
     "db:migrate": "pnpm --filter @divulga/db db:migrate",
     "db:seed": "pnpm --filter @divulga/db db:seed",

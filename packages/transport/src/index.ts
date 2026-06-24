@@ -37,4 +37,9 @@ export type {
   Transport,
   AuthStore,
   TransportConfig,
+  // Port irmão p/ o roteador-de-convite (leituras de grupo via chip admin).
+  LeitorGrupoTransport,
+  GrupoMetadata,
+  GrupoLeituraErro,
+  GrupoLeituraErroResultado,
 } from "@divulga/contracts";

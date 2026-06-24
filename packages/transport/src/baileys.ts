@@ -25,6 +25,7 @@ import {
   Browsers,
   jidNormalizedUser,
   isJidGroup,
+  areJidsSameUser,
   proto,
 } from "baileys";
 import type {
@@ -62,6 +63,10 @@ import type {
   Jid,
   MessageId,
   ChipId,
+  LeitorGrupoTransport,
+  GrupoMetadata,
+  GrupoLeituraErro,
+  GrupoLeituraErroResultado,
 } from "@divulga/contracts";
 
 import type { EchoGuard } from "./echo-guard.js";
@@ -227,6 +232,38 @@ export function montarConteudoCard(content: SendContent): ConteudoCardWA {
       description: previa.descricao ?? "",
     },
   };
+}
+
+// ── LEITURAS DE GRUPO (A17) — núcleo PURO p/ testar sem socket. ───────────────
+
+/** Participante mínimo (subset de GroupParticipant) p/ derivar souAdmin. */
+export interface ParticipanteAdmin {
+  id: string;
+  admin?: "admin" | "superadmin" | null;
+}
+
+/**
+ * souAdmin = ESTE número (`meuId`) está nos participantes como admin/superadmin.
+ * Robusto (independe de flag persistido). `null`/ausente meuId → false (sem como
+ * casar). // WIRE-PROD: revalidar o shape de `admin` na versão pinada do Baileys.
+ */
+export function derivarSouAdmin(
+  participantes: ParticipanteAdmin[],
+  meuId: string | undefined,
+  mesmoUsuario: (a: string, b: string) => boolean,
+): boolean {
+  if (!meuId) return false;
+  const eu = participantes.find((p) => mesmoUsuario(p.id, meuId));
+  return eu?.admin === "admin" || eu?.admin === "superadmin";
+}
+
+/**
+ * Classifica a falha do groupInviteCode: not-authorized/forbidden/admin → NotAdmin
+ * (este chip não serve); o resto → ReadFailed. // WIRE-PROD: confirmar a string
+ * exata do not-authorized na versão pinada.
+ */
+export function classificarErroConvite(msg: string): GrupoLeituraErro {
+  return /not.*authoriz|forbidden|403|admin/i.test(msg) ? "NotAdmin" : "ReadFailed";
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -402,7 +439,7 @@ export interface BaileysTransportDeps {
   echoGuard: EchoGuard;
 }
 
-export class BaileysTransport implements Transport {
+export class BaileysTransport implements Transport, LeitorGrupoTransport {
   readonly kind = "baileys" as const;
 
   private readonly qrHooks = new Set<Hook<QrEvento>>();
@@ -951,8 +988,64 @@ export class BaileysTransport implements Transport {
     }
   }
 
+  // ── LEITURAS DE GRUPO (A17) — port LeitorGrupoTransport p/ o roteador-de-convite.
+  //    Só fazem sentido p/ um chip ADMIN do grupo; chip não-admin é rejeitado pelo
+  //    próprio Baileys (groupInviteCode) e o chamador (worker) o trata como
+  //    inelegível. Espelham o guard de socket-aberto do `send`. ──────────────────
+  async lerMetadataGrupo(jid: Jid): Promise<GrupoMetadata> {
+    if (!this.aberto || !this.sock || this.terminouTerminal) {
+      throw this.erroLeitura("NotConnected", "socket não está open");
+    }
+    let md: Awaited<ReturnType<WASocket["groupMetadata"]>>;
+    try {
+      md = await this.sock.groupMetadata(jid as string);
+    } catch (e) {
+      throw this.erroLeitura("ReadFailed", e instanceof Error ? e.message : String(e));
+    }
+    // souAdmin pela própria lista de participantes (independe do flag persistido).
+    // `admin` é "admin" | "superadmin" | null na versão pinada. // WIRE-PROD: revalidar
+    // o shape contra a versão pinada da lib (mesma ressalva de integracao-zap.md §Gaps).
+    const souAdmin = derivarSouAdmin(
+      md.participants,
+      this.sock.user?.id,
+      areJidsSameUser,
+    );
+    return {
+      jid,
+      membros: md.participants.length,
+      souAdmin,
+      somenteAdmin: md.announce === true,
+    };
+  }
+
+  async lerCodigoConvite(jid: Jid): Promise<string> {
+    if (!this.aberto || !this.sock || this.terminouTerminal) {
+      throw this.erroLeitura("NotConnected", "socket não está open");
+    }
+    // groupInviteCode SÓ funciona p/ admin — Baileys rejeita p/ não-admin (403/
+    // "not-authorized"). Mapeamos esse caso p/ NotAdmin; o chamador trata como
+    // "este chip não serve" e tenta o próximo candidato. // WIRE-PROD: confirmar a
+    // string de erro do not-authorized na versão pinada.
+    let code: string | undefined;
+    try {
+      code = await this.sock.groupInviteCode(jid as string);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw this.erroLeitura(classificarErroConvite(msg), msg);
+    }
+    if (!code) throw this.erroLeitura("SemCodigo", "groupInviteCode vazio");
+    return code;
+  }
+
   // ── Internos ─────────────────────────────────────────────────────────────────
   private erro(erro: SendErro, detalhe?: string): SendErroResultado {
+    return { erro, detalhe };
+  }
+
+  private erroLeitura(
+    erro: GrupoLeituraErro,
+    detalhe?: string,
+  ): GrupoLeituraErroResultado {
     return { erro, detalhe };
   }
 

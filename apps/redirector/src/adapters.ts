@@ -10,11 +10,8 @@
 // withConta(conta_resolvida) p/ respeitar a policy de INSERT.
 
 import { prisma, withConta, type PrismaClient } from "@divulga/db";
-import type {
-  CliquePort,
-  ConvitePort,
-  WrapperPort,
-} from "@divulga/domain/redirect";
+import type { CliquePort, WrapperPort } from "@divulga/domain/redirect";
+import { Roteador, type LeitorConviteTransporte } from "@divulga/domain";
 
 export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
   return {
@@ -54,62 +51,61 @@ export function cliqueAdapter(db: PrismaClient = prisma): CliquePort {
   };
 }
 
-export function conviteAdapter(db: PrismaClient = prisma): ConvitePort {
-  return {
-    async resolverLink(conviteLinkId) {
-      const link = await db.conviteLink.findUnique({
-        where: { id: conviteLinkId },
-        select: { id: true, contaId: true, estado: true, origemLabel: true },
-      });
-      if (!link || link.estado !== "ativo") return null;
-      return {
-        contaId: link.contaId,
-        conviteLinkId: link.id,
-        origemLabel: link.origemLabel,
-      };
-    },
+// NOTA: o antigo `conviteAdapter` (ConvitePort read-only: escolherConvite por
+// findMany ordenado, sem reserva) foi SUBSTITUÍDO pelo Roteador real abaixo —
+// reserva otimista + decremento + re-rota + registro do clique (DesfechoRoteamento).
+// O handler de domínio `registrarCliqueConvite`/`ConvitePort` segue em
+// @divulga/domain/redirect p/ quem quiser a borda pura; o redirector chama o
+// Roteador direto na rota /c (server.ts).
 
-    async escolherConvite(conviteLinkId) {
-      // Escolha minimalista do MELHOR grupo elegível: dentre os grupos do link
-      // com invite cache VÁLIDO, o de maior espaço estimado (menos cheio). A
-      // reserva otimista/contagem viva é do roteador-de-convite (fora daqui).
-      const candidatos = await db.conviteLinkGrupo.findMany({
-        where: {
-          conviteLinkId,
-          grupo: {
-            estado: "ativo",
-            inviteCache: { is: { valido: true } },
-          },
-        },
-        orderBy: { espacoEstimado: "desc" },
-        select: {
-          grupoId: true,
-          grupo: { select: { inviteCache: { select: { inviteCode: true } } } },
-        },
-        take: 1,
-      });
-      const escolhido = candidatos[0];
-      const code = escolhido?.grupo.inviteCache?.inviteCode;
-      if (!escolhido || !code) return null;
-      return { grupoId: escolhido.grupoId, inviteCode: code };
-    },
+// ─── ROTEADOR REAL (C14b) ────────────────────────────────────────────────────
+//
+// O redirector é PÚBLICO e stateless — NÃO tem registry de chips vivos, então
+// nunca pode abrir socket Baileys p/ ler invite code. Por isso o Roteador roda
+// aqui CACHE-ONLY: lê só `grupo_invite_cache` (populado pelo scheduler C14a no
+// worker); o leitor ao-vivo SEMPRE rejeita → quando o cache falta/expira, o grupo
+// vira inelegível e o roteador re-rota p/ o próximo (comportamento correto:
+// capacidade só conta com code fresco). A reserva otimista (decremento atômico) e
+// o registro do clique ficam no próprio Roteador. (DESIGN C14b)
 
-    async gravarCaptacao(ev) {
-      await withConta(
-        ev.contaId,
-        (tx) =>
-          tx.conviteCliqueEvento.create({
-            data: {
-              contaId: ev.contaId,
-              conviteLinkId: ev.conviteLinkId,
-              origemLabel: ev.origemLabel ?? null,
-              ts: ev.ts,
-              roteadoParaGrupoId: ev.roteadoParaGrupoId,
-              semGrupoElegivel: ev.semGrupoElegivel,
-            },
-          }),
-        db,
-      );
-    },
-  };
+/** Leitor que NÃO fala com o zap (redirector público). Força inelegível no miss. */
+const leitorCacheOnly: LeitorConviteTransporte = {
+  async lerInviteCode() {
+    throw new Error("redirector é cache-only (sem chip admin no processo público)");
+  },
+  async lerContagemMembros() {
+    throw new Error("redirector é cache-only (sem chip admin no processo público)");
+  },
+};
+
+/**
+ * Roteador cache-only do redirector. `inviteTtlMs` alinhado ao scheduler C14a
+ * (24h): o clique normalmente acerta o cache e nunca chama o leitor ao-vivo.
+ */
+export function criarRoteador(db: PrismaClient = prisma): Roteador {
+  return new Roteador({
+    db,
+    transporte: leitorCacheOnly,
+    inviteTtlMs: 24 * 60 * 60 * 1000,
+  });
+}
+
+/**
+ * Resolve a conta + estado de um convite_link com PRISMA CRU (sem withConta): o
+ * clicante não traz conta, e o slug é global. O `Roteador.rotear` abre o
+ * `withConta(contaId)` por dentro p/ a reserva + INSERT do clique sob RLS.
+ * // WIRE-PROD: confirmar que a policy de convite_link_grupo/grupo_invite_cache
+ * permite o `SELECT ... FOR UPDATE` sob app.conta_id=contaId (a reserva otimista
+ * depende do row-lock funcionar sob RLS).
+ */
+export async function resolverContaDoLink(
+  conviteLinkId: string,
+  db: PrismaClient = prisma,
+): Promise<{ contaId: string; origemLabel: string | null } | null> {
+  const link = await db.conviteLink.findUnique({
+    where: { id: conviteLinkId },
+    select: { contaId: true, estado: true, origemLabel: true },
+  });
+  if (!link || link.estado !== "ativo") return null;
+  return { contaId: link.contaId, origemLabel: link.origemLabel };
 }
