@@ -13,6 +13,7 @@ import { runtimeControlesDaConta, shopeeDaConta } from "@divulga/workers";
 import {
   abrirLinkStatus,
   carregarCampanhaSnapshot as carregarCampanhaSnapshotDb,
+  criarWrapperPort,
   dispararRapido,
   forcar,
   prepararPostsCampanha,
@@ -41,9 +42,21 @@ export function carregarCampanhaSnapshot(
   return carregarCampanhaSnapshotDb(prisma, contaId, campanhaId);
 }
 
+/**
+ * Wrapper de click-tracking (/r/) do ambiente. `undefined` se o env não estiver
+ * setado → o pipeline degrada p/ link cru (embrulharParaTracking é no-op). MESMA
+ * fiação do worker (pipelineDepsDaConta) p/ que colagem/disparo embrulhem igual.
+ */
+function wrapperDoEnv() {
+  const segredoToken = process.env.REDIRECT_TOKEN_SECRET;
+  const baseUrl = process.env.REDIRECT_BASE_URL;
+  if (!segredoToken || !baseUrl) return undefined;
+  return criarWrapperPort({ db: prisma, segredoToken, baseUrl });
+}
+
 /** Deps default dos producers — Shopee REAL (construído do ambiente). */
 export function depsPadrao(shopee: ShopeeClient = criarShopeeDoEnv()): PipelineDeps {
-  return { shopee, db: prisma };
+  return { shopee, db: prisma, wrapper: wrapperDoEnv() };
 }
 
 /**
@@ -53,7 +66,7 @@ export function depsPadrao(shopee: ShopeeClient = criarShopeeDoEnv()): PipelineD
  * real. Sem chaves → fachada só-central (genérico).
  */
 export async function depsPadraoDaConta(contaId: string): Promise<PipelineDeps> {
-  return { shopee: await shopeeDaConta(contaId), db: prisma };
+  return { shopee: await shopeeDaConta(contaId), db: prisma, wrapper: wrapperDoEnv() };
 }
 
 /**
