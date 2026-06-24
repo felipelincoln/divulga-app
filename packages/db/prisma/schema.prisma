@@ -1059,11 +1059,18 @@ model RedirectWrapper {
   grupoId String @map("grupo_id")
   grupo   Grupo  @relation(fields: [grupoId], references: [id])
 
+  /// Refina a chave do wrapper POR PRODUTO: sem isto, todos os produtos da MESMA
+  /// campanha (batchId=campanha_id) reusariam o wrapper do 1º produto e o /r/
+  /// redirecionaria pro produto errado. As métricas seguem filtrando clique por
+  /// batchId=campanha_id (não usam esta coluna). Disparo rápido NÃO embrulha
+  /// links; quando houvesse, usaria '' (sem produto canônico).
+  produtoCanonicoId String @default("") @map("produto_canonico_id")
+
   destino String // reconstruído do par canônico, NUNCA o originUrl colado
 
   criadoEm DateTime @default(now()) @map("criado_em")
 
-  @@unique([batchId, grupoId])
+  @@unique([batchId, grupoId, produtoCanonicoId])
   @@index([contaId])
   @@map("redirect_wrapper")
 }

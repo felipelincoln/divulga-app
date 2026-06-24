@@ -6,10 +6,12 @@
 // na criação. Sendo inadivinhável, ele é a própria chave anti-forja: sem token
 // HMAC separado no caminho — quem não tem o slug não acha o wrapper (404).
 //
-// Há EXATAMENTE UM wrapper por (batch_id, grupo_id) — a UNIQUE do schema — pra
-// que o clique atribua pela chave (batch_id, grupo_id) (metricas.md §atribuição)
-// e pra não explodir links (um por campanha×grupo, cacheado — metricas.md
-// §direção). A resolução PÚBLICA, porém, é pelo `id`/slug (findUnique by id).
+// Há EXATAMENTE UM wrapper por (batch_id, grupo_id, produto_canonico_id) — a
+// UNIQUE do schema. O produto entra na chave pra que cada PRODUTO da campanha
+// (mesmo batch_id=campanha_id) tenha seu próprio destino+slug; sem ele todos os
+// produtos reusariam o wrapper do 1º e o /r/ levaria pro produto errado. O
+// clique ainda atribui pela chave (batch_id, grupo_id) (metricas.md §atribuição;
+// o produto só refina o destino). A resolução PÚBLICA é pelo `id`/slug.
 //
 // `destino` é o link REAL do produto, reconstruído do par canônico — NUNCA o
 // originUrl colado (schema: redirect_wrapper.destino).
@@ -43,15 +45,20 @@ export interface WrapperRow {
   contaId: string;
   batchId: string;
   grupoId: string;
+  produtoCanonicoId: string;
   destino: string;
 }
 
 export interface WrapperStore {
-  /** Lê o wrapper do par, se já existe. */
-  buscar(batchId: string, grupoId: string): Promise<WrapperRow | null>;
+  /** Lê o wrapper da tripla (batch, grupo, produto), se já existe. */
+  buscar(
+    batchId: string,
+    grupoId: string,
+    produtoCanonicoId: string,
+  ): Promise<WrapperRow | null>;
   /**
-   * Insere o wrapper; ON CONFLICT (batch_id, grupo_id) NÃO recria — retorna o
-   * existente. Idempotente sob concorrência.
+   * Insere o wrapper; ON CONFLICT (batch_id, grupo_id, produto_canonico_id) NÃO
+   * recria — retorna o existente. Idempotente sob concorrência.
    */
   inserir(row: WrapperRow): Promise<WrapperRow>;
 }
@@ -85,9 +92,19 @@ export interface WrapperPublico {
  */
 export async function obterOuCriarWrapper(
   deps: WrapperRepoDeps,
-  p: { contaId: string; batchId: string; grupoId: string; destino: string },
+  p: {
+    contaId: string;
+    batchId: string;
+    grupoId: string;
+    produtoCanonicoId: string;
+    destino: string;
+  },
 ): Promise<WrapperPublico> {
-  const existente = await deps.store.buscar(p.batchId, p.grupoId);
+  const existente = await deps.store.buscar(
+    p.batchId,
+    p.grupoId,
+    p.produtoCanonicoId,
+  );
   const row =
     existente ??
     (await deps.store.inserir({
@@ -95,6 +112,7 @@ export async function obterOuCriarWrapper(
       contaId: p.contaId,
       batchId: p.batchId,
       grupoId: p.grupoId,
+      produtoCanonicoId: p.produtoCanonicoId,
       destino: p.destino,
     }));
 

@@ -127,6 +127,7 @@ async function resolver(
 async function embrulharParaTracking(
   deps: PipelineDeps,
   e: ProcessarLinkEntrada,
+  produtoCanonicoId: string,
   grupoId: string,
   linkReal: string,
 ): Promise<string> {
@@ -135,6 +136,8 @@ async function embrulharParaTracking(
     contaId: e.contaId,
     batchId: e.campanha.campanhaId,
     grupoId,
+    // chave POR PRODUTO: cada produto da campanha tem seu wrapper (destino/slug).
+    produtoCanonicoId,
     destino: linkReal,
   });
 }
@@ -155,7 +158,7 @@ async function linkDoGrupo(
 ): Promise<string> {
   const generico = reconstruirLinkProduto({ shopId: produto.shopId, itemId: produto.itemId });
   if (!e.campanha.converterAfiliado || !deps.shopee.conta) {
-    return embrulharParaTracking(deps, e, grupoId, generico);
+    return embrulharParaTracking(deps, e, produtoCanonicoId, grupoId, generico);
   }
   try {
     // subId2 = a MESMA derivação que vai no link (subIdSeguro do grupoId). O
@@ -184,7 +187,7 @@ async function linkDoGrupo(
         ),
       deps.db,
     );
-    return embrulharParaTracking(deps, e, grupoId, shortLink);
+    return embrulharParaTracking(deps, e, produtoCanonicoId, grupoId, shortLink);
   } catch (err) {
     // CHAVES DA CONTA falharam EM OPERAÇÃO (era ativa) → avisa o usuário e pausa a
     // campanha (nunca cai pra genérico em silêncio). Efeito colateral aditivo: a

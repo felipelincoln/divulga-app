@@ -48,12 +48,16 @@ export interface PipelineDeps {
 /**
  * Embrulha um link real no redirect_wrapper e devolve a URL `/r/` pronta pro
  * post. `batchId` = campanha_id; `destino` = link real (genérico/afiliado).
+ * `produtoCanonicoId` refina a CHAVE do wrapper (destino+slug por PRODUTO): sem
+ * ele, todos os produtos da mesma campanha reusariam o wrapper do 1º produto.
+ * Disparo rápido (sem produto) usa '' quando embrulha links.
  */
 export interface WrapperPort {
   (p: {
     contaId: string;
     batchId: string;
     grupoId: string;
+    produtoCanonicoId: string;
     destino: string;
   }): Promise<string>;
 }

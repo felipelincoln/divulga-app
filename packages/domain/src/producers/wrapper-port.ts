@@ -35,21 +35,35 @@ function prismaWrapperStore(
   contaId: string,
 ): WrapperStore {
   return {
-    async buscar(batchId, grupoId) {
+    async buscar(batchId, grupoId, produtoCanonicoId) {
       const w = await withConta(
         contaId,
         (tx) =>
           tx.redirectWrapper.findUnique({
-            where: { batchId_grupoId: { batchId, grupoId } },
-            select: { id: true, contaId: true, batchId: true, grupoId: true, destino: true },
+            where: {
+              batchId_grupoId_produtoCanonicoId: {
+                batchId,
+                grupoId,
+                produtoCanonicoId,
+              },
+            },
+            select: {
+              id: true,
+              contaId: true,
+              batchId: true,
+              grupoId: true,
+              produtoCanonicoId: true,
+              destino: true,
+            },
           }),
         db,
       );
       return (w as WrapperRow | null) ?? null;
     },
     async inserir(row) {
-      // ON CONFLICT (batch_id, grupo_id) DO NOTHING → mantém o destino já
-      // postado; relemos o vencedor (corrida) p/ devolver o row canônico.
+      // ON CONFLICT (batch_id, grupo_id, produto_canonico_id) DO NOTHING →
+      // mantém o destino já postado; relemos o vencedor (corrida) p/ devolver o
+      // row canônico.
       return withConta(
         contaId,
         async (tx) => {
@@ -60,14 +74,28 @@ function prismaWrapperStore(
                 contaId: row.contaId,
                 batchId: row.batchId,
                 grupoId: row.grupoId,
+                produtoCanonicoId: row.produtoCanonicoId,
                 destino: row.destino,
               },
             ],
             skipDuplicates: true,
           });
           const w = await tx.redirectWrapper.findUnique({
-            where: { batchId_grupoId: { batchId: row.batchId, grupoId: row.grupoId } },
-            select: { id: true, contaId: true, batchId: true, grupoId: true, destino: true },
+            where: {
+              batchId_grupoId_produtoCanonicoId: {
+                batchId: row.batchId,
+                grupoId: row.grupoId,
+                produtoCanonicoId: row.produtoCanonicoId,
+              },
+            },
+            select: {
+              id: true,
+              contaId: true,
+              batchId: true,
+              grupoId: true,
+              produtoCanonicoId: true,
+              destino: true,
+            },
           });
           return w as WrapperRow;
         },
