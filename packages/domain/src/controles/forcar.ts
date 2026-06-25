@@ -131,11 +131,11 @@ export async function force(
       //     guarda o id_pedido do original; checamos o estado desse pedido.
       const originalReservation = await tx.cooldownReservation.findUnique({
         where: {
-          accountId_canonicalProductId_groupId_cicloCooldown_forcedSeq: {
+          accountId_canonicalProductId_groupId_cooldownCycle_forcedSeq: {
             accountId: e.accountId,
             canonicalProductId: e.canonicalProductId,
             groupId: e.groupId,
-            cicloCooldown: cycle,
+            cooldownCycle: cycle,
             forcedSeq: "",
           },
         },
@@ -201,7 +201,7 @@ export async function force(
         data: {
           accountId: e.accountId,
           campaignId: e.campaignId,
-          linkCru: e.rawLink,
+          rawLink: e.rawLink,
           canonicalProductId: e.canonicalProductId,
           groupId: e.groupId,
           idempotencyKey: e.idempotencyKey,

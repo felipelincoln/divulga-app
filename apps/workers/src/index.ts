@@ -548,7 +548,7 @@ async function reconcileMembershipDb(
           where: {
             chipId,
             participates: true,
-            grupo: { accountId, jid: { notIn: [...present] } },
+            group: { accountId, jid: { notIn: [...present] } },
           },
           select: { groupId: true },
         });
@@ -1631,7 +1631,7 @@ async function reactCampaignTerminal(
   // @@index([idPedido])). Imutáveis — lidos UMA vez no início.
   const reservation = await prisma.cooldownReservation.findFirst({
     where: { jobId: f.job_id as string },
-    select: { canonicalProductId: true, cicloCooldown: true },
+    select: { canonicalProductId: true, cooldownCycle: true },
   });
   if (!reservation) return; // sem reserva (não é campanha cooldown) → nada a fechar.
 
@@ -1650,7 +1650,7 @@ async function reactCampaignTerminal(
     accountId,
     campaignId: f.batch_id as string,
     canonicalProductId: reservation.canonicalProductId,
-    cycle: reservation.cicloCooldown,
+    cycle: reservation.cooldownCycle,
     delivered,
   });
 
@@ -1660,7 +1660,7 @@ async function reactCampaignTerminal(
       where: {
         campaignId: f.batch_id as string,
         canonicalProductId: reservation.canonicalProductId,
-        cicloCooldown: reservation.cicloCooldown,
+        cooldownCycle: reservation.cooldownCycle,
       },
       select: { id: true },
     });

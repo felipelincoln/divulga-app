@@ -213,15 +213,15 @@ export class Router {
           where: { inviteLinkId },
           select: {
             groupId: true,
-            grupo: { select: { membersCount: true, membersCountReadAt: true } },
+            group: { select: { membersCount: true, membersCountReadAt: true } },
           },
         });
 
         let n = 0;
         for (const g of groups) {
-          const lido = g.grupo.membersCountReadAt;
+          const lido = g.group.membersCountReadAt;
           if (!lido || lido < freshLimit) continue;
-          const members = g.grupo.membersCount ?? 0;
+          const members = g.group.membersCount ?? 0;
           const espaco = Math.max(0, this.memberLimit - members);
           await tx.inviteLinkGroup.update({
             where: { inviteLinkId_groupId: { inviteLinkId, groupId: g.groupId } },

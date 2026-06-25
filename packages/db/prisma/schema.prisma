@@ -63,7 +63,7 @@ enum RampState {
   warmed
 }
 
-/// Ciclo de MEMBERSHIP do grupo (dirigido pelo discovery/transport — ortogonal
+/// Ciclo de MEMBERSHIP do group (dirigido pelo discovery/transport — ortogonal
 /// ao ciclo de curadoria/operação que vive em `state: LifecycleState`). 06-ciclo §2.2.
 enum GroupMembership {
   discovered
@@ -111,7 +111,7 @@ enum LinkStatus {
   in_progress
 }
 
-/// Reação aplicada no grupo de entrada (monotônica ⌛→final).
+/// Reação aplicada no group de entrada (monotônica ⌛→final).
 enum ReactionApplied {
   hourglass // ⌛ received / em andamento
   check // ✅ concluído
@@ -134,13 +134,13 @@ enum ShopeeKeyState {
   no_access
 }
 
-/// Type de cupom (montagem-do-post).
+/// Type de coupon (montagem-do-post).
 enum CouponType {
   fixed_reais
   percentage
 }
 
-/// Status active/inactive do cupom (independente do ciclo de vida).
+/// Status active/inactive do coupon (independente do ciclo de vida).
 enum CouponStatus {
   active
   inactive
@@ -420,7 +420,7 @@ model Group {
   assignment           GroupAssignment?
   campaignGroups       CampaignGroup[]
   // DECISAO: CampaignLinkStatus NÃO tem group_id — é o status do LINK (message
-  // do grupo de entrada) que agrega o fan-out por todos os groups. Sem aresta a Group.
+  // do group de entrada) que agrega o fan-out por todos os groups. Sem aresta a Group.
   subidMaps            SubidMap[]
   affiliateLinkCaches  AffiliateLinkCache[]
   jobs                 Job[]
@@ -437,15 +437,15 @@ model Group {
   @@index([accountId, state])
   @@index([accountId, membership])
   @@index([accountId, preferredChipId])
-  @@map("grupo")
+  @@map("group")
 }
 
-/// Curadoria N:N — "este chip pode enviar a este grupo".
+/// Curadoria N:N — "este chip pode enviar a este group".
 model ChipGroup {
   chipId    String  @map("chip_id")
   chip      Chip    @relation(fields: [chipId], references: [id], onDelete: Cascade)
   groupId   String  @map("group_id")
-  grupo     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
 
@@ -464,10 +464,10 @@ model ChipGroup {
 }
 
 /// Estado de atribuição (preferência + fallback), recalculado com debounce.
-/// DECISAO: tabela própria (1:1 com grupo) p/ carregar recalculado_em e fallback.
+/// DECISAO: tabela própria (1:1 com group) p/ carregar recalculado_em e fallback.
 model GroupAssignment {
   groupId String @id @map("group_id")
-  grupo   Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group   Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   preferredChipId String?  @map("preferred_chip_id")
   fallbackChipId  String?  @map("fallback_chip_id")
@@ -493,9 +493,9 @@ model Campaign {
   templateId String?   @map("template_id")
   template   Template? @relation(fields: [templateId], references: [id])
 
-  couponId      String? @map("cupom_id")
-  cupom         Coupon? @relation(fields: [couponId], references: [id])
-  cupomSnapshot Json?   @map("cupom_snapshot") // cupom ad-hoc inline
+  couponId       String? @map("coupon_id")
+  coupon         Coupon? @relation(fields: [couponId], references: [id])
+  couponSnapshot Json?   @map("coupon_snapshot") // coupon ad-hoc inline
 
   source       CampaignSource @default(entry_group)
   sourceConfig Json?          @map("source_config")
@@ -543,13 +543,13 @@ model CampaignGroup {
   campaignId String   @map("campaign_id")
   campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   groupId    String   @map("group_id")
-  grupo      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now()) @map("created_at")
 
   @@id([campaignId, groupId])
   @@index([groupId])
-  @@map("campanha_grupo")
+  @@map("campaign_group")
 }
 
 /// Status da divulgação por link de entrada (log + reação).
@@ -563,7 +563,7 @@ model CampaignLinkStatus {
   messageId String @map("message_id") // do onInbound
   key       Json // p/ aplicar react
 
-  linkCru            String            @map("link_cru")
+  rawLink            String            @map("raw_link")
   canonicalProductId String?           @map("canonical_product_id")
   canonicalProduct   CanonicalProduct? @relation(fields: [canonicalProductId], references: [id])
 
@@ -574,12 +574,12 @@ model CampaignLinkStatus {
   terminalGroups  Int @default(0) @map("terminal_groups")
   /// Quantos groups TERMINARAM delivered (≤ terminalGroups). Separa "terminou" de
   /// "entregou" p/ decidir ✅/⚠️/❌ na agregação terminal.
-  gruposEntregues Int @default(0) @map("delivered_groups")
+  deliveredGroups Int @default(0) @map("delivered_groups")
 
   /// Ciclo de cooldown do fan-out (= o `ciclo` das reservas geradas). Casa o
   /// feedback terminal à linha por (campaign × product × ciclo), sem estender o
   /// envelope TerminalFeedback. Null até o fan-out semear a contagem.
-  cicloCooldown BigInt? @map("cooldown_cycle")
+  cooldownCycle BigInt? @map("cooldown_cycle")
 
   reactionApplied ReactionApplied @default(hourglass) @map("applied_reaction")
 
@@ -589,7 +589,7 @@ model CampaignLinkStatus {
   @@index([accountId, campaignId])
   @@index([campaignId, messageId])
   // Lookup do handler terminal: resolve a linha por (campaign × product × ciclo).
-  @@index([campaignId, canonicalProductId, cicloCooldown])
+  @@index([campaignId, canonicalProductId, cooldownCycle])
   @@map("campaign_link_status")
 }
 
@@ -606,7 +606,7 @@ model CanonicalProduct {
   name           String?
   priceMin       Decimal? @map("preco_min") @db.Decimal(12, 2)
   imageUrl       String?  @map("imagem_url")
-  commissionRate Decimal? @map("comissao_rate") @db.Decimal(12, 4)
+  commissionRate Decimal? @map("commission_rate") @db.Decimal(12, 4)
   shopName       String?  @map("shop_name")
 
   degraded   Boolean   @default(false)
@@ -625,7 +625,7 @@ model CanonicalProduct {
   forceActions         ForceAction[]
 
   @@unique([shopId, itemId])
-  @@map("produto_canonico")
+  @@map("canonical_product")
 }
 
 /// Imagem segura normalizada (re-encode anti-SSRF) — cache 1× por product.
@@ -641,7 +641,7 @@ model ProductThumbnail {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@map("produto_thumbnail")
+  @@map("product_thumbnail")
 }
 
 /// Cache de resolução por account × link (não re-resolver o mesmo).
@@ -655,13 +655,13 @@ model ResolutionCache {
 
   outcome       ResolutionOutcome
   attempts      Int               @default(0)
-  nextAttemptAt DateTime?         @map("proxima_tentativa_em")
+  nextAttemptAt DateTime?         @map("next_attempt_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@id([accountId, rawLinkHash])
-  @@map("resolucao_cache")
+  @@map("resolution_cache")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -684,17 +684,17 @@ model AccountShopeeKey {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([accountId])
-  @@map("chave_shopee_conta")
+  @@map("account_shopee_key")
 }
 
-/// subId → grupo, append-only por account. subId2 nunca reusado p/ outro grupo.
+/// subId → group, append-only por account. subId2 nunca reusado p/ outro group.
 model SubidMap {
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
   subid2    String
 
   groupId String @map("group_id")
-  grupo   Group  @relation(fields: [groupId], references: [id])
+  group   Group  @relation(fields: [groupId], references: [id])
 
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -703,7 +703,7 @@ model SubidMap {
   @@map("subid_map")
 }
 
-/// subId1 → campaign, append-only por account. Espelha SubidMap (subId2→grupo): o
+/// subId1 → campaign, append-only por account. Espelha SubidMap (subId2→group): o
 /// pipeline grava subId1 = subIdSeguro(campaign_id) (namespaced, lossy), então a
 /// reconciliação precisa do map inverso p/ resolver o campaign_id interno do
 /// relatório Shopee. Append-only: relatórios atrasados (até 90d) sempre resolvem.
@@ -719,10 +719,10 @@ model SubidCampaignMap {
 
   @@id([accountId, subid1])
   @@index([campaignId])
-  @@map("subid_campanha_mapa")
+  @@map("subid_campaign_map")
 }
 
-/// get-or-create atômico por (account, product, campaign, grupo).
+/// get-or-create atômico por (account, product, campaign, group).
 model AffiliateLinkCache {
   accountId          String           @map("account_id")
   account            Account          @relation(fields: [accountId], references: [id])
@@ -731,7 +731,7 @@ model AffiliateLinkCache {
   campaignId         String           @map("campaign_id")
   campaign           Campaign         @relation(fields: [campaignId], references: [id])
   groupId            String           @map("group_id")
-  grupo              Group            @relation(fields: [groupId], references: [id])
+  group              Group            @relation(fields: [groupId], references: [id])
 
   shortLink String   @map("short_link")
   createdAt DateTime @default(now()) @map("created_at")
@@ -790,7 +790,7 @@ model Variable {
 
 model VariableValue {
   id         String   @id @default(uuid(7))
-  variableId String   @map("variavel_id")
+  variableId String   @map("variable_id")
   variable   Variable @relation(fields: [variableId], references: [id], onDelete: Cascade)
 
   value String
@@ -801,7 +801,7 @@ model VariableValue {
   @@map("variable_value")
 }
 
-/// Biblioteca manual por-tenant (Shopee não tem endpoint de cupom).
+/// Biblioteca manual por-tenant (Shopee não tem endpoint de coupon).
 model Coupon {
   id        String  @id @default(uuid(7))
   accountId String  @map("account_id")
@@ -815,8 +815,8 @@ model Coupon {
   shopIdRestriction BigInt?  @map("shop_id_restricao")
   minPurchase       Decimal? @map("minimo_compra") @db.Decimal(12, 2)
 
-  validFrom  DateTime? @map("validade_inicio")
-  validUntil DateTime? @map("validade_fim")
+  validFrom  DateTime? @map("valid_from")
+  validUntil DateTime? @map("valid_until")
 
   status CouponStatus @default(active)
 
@@ -830,7 +830,7 @@ model Coupon {
   campaigns Campaign[]
 
   @@index([accountId, state])
-  @@map("cupom")
+  @@map("coupon")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -843,7 +843,7 @@ model Job {
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
   groupId   String  @map("group_id")
-  grupo     Group   @relation(fields: [groupId], references: [id])
+  group     Group   @relation(fields: [groupId], references: [id])
 
   source  Source // metadado OPACO
   batchId String @map("batch_id") // = campaign_id OU blast_id
@@ -884,7 +884,7 @@ model RateKeyRelease {
   accountId String   @map("account_id")
   account   Account  @relation(fields: [accountId], references: [id])
   rateKey   String   @map("rate_key")
-  ultimaEm  DateTime @map("last_at")
+  lastAt    DateTime @map("last_at")
 
   @@id([accountId, rateKey])
   @@map("rate_key_release")
@@ -897,7 +897,7 @@ model JobTombstone {
   jobId          String   @id @map("job_id")
   accountId      String   @map("account_id")
   account        Account  @relation(fields: [accountId], references: [id])
-  finalState     JobState @map("estado_final")
+  finalState     JobState @map("final_state")
   terminalizedAt DateTime @default(now()) @map("terminalized_at")
 
   @@map("job_tombstone")
@@ -946,11 +946,11 @@ model BlastGroup {
   blastId String @map("blast_id")
   blast   Blast  @relation(fields: [blastId], references: [blastId], onDelete: Cascade)
   groupId String @map("group_id")
-  grupo   Group  @relation(fields: [groupId], references: [id])
+  group   Group  @relation(fields: [groupId], references: [id])
 
   @@id([blastId, groupId])
   @@index([groupId])
-  @@map("disparo_grupo")
+  @@map("blast_group")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -964,8 +964,8 @@ model CooldownReservation {
   canonicalProductId String           @map("canonical_product_id")
   canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id])
   groupId            String           @map("group_id")
-  grupo              Group            @relation(fields: [groupId], references: [id])
-  cicloCooldown      BigInt           @map("cooldown_cycle") // floor(agora/duração)
+  group              Group            @relation(fields: [groupId], references: [id])
+  cooldownCycle      BigInt           @map("cooldown_cycle") // floor(agora/duração)
   /// discriminador de força — '' p/ ciclo normal (DECISAO: default '' p/ que a
   /// reserva forçada conviva sem colidir, mas entre na PK composta).
   forcedSeq          String           @default("") @map("forced_seq")
@@ -976,7 +976,7 @@ model CooldownReservation {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@id([accountId, canonicalProductId, groupId, cicloCooldown, forcedSeq])
+  @@id([accountId, canonicalProductId, groupId, cooldownCycle, forcedSeq])
   @@index([jobId])
   @@map("reservation_cooldown")
 }
@@ -1031,10 +1031,10 @@ model DailyBalance {
   @@map("daily_balance")
 }
 
-/// Consumo exclusivo por raia (= grupo). Verdade durável p/ reaper.
+/// Consumo exclusivo por raia (= group). Verdade durável p/ reaper.
 model LaneLease {
   groupId   String  @id @map("group_id")
-  grupo     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
   chipId    String  @map("chip_id") // holder
@@ -1054,7 +1054,7 @@ model LaneLease {
 // 11. CLIQUE / REDIRECTOR
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Link 302 próprio que embrulha cada link de product. Cache por (campaign×grupo).
+/// Link 302 próprio que embrulha cada link de product. Cache por (campaign×group).
 model RedirectWrapper {
   id        String  @id // slug curto na rota
   accountId String  @map("account_id")
@@ -1062,7 +1062,7 @@ model RedirectWrapper {
 
   batchId String @map("batch_id") // = campaign_id
   groupId String @map("group_id")
-  grupo   Group  @relation(fields: [groupId], references: [id])
+  group   Group  @relation(fields: [groupId], references: [id])
 
   /// Refina a chave do wrapper POR PRODUTO: sem isto, todos os produtos da MESMA
   /// campaign (batchId=campaign_id) reusariam o wrapper do 1º product e o /r/
@@ -1088,7 +1088,7 @@ model ClickEvent {
 
   batchId String @map("batch_id")
   groupId String @map("group_id")
-  grupo   Group  @relation(fields: [groupId], references: [id])
+  group   Group  @relation(fields: [groupId], references: [id])
 
   ts   DateTime  @default(now())
   type ClickType
@@ -1115,14 +1115,14 @@ model Commission {
   validatedRevenue Decimal? @map("receita_validada") @db.Decimal(12, 2)
 
   state    CommissionState @default(live)
-  windowAt DateTime        @map("janela_em")
+  windowAt DateTime        @map("window_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([accountId, campaignId])
   @@index([accountId, groupId])
-  @@map("comissao")
+  @@map("commission")
 }
 
 /// Bucket não-atribuído.
@@ -1131,8 +1131,8 @@ model OffPlatformCommission {
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
 
-  windowStart          DateTime @map("janela_inicio")
-  windowEnd            DateTime @map("janela_fim")
+  windowStart          DateTime @map("window_start")
+  windowEnd            DateTime @map("window_end")
   totalValidatedReport Decimal  @map("total_validated_report") @db.Decimal(12, 2)
   attributedOurs       Decimal  @map("attributed_ours") @db.Decimal(12, 2)
   restOutside          Decimal  @map("rest_outside") @db.Decimal(12, 2)
@@ -1141,7 +1141,7 @@ model OffPlatformCommission {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([accountId])
-  @@map("comissao_fora_plataforma")
+  @@map("off_platform_commission")
 }
 
 /// Append-only na borda (onReceipts). Piso de alcance, NÃO censo.
@@ -1166,13 +1166,13 @@ model ReadReceipt {
   @@map("read_receipt")
 }
 
-/// Ação de membro num grupo (entrar/sair) — base de join/left.
+/// Ação de membro num group (entrar/sair) — base de join/left.
 enum MemberAction {
   joined
   left
 }
 
-/// CONJUNTO MATERIALIZADO dos members ATUAIS de um grupo (pseudonimizado).
+/// CONJUNTO MATERIALIZADO dos members ATUAIS de um group (pseudonimizado).
 /// Reconciliado por DIFERENÇA no discovery/Atualizar e incrementalmente no push
 /// (group-participants.update). Estado atual (add/remove) — NÃO cresce com o
 /// tempo, logo SEM GC. Base de: members únicos, members_count e o diff join/left.
@@ -1190,7 +1190,7 @@ model GroupMember {
   @@map("group_member")
 }
 
-/// LOG append-only de entrar/sair por grupo (pseudonimizado). Alimentado pelo
+/// LOG append-only de entrar/sair por group (pseudonimizado). Alimentado pelo
 /// push (tempo real) e pelo backfill do diff no reconcile. GC de 30d.
 /// scalar-only — RLS pelo account_id.
 model MemberEvent {
@@ -1231,14 +1231,14 @@ model InviteLink {
   clicks InviteClickEvent[]
 
   @@index([accountId, state])
-  @@map("convite_link")
+  @@map("invite_link")
 }
 
 model InviteLinkGroup {
   inviteLinkId String     @map("invite_link_id")
   inviteLink   InviteLink @relation(fields: [inviteLinkId], references: [id], onDelete: Cascade)
   groupId      String     @map("group_id")
-  grupo        Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group        Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   estimatedSpace Int @default(0) @map("estimated_space")
 
@@ -1250,7 +1250,7 @@ model InviteLinkGroup {
 /// Invite code estável cacheado por chip admin.
 model GroupInviteCache {
   groupId    String   @id @map("group_id")
-  grupo      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
   inviteCode String   @map("invite_code")
   readAt     DateTime @default(now()) @map("read_at")
   valid      Boolean  @default(true)
@@ -1269,7 +1269,7 @@ model InviteClickEvent {
   sourceLabel  String?    @map("source_label")
 
   ts              DateTime @default(now())
-  routedToGroupId String?  @map("roteado_para_grupo_id")
+  routedToGroupId String?  @map("routed_to_group_id")
   noEligibleGroup Boolean  @default(false) @map("no_eligible_group")
 
   @@index([inviteLinkId, ts])
@@ -1316,12 +1316,12 @@ model ForceAction {
 
   campaignId String   @map("campaign_id")
   campaign   Campaign @relation(fields: [campaignId], references: [id])
-  linkCru    String   @map("link_cru")
+  rawLink    String   @map("raw_link")
 
   canonicalProductId String           @map("canonical_product_id")
   canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id])
   groupId            String           @map("group_id")
-  grupo              Group            @relation(fields: [groupId], references: [id])
+  group              Group            @relation(fields: [groupId], references: [id])
 
   idempotencyKey String @map("idempotency_key") // deriva o forced_seq
   forcedSeq      String @map("forced_seq")

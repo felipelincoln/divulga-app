@@ -43,7 +43,7 @@ export async function openLinkStatus(
           campaignId: args.campaignId,
           messageId: args.messageId,
           key: args.key as never,
-          linkCru: args.rawLink,
+          rawLink: args.rawLink,
           status: "received",
           reactionApplied: "hourglass",
           createdAt: now,

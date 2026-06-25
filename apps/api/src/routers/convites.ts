@@ -120,7 +120,7 @@ export const invitesRouter = router({
           tx.inviteLink.findUnique({
             where: { id: input.id },
             include: {
-              groups: { include: { grupo: true } },
+              groups: { include: { group: true } },
               _count: { select: { clicks: true } },
             },
           }),

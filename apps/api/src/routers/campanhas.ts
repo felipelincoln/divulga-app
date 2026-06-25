@@ -123,7 +123,7 @@ export const campaignsRouter = router({
         (tx) =>
           tx.campaign.findUnique({
             where: { id: input.id },
-            include: { groups: true, template: true, cupom: true },
+            include: { groups: true, template: true, coupon: true },
           }),
         ctx.db,
       );
@@ -314,7 +314,7 @@ export const campaignsRouter = router({
       return {
         items: items.map((r) => ({
           linkId: r.id,
-          link: r.linkCru,
+          link: r.rawLink,
           receivedAt: r.createdAt,
           status: r.status,
           reason: r.reason ?? undefined,

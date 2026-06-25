@@ -224,7 +224,7 @@ export const groupsRouter = router({
         (tx) =>
           tx.chipGroup.findMany({
             where: { accountId: ctx.accountId, chipId: input.id },
-            include: { grupo: { select: { jid: true, subject: true } } },
+            include: { group: { select: { jid: true, subject: true } } },
             orderBy: { createdAt: "desc" },
           }),
         ctx.db,
@@ -232,8 +232,8 @@ export const groupsRouter = router({
       return {
         items: rows.map((r) => ({
           groupId: r.groupId,
-          jid: r.grupo.jid,
-          subject: r.grupo.subject,
+          jid: r.group.jid,
+          subject: r.group.subject,
           canSend: r.canSend,
           isAdmin: r.isAdmin,
           participates: r.participates,

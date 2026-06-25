@@ -16,13 +16,13 @@ import type { CampaignSnapshot } from "./tipos.js";
 
 /** Linha de campanha já com os includes que a montagem precisa. */
 type CampaignWithInclude = Prisma.CampaignGetPayload<{
-  include: { template: true; cupom: true; groups: { include: { grupo: true } } };
+  include: { template: true; coupon: true; groups: { include: { group: true } } };
 }>;
 
 const SNAPSHOT_INCLUDE = {
   template: true,
-  cupom: true,
-  groups: { include: { grupo: true } },
+  coupon: true,
+  groups: { include: { group: true } },
 } satisfies Prisma.CampaignInclude;
 
 /**
@@ -42,9 +42,9 @@ async function buildSnapshot(
   const groups: GroupId[] = c.groups
     .filter(
       (cg) =>
-        cg.grupo.state === "active" &&
-        cg.grupo.enabled &&
-        (cg.grupo.membership === "active" || cg.grupo.membership === "curated"),
+        cg.group.state === "active" &&
+        cg.group.enabled &&
+        (cg.group.membership === "active" || cg.group.membership === "curated"),
     )
     .map((cg) => cg.groupId as GroupId);
 
@@ -58,17 +58,17 @@ async function buildSnapshot(
     values: v.values.map((vv) => vv.value),
   }));
 
-  const coupon: Coupon | null = c.cupom
+  const coupon: Coupon | null = c.coupon
     ? {
-        type: c.cupom.type,
-        value: Number(c.cupom.value),
-        discountCap: c.cupom.discountCap ? Number(c.cupom.discountCap) : null,
-        code: c.cupom.code,
-        shopIdRestriction: c.cupom.shopIdRestriction,
-        minPurchase: c.cupom.minPurchase ? Number(c.cupom.minPurchase) : null,
-        validFrom: c.cupom.validFrom,
-        validUntil: c.cupom.validUntil,
-        active: c.cupom.status === "active",
+        type: c.coupon.type,
+        value: Number(c.coupon.value),
+        discountCap: c.coupon.discountCap ? Number(c.coupon.discountCap) : null,
+        code: c.coupon.code,
+        shopIdRestriction: c.coupon.shopIdRestriction,
+        minPurchase: c.coupon.minPurchase ? Number(c.coupon.minPurchase) : null,
+        validFrom: c.coupon.validFrom,
+        validUntil: c.coupon.validUntil,
+        active: c.coupon.status === "active",
       }
     : null;
 
