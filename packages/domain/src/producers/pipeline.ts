@@ -491,7 +491,12 @@ async function reserveRound(
       `;
       const cursor = rows[0]?.next_round_at ?? null;
 
-      const availableAt = cursor ?? firstWindowOpen(now, window, days, tz);
+      // Clamp to the present: if the cursor fell behind real time (a gap since
+      // the last round), don't schedule in the PAST — start fresh from the next
+      // window opening. Otherwise the stale backlog of slots all come due at once
+      // (a burst instead of interval-spaced rounds).
+      const base = firstWindowOpen(now, window, days, tz);
+      const availableAt = cursor && cursor.getTime() > base.getTime() ? cursor : base;
       const next = advanceRound(availableAt, intervalMs, window, days, tz);
 
       await tx.$executeRaw`
