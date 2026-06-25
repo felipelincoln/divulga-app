@@ -33,21 +33,6 @@ export const JOB_STATE = [
 export const jobStateSchema = z.enum(JOB_STATE);
 export type JobState = z.infer<typeof jobStateSchema>;
 
-// Operational SUB-STATE within `pending` (fila-de-envios.md §Raias/Gating;
-// 01-data-model.md §7 column sub_estado).
-//   awaiting_window      — window/interval gating has not released yet (not eligible)
-//   awaiting_coverage    — lane with no consumer (discovered group / no chip); waits indefinitely
-//   eligible             — released and visible, not yet pulled
-//   on_lease             — pulled by a consumer under lease (invisible to the rest)
-export const JOB_SUB_STATE = [
-  "awaiting_window",
-  "awaiting_coverage",
-  "eligible",
-  "on_lease",
-] as const;
-export const jobSubStateSchema = z.enum(JOB_SUB_STATE);
-export type JobSubState = z.infer<typeof jobSubStateSchema>;
-
 // ───────────────────────────────────────────────────────────────────────────
 // TERMINAL STATE — the outcome the queue reports to the producer.
 // ack = delivered; terminal nack = not_delivered. (fila-de-envios.md §Conversa)
@@ -62,14 +47,14 @@ export type TerminalState = z.infer<typeof terminalStateSchema>;
 // §1 log, §2 disparo)
 //   delivered            — ✅ terminal
 //   not_delivered        — ❌ terminal (definitive failure or cancelled)
-//   awaiting_coverage    — group discovered / no eligible chip yet
+//   pending              — group still waiting / not yet deliverable
 //   in_cooldown          — barred by the cooldown reservation (campaign only)
 //   discovered           — no chip participates in the group (flagged to the user)
 // ───────────────────────────────────────────────────────────────────────────
 export const GROUP_STATUS = [
   "delivered",
   "not_delivered",
-  "awaiting_coverage",
+  "pending",
   "in_cooldown",
   "discovered",
 ] as const;

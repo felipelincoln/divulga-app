@@ -62,11 +62,11 @@ const createBlastInput = z
 /** JobState → contract's per-group status (03-api §2). */
 function statusPerGroup(
   state: "pending" | "cancelled" | "delivered" | "not_delivered",
-): "delivered" | "not_delivered" | "awaiting_coverage" {
+): "delivered" | "not_delivered" | "pending" {
   if (state === "delivered") return "delivered";
   if (state === "not_delivered" || state === "cancelled") return "not_delivered";
   // pending → group still waiting = not-yet-deliverable (disparo-rapido.md).
-  return "awaiting_coverage";
+  return "pending";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

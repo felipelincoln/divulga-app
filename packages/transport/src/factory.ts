@@ -3,9 +3,8 @@
 // There's no more env selection or fake branch: the product ALWAYS uses real
 // Baileys. The factory exists only to assemble the impl from the deps (auth,
 // config, lease, echo-guard) — no layer above knows the concrete class
-// (one-directional dependency). The `leaseGuard` is the SAME lease as the queue
-// (lane_lease / single-owner per number): the runner ties the socket's lifetime
-// to the lease; lost → immediate destroy().
+// (one-directional dependency). The `leaseGuard` thunk gates the socket's send
+// path; single-owner-per-number is enforced by the runner ownership of the session.
 
 import type {
   TransportConfig,

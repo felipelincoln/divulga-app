@@ -65,7 +65,7 @@ export interface ForceInput {
   blastPolicy?: Job["blast_policy"];
   /**
    * Account IANA timezone — the campaign window/days are evaluated in THIS tz to
-   * compute the forced job's `available_at` (a forced send RESPECTS the window).
+   * compute the forced job's `round_at` (a forced send RESPECTS the window).
    * Default `America/Sao_Paulo`. Ignored when there is no `blastPolicy` (free-pass).
    */
   timezone?: string;
@@ -186,14 +186,14 @@ export async function force(
         post: e.post,
         ...(e.blastPolicy ? { blast_policy: e.blastPolicy } : {}),
       };
-      // WINDOW-RESPECTING FORCE (Bug 3): the redesigned `tickGating` no longer
-      // windows anything (it only promotes available_at <= now), so a forced job
-      // born `eligible` at e.g. 02:00 would fire IMMEDIATELY, outside the campaign
-      // window. We compute the round's `available_at` = the first window open
-      // (now if already inside the window, else the next open) and pass it into
-      // jobRow → the force fires now when in-window, else holds to the next open.
+      // WINDOW-RESPECTING FORCE (Bug 3): the claim path does not re-apply the
+      // window (a campaign job is claimable once its round is released), so a forced
+      // job stamped `now` at e.g. 02:00 would fire IMMEDIATELY, outside the campaign
+      // window. We compute the round's `round_at` = the first window open (now if
+      // already inside the window, else the next open) and pass it into jobRow → the
+      // force fires now when in-window, else holds to the next open.
       // No blastPolicy (free-pass / quick-blast has no force route) → unchanged now.
-      const availableAt = e.blastPolicy
+      const roundAt = e.blastPolicy
         ? firstWindowOpen(
             now,
             e.blastPolicy.window,
@@ -202,7 +202,7 @@ export async function force(
           )
         : now;
       await tx.job.createMany({
-        data: [jobRow(envelope, now, availableAt)],
+        data: [jobRow(envelope, now, roundAt)],
         skipDuplicates: true,
       });
       await tx.outbox.createMany({

@@ -331,10 +331,10 @@ export async function processLink(
 
   const cycle = cooldownCycle(now.getTime(), e.campaign.cooldownDurationMs);
 
-  // Step C.5 — RESERVE THIS ROUND'S available_at (cadence). One link = one round;
-  // ALL its group-jobs share the SAME available_at (the round's scheduled instant),
+  // Step C.5 — RESERVE THIS ROUND'S round_at (cadence). One link = one round;
+  // ALL its group-jobs share the SAME round_at (the round's scheduled instant),
   // computed race-safely from the campaign cursor. quick_blast / no-policy → now.
-  const availableAt = await reserveRound(deps, e.campaign, now);
+  const roundAt = await reserveRound(deps, e.campaign, now);
 
   let firedGroups = 0;
   let groupsInCooldown = 0;
@@ -412,7 +412,7 @@ export async function processLink(
         };
 
         await tx.job.createMany({
-          data: [jobRow(envelope, now, availableAt)],
+          data: [jobRow(envelope, now, roundAt)],
           skipDuplicates: true,
         });
         await tx.outbox.createMany({
@@ -453,16 +453,16 @@ export async function processLink(
 /**
  * RACE-SAFE ROUND RESERVATION (cadence core). One inbound link = one "round"
  * blasted to all the campaign's output groups; rounds are spaced by the campaign
- * interval and held inside the window/days. We pre-stamp the round's `available_at`
+ * interval and held inside the window/days. We pre-stamp the round's `round_at`
  * here, anchored to window_open + R×interval (no drift), and advance the campaign
  * cursor.
  *
  * The campaign row is locked `FOR UPDATE` so two concurrent inbound links never
  * grab the same `next_round_at` (each gets a distinct, monotonically-advancing
  * round). Runs in its OWN short transaction (separate from the per-group writes):
- *  - cursor null → availableAt = firstWindowOpen(now);
- *  - else        → availableAt = cursor;
- *  - then cursor := advanceRound(availableAt).
+ *  - cursor null → roundAt = firstWindowOpen(now);
+ *  - else        → roundAt = cursor;
+ *  - then cursor := advanceRound(roundAt).
  *
  * If the campaign carries no policy (shouldn't happen for ingestion — window is
  * required — but defensive), returns `now` (free pass) without touching the cursor.
@@ -496,14 +496,14 @@ async function reserveRound(
       // window opening. Otherwise the stale backlog of slots all come due at once
       // (a burst instead of interval-spaced rounds).
       const base = firstWindowOpen(now, window, days, tz);
-      const availableAt = cursor && cursor.getTime() > base.getTime() ? cursor : base;
-      const next = advanceRound(availableAt, intervalMs, window, days, tz);
+      const roundAt = cursor && cursor.getTime() > base.getTime() ? cursor : base;
+      const next = advanceRound(roundAt, intervalMs, window, days, tz);
 
       await tx.$executeRaw`
         UPDATE campaign SET next_round_at = ${next}, updated_at = ${now}
         WHERE id = ${campaign.campaignId}
       `;
-      return availableAt;
+      return roundAt;
     },
     deps.db,
   );
@@ -512,24 +512,21 @@ async function reserveRound(
 /**
  * Job row (createMany) from the envelope.
  *
- * INITIAL GATING (cadence redesign): the `job` is written HERE (the outbox FK
- * requires it to exist first), so the relay `deposit` sees it as a `duplicate` and
- * does NOT re-apply gating. The round's `available_at` is computed UPSTREAM (in the
- * domain, from the campaign cursor — see `reserveRound`) and passed in:
- *  - WITHOUT blast_policy (quick blast) → born `eligible` now (free pass).
- *  - WITH policy → `available_at` is the round's scheduled instant; the row is
- *    born `eligible` if it's already due (≤ now) else `awaiting_window`. The queue's
- *    `tickGating` merely promotes `available_at <= now` (the interval is folded into
- *    `available_at`; there is no longer a per-rate_key interval gate).
- * `availableAt` defaults to `now` when not provided (force/blast paths).
+ * The `job` is written HERE (the outbox FK requires it to exist first), so the relay
+ * `deposit` sees it as a `duplicate` and does NOT re-stamp the schedule. The round's
+ * `round_at` is computed UPSTREAM (in the domain, from the campaign cursor — see
+ * `reserveRound`) and passed in:
+ *  - WITHOUT blast_policy (quick blast) → free pass, claimable now.
+ *  - WITH policy → `round_at` is the round's scheduled instant; the dispatch-core
+ *    claim/release path gates on it (campaign jobs released per the interval clock).
+ * `roundAt` defaults to `now` when not provided (force/blast paths).
  */
 export function jobRow(
   envelope: Job,
   now: Date,
-  availableAt?: Date,
+  roundAt?: Date,
 ): Prisma.JobCreateManyInput {
-  const freePass = !envelope.blast_policy;
-  const at = availableAt ?? now;
+  const at = roundAt ?? now;
   return {
     jobId: envelope.job_id,
     accountId: envelope.account_id,
@@ -542,11 +539,8 @@ export function jobRow(
       ? (envelope.blast_policy as Prisma.InputJsonValue)
       : Prisma.JsonNull,
     state: "pending",
-    subState: freePass || at <= now ? "eligible" : "awaiting_window",
-    availableAt: at,
-    // NEW (Phase 1): the dispatch-core round schedule. Same instant the old queue
-    // reads from `available_at`; written alongside (additive) so the new
-    // claim/release path can gate on it while the old queue/runner still works.
+    // The dispatch-core round schedule. Campaign jobs are gated on it by the
+    // release step; quick-blast / force paths default to `now` (free pass).
     roundAt: at,
     depositedAt: now,
   };

@@ -92,7 +92,6 @@ interface BatchDispatch {
   sendCalled: boolean;
   ackReceived: boolean;
   state: string;
-  subState: string | null;
 }
 
 /**
@@ -152,8 +151,7 @@ export async function revert(
              p.group_id        AS "groupId",
              d.send_called    AS "sendCalled",
              d.ack_received    AS "ackReceived",
-             p.state          AS "state",
-             p.sub_state      AS "subState"
+             p.state          AS "state"
       FROM dispatch d
       JOIN job p ON p.job_id = d.job_id
       WHERE d.account_id = ${accountId} AND d.batch_id = ${batchId}
@@ -305,8 +303,7 @@ export async function revertJob(
                p.group_id      AS "groupId",
                d.send_called   AS "sendCalled",
                d.ack_received  AS "ackReceived",
-               p.state         AS "state",
-               p.sub_state     AS "subState"
+               p.state         AS "state"
         FROM dispatch d
         JOIN job p ON p.job_id = d.job_id
         WHERE d.account_id = ${accountId} AND d.job_id = ${jobId}
@@ -404,7 +401,6 @@ export async function revokeOnConfirm(
       sendCalled: true,
       ackReceived: true,
       state: "delivered",
-      subState: null,
     });
 
     // Rewrite the resolved item in the report (idempotency: non-pending = stop).
@@ -441,7 +437,6 @@ async function revokeNow(
     sendCalled: boolean;
     ackReceived: boolean;
     state: string;
-    subState: string | null;
   },
 ): Promise<RevertOutcome> {
   const transport = deps.transportByChip(d.chipId);

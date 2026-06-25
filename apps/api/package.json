@@ -15,8 +15,7 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsx watch src/dev.ts",
     "dev:api": "tsx watch src/index.ts",
-    "start": "node dist/index.js",
-    "test": "vitest run"
+    "start": "node dist/index.js"
   },
   "dependencies": {
     "@divulga/contracts": "workspace:*",

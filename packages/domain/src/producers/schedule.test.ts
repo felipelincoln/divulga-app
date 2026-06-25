@@ -110,9 +110,9 @@ describe("restampRounds — cadence-edit re-queue", () => {
   // round 0 = firstWindowOpen(now); round R = advanceRound from the prev round.
   it("re-stamps N rounds matching the firstWindowOpen/advanceRound walk", () => {
     const now = sp("2026-06-25T07:00"); // before the window → first open = 08:00 SP
-    const { availableAt, nextCursor } = restampRounds(3, now, INTERVAL, WINDOW, ALL_DAYS, TZ);
+    const { roundAt, nextCursor } = restampRounds(3, now, INTERVAL, WINDOW, ALL_DAYS, TZ);
 
-    expect(availableAt.map((d) => d.toISOString())).toEqual([
+    expect(roundAt.map((d) => d.toISOString())).toEqual([
       "2026-06-25T11:00:00.000Z", // 08:00 SP
       "2026-06-25T11:10:00.000Z", // 08:10 SP
       "2026-06-25T11:20:00.000Z", // 08:20 SP
@@ -123,17 +123,17 @@ describe("restampRounds — cadence-edit re-queue", () => {
 
   it("zero rounds → empty schedule, null cursor", () => {
     const now = sp("2026-06-25T07:00");
-    const { availableAt, nextCursor } = restampRounds(0, now, INTERVAL, WINDOW, ALL_DAYS, TZ);
-    expect(availableAt).toEqual([]);
+    const { roundAt, nextCursor } = restampRounds(0, now, INTERVAL, WINDOW, ALL_DAYS, TZ);
+    expect(roundAt).toEqual([]);
     expect(nextCursor).toBeNull();
   });
 
   it("rounds overflowing the window roll into the next active day", () => {
     // now well inside the day; only 1 round fits before 23:00 if we start near end.
     const now = sp("2026-06-25T22:55"); // after a round, next overflows
-    const { availableAt } = restampRounds(2, now, INTERVAL, WINDOW, ALL_DAYS, TZ);
+    const { roundAt } = restampRounds(2, now, INTERVAL, WINDOW, ALL_DAYS, TZ);
     // round 0 = 22:55 (inside window) ; round 1 = +10min = 23:05 > end → next day 08:00.
-    expect(availableAt[0]!.toISOString()).toBe("2026-06-26T01:55:00.000Z"); // 22:55 SP
-    expect(availableAt[1]!.toISOString()).toBe("2026-06-26T11:00:00.000Z"); // day2 08:00 SP
+    expect(roundAt[0]!.toISOString()).toBe("2026-06-26T01:55:00.000Z"); // 22:55 SP
+    expect(roundAt[1]!.toISOString()).toBe("2026-06-26T11:00:00.000Z"); // day2 08:00 SP
   });
 });

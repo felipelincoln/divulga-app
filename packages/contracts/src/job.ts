@@ -19,7 +19,7 @@ import {
 import { sourceSchema } from "./source.js";
 import { blastPolicySchema, rateKeySchema } from "./policy.js";
 import { postSchema } from "./post.js";
-import { jobStateSchema, jobSubStateSchema } from "./enums.js";
+import { jobStateSchema } from "./enums.js";
 
 /**
  * The canonical envelope deposited by the producer into the queue.
@@ -57,17 +57,15 @@ export type Job = z.infer<typeof jobSchema>;
 /**
  * The job's state IN the queue (does not travel in the producer envelope — it is
  * the state the queue keeps). Modeled separately from the envelope: `pending` is
- * the cancelable umbrella; sub_state refines the operational detail; available_at
- * is the gating; deposited_at gives the FIFO order among eligibles. (01-data-model.md §7)
+ * the cancelable umbrella; `round_at` is the dispatch-core round schedule;
+ * deposited_at gives the FIFO order among claimables. (01-data-model.md §7)
  */
 export const jobQueueStateSchema = z.object({
   job_id: jobIdSchema,
   state: jobStateSchema,
-  // sub_state only makes sense while state=pending.
-  sub_state: jobSubStateSchema.optional(),
-  // when it becomes eligible (window/interval gating per rate_key).
-  available_at: z.date().optional(),
-  // FIFO order among eligibles of the same lane.
+  // the round's scheduled instant; the release step gates campaign jobs on it.
+  round_at: z.date().optional(),
+  // FIFO order among claimables of the same lane.
   deposited_at: z.date(),
   // terminal reason (nack: definitive failure; cancelled; etc.).
   terminal_reason: z.string().optional(),

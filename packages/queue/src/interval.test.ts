@@ -1,12 +1,12 @@
-// CADENCE REDESIGN — round-due promotion boundary (PURE predicate mirroring the
-// SQL clause of the redesigned `tickGating`: `available_at <= now`).
+// CADENCE — round-due promotion boundary (PURE predicate mirroring the claim's
+// SQL clause `round_at <= now`).
 //
 // The per-rate_key interval gate is GONE: the interval is folded into each round's
-// `available_at` upstream (the domain computes it from the campaign cursor, anchored
+// `round_at` upstream (the domain computes it from the campaign cursor, anchored
 // to window_open + R×interval — see @divulga/domain producers/schedule.test.ts for
 // the TZ-aware round walk). Here we verify the queue's promotion semantics: a round
-// is due exactly when its `available_at <= now`, and ALL group-jobs of a round share
-// ONE `available_at`, so the whole round flips together.
+// is due exactly when its `round_at <= now`, and ALL group-jobs of a round share
+// ONE `round_at`, so the whole round flips together.
 
 import { describe, expect, it } from "vitest";
 
@@ -14,8 +14,8 @@ import { roundDue } from "./queue.js";
 
 const T = (ms: number) => new Date(ms);
 
-describe("roundDue — promote when available_at <= now", () => {
-  it("no hold (null/undefined available_at) → due", () => {
+describe("roundDue — promote when round_at <= now", () => {
+  it("no hold (null/undefined round_at) → due", () => {
     expect(roundDue(null, T(1_000_000))).toBe(true);
     expect(roundDue(undefined, T(1_000_000))).toBe(true);
   });
@@ -25,7 +25,7 @@ describe("roundDue — promote when available_at <= now", () => {
     expect(roundDue(T(1_060_000), T(1_030_000))).toBe(false);
   });
 
-  it("exactly at the scheduled instant (available_at == now) → due", () => {
+  it("exactly at the scheduled instant (round_at == now) → due", () => {
     expect(roundDue(T(1_060_000), T(1_060_000))).toBe(true);
   });
 
@@ -34,22 +34,22 @@ describe("roundDue — promote when available_at <= now", () => {
   });
 });
 
-describe("round model — a whole round shares one available_at and flips together", () => {
+describe("round model — a whole round shares one round_at and flips together", () => {
   // One inbound link = one round blasted to N output groups; the domain stamps the
-  // SAME `available_at` on all N group-jobs. So the promotion decision is per-round,
+  // SAME `round_at` on all N group-jobs. So the promotion decision is per-round,
   // not per-job: at a given `now`, either all N are due or none are.
   const roundAt = T(2_000_000); // the round's scheduled instant.
-  const groupJobs = ["g1", "g2", "g3"].map((g) => ({ group: g, availableAt: roundAt }));
+  const groupJobs = ["g1", "g2", "g3"].map((g) => ({ group: g, roundAt }));
 
   it("before the round is due → the ENTIRE round holds (0 promoted)", () => {
     const now = T(1_999_999);
-    const due = groupJobs.filter((j) => roundDue(j.availableAt, now));
+    const due = groupJobs.filter((j) => roundDue(j.roundAt, now));
     expect(due).toHaveLength(0);
   });
 
   it("at/after the round's instant → the ENTIRE round promotes together (all N)", () => {
     const now = T(2_000_000);
-    const due = groupJobs.filter((j) => roundDue(j.availableAt, now));
+    const due = groupJobs.filter((j) => roundDue(j.roundAt, now));
     expect(due.map((j) => j.group)).toEqual(["g1", "g2", "g3"]);
   });
 

@@ -702,12 +702,11 @@ export const campaignsRouter = router({
  * enqueue with the new config; in-flight items already out of the queue are
  * unaffected."
  *
- * Pending = state='pending' AND sub_state IN ('awaiting_window','eligible')
- * (NOT 'on_lease'). Rounds were created together and share `available_at`, so we
- * group by `available_at` (in arrival order: available_at ASC, then deposited_at)
- * and re-stamp each round with the new schedule via firstWindowOpen/advanceRound,
- * advancing a local cursor. Each round's jobs get the SAME new `available_at`
- * (and sub_state='awaiting_window' if it's in the future, else 'eligible').
+ * Pending = state='pending' AND locked_by IS NULL (NOT claimed/in-flight).
+ * Rounds were created together and share `round_at`, so we group by `round_at`
+ * (in arrival order: round_at ASC, then deposited_at) and re-stamp each round with
+ * the new schedule via firstWindowOpen/advanceRound, advancing a local cursor. Each
+ * round's jobs get the SAME new `round_at`.
  *
  * The campaign cursor (`next_round_at`) is reset to the cursor AFTER the last
  * re-stamped round so future inbound links continue from there (or null if there
@@ -728,29 +727,29 @@ async function requeuePending(
   });
   const tz = account?.timezone ?? "America/Sao_Paulo";
 
-  // Pull the pending jobs ordered by round (available_at) then arrival.
+  // Pull the pending (not-yet-claimed) jobs ordered by round (round_at) then arrival.
   //
   // EXCLUDE FORCED JOBS (Bug 2): a forced send (controls/force.ts) is born
-  // pending/eligible and ALSO carries batch_id = campaignId, so a naive sweep
-  // would re-stamp a freshly-FORCED, not-yet-leased job into a FUTURE round —
+  // pending and ALSO carries batch_id = campaignId, so a naive sweep
+  // would re-stamp a freshly-FORCED, not-yet-claimed job into a FUTURE round —
   // delaying the operator's deliberate override. A forced job writes its
   // reservation_cooldown with forced_seq != '' (the normal/round jobs use ''),
   // so we keep ONLY the jobs whose reservation is the normal one. The LEFT JOIN +
   // `forced_seq = ''` guard also keeps any (defensive) job without a reservation.
   const pending = await tx.$queryRaw<
-    Array<{ jobId: string; availableAt: Date | null; depositedAt: Date | null }>
+    Array<{ jobId: string; roundAt: Date | null; depositedAt: Date | null }>
   >`
     SELECT j.job_id        AS "jobId",
-           j.available_at  AS "availableAt",
+           j.round_at      AS "roundAt",
            j.deposited_at  AS "depositedAt"
     FROM job j
     LEFT JOIN reservation_cooldown rc ON rc.job_id = j.job_id
     WHERE j.account_id = ${accountId}
       AND j.batch_id   = ${campaignId}
       AND j.state      = 'pending'::"JobState"
-      AND j.sub_state IN ('awaiting_window'::"JobSubState", 'eligible'::"JobSubState")
+      AND j.locked_by IS NULL
       AND (rc.job_id IS NULL OR rc.forced_seq = '')
-    ORDER BY j.available_at ASC, j.deposited_at ASC
+    ORDER BY j.round_at ASC, j.deposited_at ASC
   `;
 
   // Reset the campaign cursor first (no rounds scheduled yet).
@@ -761,14 +760,14 @@ async function requeuePending(
 
   if (pending.length === 0) return;
 
-  // Group the jobs into ROUNDS by their (old) available_at — a round = all the
+  // Group the jobs into ROUNDS by their (old) round_at — a round = all the
   // group-jobs that share one scheduled instant. Preserve arrival order (the
-  // query already sorted by available_at then deposited_at).
+  // query already sorted by round_at then deposited_at).
   const rounds: string[][] = []; // jobIds per round, in arrival order
   const keyOf = (d: Date | null) => (d ? d.toISOString() : "null");
   const indexByKey = new Map<string, number>();
   for (const j of pending) {
-    const k = keyOf(j.availableAt);
+    const k = keyOf(j.roundAt);
     let idx = indexByKey.get(k);
     if (idx === undefined) {
       idx = rounds.length;
@@ -779,7 +778,7 @@ async function requeuePending(
   }
 
   // Re-stamp each round with the NEW schedule (pure cursor walk) and write back.
-  const { availableAt, nextCursor } = restampRounds(
+  const { roundAt, nextCursor } = restampRounds(
     rounds.length,
     now,
     cadence.intervalMs,
@@ -788,13 +787,12 @@ async function requeuePending(
     tz,
   );
   for (let r = 0; r < rounds.length; r++) {
-    const at = availableAt[r]!;
-    const subState = at > now ? "awaiting_window" : "eligible";
+    const at = roundAt[r]!;
     await tx.job.updateMany({
       where: { jobId: { in: rounds[r]! } },
-      // NEW (Phase 1): re-stamp the dispatch-core `round_at` alongside the old
-      // `available_at`/`sub_state` so a cadence edit keeps both schedules in sync.
-      data: { availableAt: at, subState, roundAt: at },
+      // Re-stamp the dispatch-core `round_at` for the new cadence; the release
+      // step gates campaign jobs on it.
+      data: { roundAt: at },
     });
   }
 

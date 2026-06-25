@@ -3,9 +3,9 @@
 // The cadence core: a campaign owns a `window` (HH:MM..HH:MM), an `intervalMs`
 // (inter-round spacing) and `daysOfWeek`. Each inbound link = a "round" blasted
 // to ALL the campaign's output groups; rounds are spaced by `intervalMs` and held
-// inside the window/days. We PRE-STAMP the round's `available_at` at ingestion
-// (anchored to window_open + R×interval, no drift), so the queue only has to
-// promote `available_at <= now`.
+// inside the window/days. We PRE-STAMP the round's `round_at` at ingestion
+// (anchored to window_open + R×interval, no drift); the dispatch-core claim/release
+// path gates campaign jobs on `round_at`.
 //
 // TZ CORRECTNESS — the window/days are evaluated in the ACCOUNT'S timezone, NOT
 // UTC (fixes the previous `setUTCHours`/`getUTCDay` bug). We use `Intl.DateTimeFormat`
@@ -236,11 +236,10 @@ export function advanceRound(
  *  - round 0 → firstWindowOpen(now);
  *  - round R → advanceRound from the previous round's instant.
  *
- * `roundCount` = how many rounds to re-stamp (one per distinct old `available_at`,
- * in arrival order). Returns the new `available_at` per round AND the next cursor
+ * `roundCount` = how many rounds to re-stamp (one per distinct old `round_at`,
+ * in arrival order). Returns the new `round_at` per round AND the next cursor
  * (the campaign's `next_round_at` continues from after the last round; null when
- * there were no rounds). The DB edge applies these to the jobs of each round and
- * sets sub_state = available_at > now ? 'awaiting_window' : 'eligible'.
+ * there were no rounds). The DB edge applies these to the jobs of each round.
  */
 export function restampRounds(
   roundCount: number,
@@ -249,13 +248,13 @@ export function restampRounds(
   window: ScheduleWindow,
   daysOfWeek: number[],
   tz: string,
-): { availableAt: Date[]; nextCursor: Date | null } {
-  const availableAt: Date[] = [];
+): { roundAt: Date[]; nextCursor: Date | null } {
+  const roundAt: Date[] = [];
   let cursor: Date | null = null;
   for (let r = 0; r < roundCount; r++) {
     const at = cursor ?? firstWindowOpen(now, window, daysOfWeek, tz);
-    availableAt.push(at);
+    roundAt.push(at);
     cursor = advanceRound(at, intervalMs, window, daysOfWeek, tz);
   }
-  return { availableAt, nextCursor: cursor };
+  return { roundAt, nextCursor: cursor };
 }

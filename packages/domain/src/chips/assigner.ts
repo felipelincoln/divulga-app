@@ -6,8 +6,8 @@
 // fallback_chip_id} and mirrors group.preferred_chip_id.
 //
 // Assignment is a PREFERENCE, not a lock: it defines who TRIES to pull first. The
-// hard exclusivity is the lane_lease (queue). Invalidation never shortens an
-// active lease — the new preferred only pulls once the current lease expires/is
+// hard exclusivity is the per-job claim lease (queue). Invalidation never shortens
+// an active lease — the new preferred only pulls once the current lease expires/is
 // yielded.
 //
 // Algorithm (no solver):

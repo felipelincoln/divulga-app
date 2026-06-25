@@ -154,14 +154,6 @@ enum JobState {
   not_delivered
 }
 
-/// Sub-state operacional dentro de `pending` (contracts PEDIDO_SUB_ESTADO).
-enum JobSubState {
-  awaiting_window
-  awaiting_coverage
-  eligible
-  on_lease
-}
-
 /// Status agregado do blast rápido (blast-quick.md).
 enum BlastStatus {
   sending
@@ -268,13 +260,11 @@ model Account {
   variables              Variable[]
   coupons                Coupon[]
   jobs                   Job[]
-  rateKeyReleases        RateKeyRelease[]
   outboxItems            Outbox[]
   blasts                 Blast[]
   cooldownReservations   CooldownReservation[]
   dispatches             Dispatch[]
   dailyBalances          DailyBalance[]
-  laneLeases             LaneLease[]
   redirectWrappers       RedirectWrapper[]
   clickEvents            ClickEvent[]
   commissions            Commission[]
@@ -331,7 +321,6 @@ model Chip {
   gruposPreferidos Group[]               @relation("GrupoChipPreferido")
   dispatches       Dispatch[]
   dailyBalances    DailyBalance[]
-  laneLeases       LaneLease[]
 
   @@index([accountId, state])
   @@index([accountId, sessionState])
@@ -413,7 +402,6 @@ model Group {
   jobs                 Job[]
   blastGroups          BlastGroup[]
   cooldownReservations CooldownReservation[]
-  laneLease            LaneLease?
   redirectWrappers     RedirectWrapper[]
   clickEvents          ClickEvent[]
   inviteLinkGroups     InviteLinkGroup[]
@@ -500,9 +488,9 @@ model Campaign {
   daysOfWeek Int[] @map("week_days")
   intervalMs Int   @map("intervalo_ms")
 
-  /// Scheduling CURSOR — the pre-stamped `available_at` for the NEXT round (the
+  /// Scheduling CURSOR — the pre-stamped `round_at` for the NEXT round (the
   /// link blasted to all output groups). Null = no rounds scheduled yet. Ingestion
-  /// locks the row (FOR UPDATE), assigns this round's available_at, and advances
+  /// locks the row (FOR UPDATE), assigns this round's round_at, and advances
   /// the cursor by the campaign interval (windowed). Anchored to window_open + R×
   /// interval (no drift). (cadence redesign)
   nextRoundAt DateTime? @map("next_round_at")
@@ -842,13 +830,10 @@ model Job {
   post        Json // envelope tipado {type,texto,media?,prévia?}
   blastPolicy Json? @map("blast_policy") // {window,dias,intervalo}; ausente = passagem-livre
 
-  state    JobState     @default(pending)
-  subState JobSubState? @map("sub_state") // KEEP until Phase 6 (old queue/runner still reference)
+  state JobState @default(pending)
 
-  availableAt DateTime? @map("available_at") // KEEP until Phase 6 (round_at backfill source)
-
-  // NEW dispatch-core columns (Phase 1 — claim/lease/reaper core)
-  roundAt        DateTime? @map("round_at") // immutable round schedule (was available_at)
+  // Dispatch-core columns (claim/lease/reaper core)
+  roundAt        DateTime? @map("round_at") // immutable round schedule
   lockedBy       String?   @map("locked_by") // chip holding the lease
   leaseId        String?   @map("lease_id") // random uuid per claim (anti-ABA CAS)
   leaseExpiresAt DateTime? @map("lease_expires_at") // visibility-timeout deadline
@@ -865,31 +850,14 @@ model Job {
   outbox   Outbox?
 
   @@index([groupId, depositedAt]) // raia FIFO
-  @@index([rateKey, availableAt]) // gating por chave de ritmo (KEEP until Phase 6)
   @@index([batchId])
   @@index([accountId, state])
-  // NEW: placeholder non-partial indexes for the dispatch-core columns. The
-  // PARTIAL claim/reaper indexes (job_claim_idx/job_reaper_idx) live in raw
-  // migration SQL (Prisma can't express partial predicates); these coexist.
+  // Placeholder non-partial indexes for the dispatch-core columns. The PARTIAL
+  // claim/reaper indexes (job_claim_idx/job_reaper_idx) live in raw migration SQL
+  // (Prisma can't express partial predicates); these coexist.
   @@index([groupId, roundAt])
   @@index([leaseExpiresAt])
   @@map("job")
-}
-
-/// Última liberação por chave de ritmo — enforce do interval_sec por campaign
-/// (C4). O tickGating só promove um job de uma rate_key when
-/// `last_at + interval_sec <= agora`; o UPSERT roda na MESMA TX da promoção
-/// (atômico) → duas instâncias de gating concorrentes nunca promovem dentro do
-/// mesmo intervalo. (queue-de-envios.md §Gating "o intervalo espaça as liberações
-/// por rate_key, global por chave".)
-model RateKeyRelease {
-  accountId String   @map("account_id")
-  account   Account  @relation(fields: [accountId], references: [id])
-  rateKey   String   @map("rate_key")
-  lastAt    DateTime @map("last_at")
-
-  @@id([accountId, rateKey])
-  @@map("rate_key_release")
 }
 
 /// Tombstone durável — sobrevive ao terminal; replay = no-op.
@@ -1031,25 +999,6 @@ model DailyBalance {
   @@id([chipId, day])
   @@index([accountId, day])
   @@map("daily_balance")
-}
-
-/// Consumo exclusivo por raia (= group). Verdade durável p/ reaper.
-model LaneLease {
-  groupId   String  @id @map("group_id")
-  group     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-  chipId    String  @map("chip_id") // holder
-  chip      Chip    @relation(fields: [chipId], references: [id])
-
-  expiresAt DateTime @map("expires_at")
-  epoch     Int      @default(0)
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([accountId, expiresAt])
-  @@map("lane_lease")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

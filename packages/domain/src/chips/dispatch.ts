@@ -1,9 +1,9 @@
 // DISPATCH — the ATOMIC, idempotent send step. DESIGN §2 / §4.
 //
 // Closes bug-door #1 (double-send/double-count): the balance DEBIT and the dispatch
-// RECORD commit in the SAME transaction that holds the job FOR UPDATE and marks it
-// `on_lease` — via the queue's `aoReservar` seam. Failover only moves NON-dispatched
-// jobs; a dispatched job is PINNED to its number (only it retries).
+// RECORD commit in the SAME transaction that claims the job (sets locked_by + lease)
+// — via the queue's `onReserve` seam. Failover only moves NON-dispatched jobs; a
+// dispatched job is PINNED to its number (only it retries).
 //
 // Closes bug-door #2 (duplicate in the group): messageId = f(job_id) deterministic
 // (the same number's retry reuses the same messageId → WhatsApp dedupes) and
