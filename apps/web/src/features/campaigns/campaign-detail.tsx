@@ -32,23 +32,23 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { ForcarDialog } from './force-dialog'
-import { criarClienteComChave } from './idempotency-client'
+import { ForceDialog } from './force-dialog'
+import { createClientWithKey } from './idempotency-client'
 import {
-  colagemStatusInfo,
+  pasteStatusInfo,
   linkStatusInfo,
-  pedidoEstadoInfo,
-  statusCampanhaInfo,
+  jobStateInfo,
+  campaignStatusInfo,
 } from './status'
 
 // Forma mínima usada pelo Sheet (status + nome + template/cupom). O `get` real
 // traz muito mais (grupos, janela, preview…), mas o reanchoramento só precisa do
 // que a UI lê — evita o `() => never` da inferência do tRPC sem recriar o type.
-type CampanhaDetalhe = {
-  nome: string
+type CampaignDetail = {
+  name: string
   status: string
-  template: { nome: string } | null
-  cupom: { codigo: string } | null
+  template: { name: string } | null
+  coupon: { code: string } | null
 }
 
 function DotBadge({
@@ -68,37 +68,37 @@ function DotBadge({
 }
 
 // Relatório por linha da última colagem (mantido em memória local da sessão).
-type ColagemLinha = {
+type PasteLine = {
   link: string
   status: string
-  produtoId?: string
-  gruposDisparados?: number
-  motivo?: string
+  productId?: string
+  firedGroups?: number
+  reason?: string
 }
 
 // ── Painel: COLAR LINKS (campanha.links → relatório por linha) ────────────────
-function ColarLinksPanel({ campanhaId }: { campanhaId: string }) {
+function ColarLinksPanel({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const [texto, setTexto] = useState('')
-  const [relatorio, setRelatorio] = useState<ColagemLinha[] | null>(null)
+  const [report, setReport] = useState<PasteLine[] | null>(null)
 
-  const colar = useMutation(
-    trpc.campanhas.links.mutationOptions({
+  const paste = useMutation(
+    trpc.campaigns.links.mutationOptions({
       onSuccess: (res) => {
-        setRelatorio(res.resultadoPorLinha)
+        setReport(res.resultPerLine)
         setTexto('')
-        const ok = res.resultadoPorLinha.filter(
+        const ok = res.resultPerLine.filter(
           (l) => l.status === 'valido'
         ).length
         toast.success(
           ok > 0
-            ? `${ok} de ${res.resultadoPorLinha.length} link(s) disparado(s)`
+            ? `${ok} de ${res.resultPerLine.length} link(s) disparado(s)`
             : 'Nenhum link pôde ser disparado'
         )
         // o log por grupo muda quando links resolvem → revalida.
         void queryClient.invalidateQueries({
-          queryKey: trpc.campanhas.log.queryKey({ id: campanhaId }),
+          queryKey: trpc.campaigns.log.queryKey({ id: campaignId }),
         })
       },
       onError: (e) => {
@@ -117,7 +117,7 @@ function ColarLinksPanel({ campanhaId }: { campanhaId: string }) {
 
   function submit() {
     if (links.length === 0) return
-    colar.mutate({ id: campanhaId, links })
+    paste.mutate({ id: campaignId, links })
   }
 
   return (
@@ -136,20 +136,20 @@ function ColarLinksPanel({ campanhaId }: { campanhaId: string }) {
         </span>
         <Button
           size='sm'
-          disabled={links.length === 0 || colar.isPending}
+          disabled={links.length === 0 || paste.isPending}
           onClick={submit}
         >
-          {colar.isPending ? (
+          {paste.isPending ? (
             <Loader2 className='animate-spin' />
           ) : (
             <ClipboardPaste />
           )}
-          {colar.isPending ? 'Processando…' : 'Colar e disparar'}
+          {paste.isPending ? 'Processando…' : 'Colar e disparar'}
         </Button>
       </div>
 
       {/* relatório por linha (3 desfechos) */}
-      {relatorio && relatorio.length > 0 ? (
+      {report && report.length > 0 ? (
         <div className='rounded-md border'>
           <Table>
             <TableHeader>
@@ -160,23 +160,23 @@ function ColarLinksPanel({ campanhaId }: { campanhaId: string }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {relatorio.map((l, i) => (
+              {report.map((l, i) => (
                 <TableRow key={`${l.link}-${i}`}>
                   <TableCell>
                     <div className='max-w-[16rem] truncate text-xs'>
                       {l.link}
                     </div>
-                    {l.motivo ? (
+                    {l.reason ? (
                       <div className='text-xs text-muted-foreground'>
-                        {l.motivo}
+                        {l.reason}
                       </div>
                     ) : null}
                   </TableCell>
                   <TableCell>
-                    <DotBadge info={colagemStatusInfo[l.status]} raw={l.status} />
+                    <DotBadge info={pasteStatusInfo[l.status]} raw={l.status} />
                   </TableCell>
                   <TableCell className='text-end tabular-nums text-muted-foreground'>
-                    {l.gruposDisparados ?? '—'}
+                    {l.firedGroups ?? '—'}
                   </TableCell>
                 </TableRow>
               ))}
@@ -189,10 +189,10 @@ function ColarLinksPanel({ campanhaId }: { campanhaId: string }) {
 }
 
 // ── Aba: LOG por grupo/link (campanha.log) ────────────────────────────────────
-function LogTab({ campanhaId }: { campanhaId: string }) {
+function LogTab({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
-    trpc.campanhas.log.queryOptions({ id: campanhaId })
+    trpc.campaigns.log.queryOptions({ id: campaignId })
   )
   const items = data?.items ?? []
 
@@ -250,9 +250,9 @@ function LogTab({ campanhaId }: { campanhaId: string }) {
               <TableRow key={l.linkId}>
                 <TableCell>
                   <div className='max-w-[16rem] truncate text-xs'>{l.link}</div>
-                  {l.motivo ? (
+                  {l.reason ? (
                     <div className='text-xs text-muted-foreground'>
-                      {l.motivo}
+                      {l.reason}
                     </div>
                   ) : null}
                 </TableCell>
@@ -260,7 +260,7 @@ function LogTab({ campanhaId }: { campanhaId: string }) {
                   <DotBadge info={linkStatusInfo[l.status]} raw={l.status} />
                 </TableCell>
                 <TableCell className='text-end tabular-nums text-muted-foreground'>
-                  {l.gruposTerminais}/{l.gruposEsperados}
+                  {l.terminalGroups}/{l.expectedGroups}
                 </TableCell>
               </TableRow>
             ))
@@ -272,30 +272,30 @@ function LogTab({ campanhaId }: { campanhaId: string }) {
 }
 
 // ── Aba: LOTES + REVERTER (campanha.lotes / campanha.reverter) ────────────────
-function LotesTab({ campanhaId }: { campanhaId: string }) {
+function BatchesTab({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { data, isLoading, isError, error } = useQuery(
-    trpc.campanhas.lotes.queryOptions({ id: campanhaId })
+    trpc.campaigns.batches.queryOptions({ id: campaignId })
   )
-  const lotes = data?.items ?? []
+  const batches = data?.items ?? []
 
   // reverter = efeitoExternoProcedure → precisa de Idempotency-Key. Idempotente
   // por batch_id no servidor, então fixamos a chave = batchId (re-disparo seguro).
-  const reverter = useMutation({
+  const revert = useMutation({
     mutationFn: async (batchId: string) => {
-      const client = criarClienteComChave(batchId)
-      return client.campanhas.reverter.mutate({ batchId })
+      const client = createClientWithKey(batchId)
+      return client.campaigns.revert.mutate({ batchId })
     },
     onSuccess: () => {
       toast.success('Reversão disparada', {
         description: 'O lote foi acionado para revogação.',
       })
       void queryClient.invalidateQueries({
-        queryKey: trpc.campanhas.lotes.queryKey({ id: campanhaId }),
+        queryKey: trpc.campaigns.batches.queryKey({ id: campaignId }),
       })
       void queryClient.invalidateQueries({
-        queryKey: trpc.campanhas.log.queryKey({ id: campanhaId }),
+        queryKey: trpc.campaigns.log.queryKey({ id: campaignId }),
       })
     },
     onError: (e) => {
@@ -327,8 +327,8 @@ function LotesTab({ campanhaId }: { campanhaId: string }) {
     )
   }
 
-  const revertiveis = lotes.filter((l) => l.revertivel)
-  if (revertiveis.length === 0) {
+  const revertibles = batches.filter((l) => l.revertible)
+  if (revertibles.length === 0) {
     return (
       <div className='flex flex-col items-center gap-2 rounded-md border border-dashed py-10 text-center'>
         <Undo2 className='size-6 text-muted-foreground' />
@@ -342,15 +342,15 @@ function LotesTab({ campanhaId }: { campanhaId: string }) {
 
   return (
     <div className='space-y-3'>
-      {revertiveis.map((lote) => (
+      {revertibles.map((batch) => (
         <div
-          key={lote.batchId}
+          key={batch.batchId}
           className='space-y-3 rounded-md border p-3'
         >
           <div className='flex flex-wrap items-center gap-2'>
-            {Object.entries(lote.porEstado).map(([estado, n]) => (
-              <span key={estado} className='inline-flex items-center gap-1'>
-                <DotBadge info={pedidoEstadoInfo[estado]} raw={estado} />
+            {Object.entries(batch.perState).map(([state, n]) => (
+              <span key={state} className='inline-flex items-center gap-1'>
+                <DotBadge info={jobStateInfo[state]} raw={state} />
                 <span className='text-xs tabular-nums text-muted-foreground'>
                   {n as number}
                 </span>
@@ -365,10 +365,10 @@ function LotesTab({ campanhaId }: { campanhaId: string }) {
             <Button
               variant='destructive'
               size='sm'
-              disabled={reverter.isPending}
-              onClick={() => reverter.mutate(lote.batchId)}
+              disabled={revert.isPending}
+              onClick={() => revert.mutate(batch.batchId)}
             >
-              {reverter.isPending ? (
+              {revert.isPending ? (
                 <Loader2 className='animate-spin' />
               ) : (
                 <Undo2 />
@@ -383,12 +383,12 @@ function LotesTab({ campanhaId }: { campanhaId: string }) {
 }
 
 // ── Sheet de DETALHE da campanha ──────────────────────────────────────────────
-export function CampanhaDetalheSheet({
-  campanhaId,
+export function CampaignDetailSheet({
+  campaignId,
   open,
   onOpenChange,
 }: {
-  campanhaId: string | null
+  campaignId: string | null
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -398,28 +398,28 @@ export function CampanhaDetalheSheet({
   // `select` identidade reancora o tipo: sem isto, a inferência do tRPC entrega
   // `() => never` p/ este procedure (mesmo padrão de shopee.get).
   const { data, isLoading, isError, error } = useQuery(
-    trpc.campanhas.get.queryOptions(
-      { id: campanhaId ?? '' },
+    trpc.campaigns.get.queryOptions(
+      { id: campaignId ?? '' },
       {
-        enabled: open && !!campanhaId,
-        select: (d): CampanhaDetalhe => d as unknown as CampanhaDetalhe,
+        enabled: open && !!campaignId,
+        select: (d): CampaignDetail => d as unknown as CampaignDetail,
       }
     )
   )
 
   function invalidate() {
     void queryClient.invalidateQueries({
-      queryKey: trpc.campanhas.list.queryKey(),
+      queryKey: trpc.campaigns.list.queryKey(),
     })
-    if (campanhaId) {
+    if (campaignId) {
       void queryClient.invalidateQueries({
-        queryKey: trpc.campanhas.get.queryKey({ id: campanhaId }),
+        queryKey: trpc.campaigns.get.queryKey({ id: campaignId }),
       })
     }
   }
 
-  const pausar = useMutation(
-    trpc.campanhas.pause.mutationOptions({
+  const pause = useMutation(
+    trpc.campaigns.pause.mutationOptions({
       onSuccess: () => {
         toast.success('Campanha pausada')
         invalidate()
@@ -429,8 +429,8 @@ export function CampanhaDetalheSheet({
     })
   )
 
-  const retomar = useMutation(
-    trpc.campanhas.resume.mutationOptions({
+  const resume = useMutation(
+    trpc.campaigns.resume.mutationOptions({
       onSuccess: () => {
         toast.success('Campanha retomada')
         invalidate()
@@ -440,8 +440,8 @@ export function CampanhaDetalheSheet({
     })
   )
 
-  const status = data?.status ?? 'rascunho'
-  const ativa = status === 'ativa'
+  const status = data?.status ?? 'draft'
+  const active = status === 'active'
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -452,16 +452,16 @@ export function CampanhaDetalheSheet({
               <Skeleton className='h-6 w-40' />
             ) : (
               <>
-                <span className='truncate'>{data?.nome ?? 'Campanha'}</span>
-                <DotBadge info={statusCampanhaInfo[status]} raw={status} />
+                <span className='truncate'>{data?.name ?? 'Campanha'}</span>
+                <DotBadge info={campaignStatusInfo[status]} raw={status} />
               </>
             )}
           </SheetTitle>
           <SheetDescription>
-            {data?.template?.nome
-              ? `Template: ${data.template.nome}`
+            {data?.template?.name
+              ? `Template: ${data.template.name}`
               : 'Sem template'}
-            {data?.cupom?.codigo ? ` · Cupom: ${data.cupom.codigo}` : ''}
+            {data?.coupon?.code ? ` · Cupom: ${data.coupon.code}` : ''}
           </SheetDescription>
         </SheetHeader>
 
@@ -479,12 +479,12 @@ export function CampanhaDetalheSheet({
           <div className='space-y-6 px-4 pb-6'>
             {/* ── Ações de ciclo ── */}
             <div className='flex flex-wrap gap-2'>
-              {ativa ? (
+              {active ? (
                 <Button
                   variant='outline'
                   size='sm'
-                  disabled={!campanhaId || pausar.isPending}
-                  onClick={() => campanhaId && pausar.mutate({ id: campanhaId })}
+                  disabled={!campaignId || pause.isPending}
+                  onClick={() => campaignId && pause.mutate({ id: campaignId })}
                 >
                   <Pause />
                   Pausar
@@ -494,23 +494,23 @@ export function CampanhaDetalheSheet({
                   variant='outline'
                   size='sm'
                   disabled={
-                    !campanhaId ||
-                    retomar.isPending ||
-                    status === 'arquivada'
+                    !campaignId ||
+                    resume.isPending ||
+                    status === 'archived'
                   }
                   onClick={() =>
-                    campanhaId && retomar.mutate({ id: campanhaId })
+                    campaignId && resume.mutate({ id: campaignId })
                   }
                 >
                   <Play />
                   Retomar
                 </Button>
               )}
-              {campanhaId ? <ForcarDialog campanhaId={campanhaId} /> : null}
+              {campaignId ? <ForceDialog campaignId={campaignId} /> : null}
             </div>
 
             {/* ── Tabs: Colar links / Log / Lotes ── */}
-            {campanhaId ? (
+            {campaignId ? (
               <Tabs defaultValue='colar'>
                 <TabsList>
                   <TabsTrigger value='colar'>Colar links</TabsTrigger>
@@ -518,13 +518,13 @@ export function CampanhaDetalheSheet({
                   <TabsTrigger value='lotes'>Reverter</TabsTrigger>
                 </TabsList>
                 <TabsContent value='colar' className='mt-4'>
-                  <ColarLinksPanel campanhaId={campanhaId} />
+                  <ColarLinksPanel campaignId={campaignId} />
                 </TabsContent>
                 <TabsContent value='log' className='mt-4'>
-                  <LogTab campanhaId={campanhaId} />
+                  <LogTab campaignId={campaignId} />
                 </TabsContent>
                 <TabsContent value='lotes' className='mt-4'>
-                  <LotesTab campanhaId={campanhaId} />
+                  <BatchesTab campaignId={campaignId} />
                 </TabsContent>
               </Tabs>
             ) : null}

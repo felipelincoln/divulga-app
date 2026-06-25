@@ -62,25 +62,25 @@ import { Search } from '@/components/search'
 // tipo: "fixo_reais" | "percentual"; status: "ativo" | "inativo".
 // valor/tetoDesconto/minimoCompra são Decimal → string no fio; shopIdRestricao
 // é BigInt → string. validade* são ISO-string | null.
-type TipoCupom = 'fixo_reais' | 'percentual'
+type CouponType = 'fixed_reais' | 'percentage'
 
-type CupomRow = {
+type CouponRow = {
   id: string
-  codigo: string
-  tipo: TipoCupom
-  valor: string | number
-  tetoDesconto: string | number | null
-  shopIdRestricao: string | number | null
-  minimoCompra: string | number | null
-  validadeInicio: string | null
-  validadeFim: string | null
+  code: string
+  type: CouponType
+  value: string | number
+  discountCap: string | number | null
+  shopIdRestriction: string | number | null
+  minPurchase: string | number | null
+  validFrom: string | null
+  validUntil: string | null
   status: string
-  estado: string
+  state: string
 }
 
 const statusInfo: Record<string, { label: string; dot: string }> = {
-  ativo: { label: 'Ativo', dot: 'bg-green-500' },
-  inativo: { label: 'Inativo', dot: 'bg-muted-foreground' },
+  active: { label: 'Ativo', dot: 'bg-green-500' },
+  inactive: { label: 'Inativo', dot: 'bg-muted-foreground' },
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -93,17 +93,17 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
-function formatValor(c: Pick<CupomRow, 'tipo' | 'valor'>): string {
-  const n = Number(c.valor)
+function formatValue(c: Pick<CouponRow, 'type' | 'value'>): string {
+  const n = Number(c.value)
   if (Number.isNaN(n)) return '—'
-  return c.tipo === 'percentual'
+  return c.type === 'percentage'
     ? `${n}%`
     : `R$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
 }
 
-function formatValidade(c: Pick<CupomRow, 'validadeFim'>): string {
-  if (!c.validadeFim) return 'Sem validade'
-  const d = new Date(c.validadeFim)
+function formatValidity(c: Pick<CouponRow, 'validUntil'>): string {
+  if (!c.validUntil) return 'Sem validade'
+  const d = new Date(c.validUntil)
   if (Number.isNaN(d.getTime())) return '—'
   return `até ${d.toLocaleDateString('pt-BR')}`
 }
@@ -113,68 +113,69 @@ function formatValidade(c: Pick<CupomRow, 'validadeFim'>): string {
 // (regra de domínio espelhada no router: cupom percentual exige teto_desconto).
 // ─────────────────────────────────────────────────────────────────────────────
 type FormState = {
-  codigo: string
-  tipo: TipoCupom
-  valor: string
-  tetoDesconto: string
-  shopIdRestricao: string
-  validadeFim: string // datetime-local
+  code: string
+  type: CouponType
+  value: string
+  discountCap: string
+  shopIdRestriction: string
+  validUntil: string // datetime-local
 }
 
 function emptyForm(): FormState {
   return {
-    codigo: '',
-    tipo: 'fixo_reais',
-    valor: '',
-    tetoDesconto: '',
-    shopIdRestricao: '',
-    validadeFim: '',
+    code: '',
+    type: 'fixed_reais',
+    value: '',
+    discountCap: '',
+    shopIdRestriction: '',
+    validUntil: '',
   }
 }
 
-function rowToForm(c: CupomRow): FormState {
+function rowToForm(c: CouponRow): FormState {
   return {
-    codigo: c.codigo,
-    tipo: c.tipo,
-    valor: String(c.valor ?? ''),
-    tetoDesconto: c.tetoDesconto != null ? String(c.tetoDesconto) : '',
-    shopIdRestricao: c.shopIdRestricao != null ? String(c.shopIdRestricao) : '',
+    code: c.code,
+    type: c.type,
+    value: String(c.value ?? ''),
+    discountCap: c.discountCap != null ? String(c.discountCap) : '',
+    shopIdRestriction:
+      c.shopIdRestriction != null ? String(c.shopIdRestriction) : '',
     // ISO -> value de <input type=datetime-local> (YYYY-MM-DDTHH:mm)
-    validadeFim: c.validadeFim
-      ? new Date(c.validadeFim).toISOString().slice(0, 16)
+    validUntil: c.validUntil
+      ? new Date(c.validUntil).toISOString().slice(0, 16)
       : '',
   }
 }
 
-function CupomDialog({
+function CouponDialog({
   open,
   onOpenChange,
-  inicial,
+  initial,
   onSubmit,
   saving,
-  modo,
+  mode,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
-  inicial: FormState
+  initial: FormState
   onSubmit: (f: FormState) => void
   saving: boolean
-  modo: 'criar' | 'editar'
+  mode: 'create' | 'edit'
 }) {
-  const [form, setForm] = useState<FormState>(inicial)
+  const [form, setForm] = useState<FormState>(initial)
 
   // re-semeia o form sempre que reabre / troca o alvo
   function handleOpenChange(v: boolean) {
-    if (v) setForm(inicial)
+    if (v) setForm(initial)
     onOpenChange(v)
   }
 
-  const percentualSemTeto =
-    form.tipo === 'percentual' && form.tetoDesconto.trim() === ''
-  const podeSalvar =
-    form.codigo.trim() !== '' &&
-    form.valor.trim() !== '' &&
-    !percentualSemTeto &&
+  const percentageWithoutCap =
+    form.type === 'percentage' && form.discountCap.trim() === ''
+  const canSave =
+    form.code.trim() !== '' &&
+    form.value.trim() !== '' &&
+    !percentageWithoutCap &&
     !saving
 
   return (
@@ -182,7 +183,7 @@ function CupomDialog({
       <DialogContent className='sm:max-w-md'>
         <DialogHeader>
           <DialogTitle>
-            {modo === 'criar' ? 'Novo cupom' : 'Editar cupom'}
+            {mode === 'create' ? 'Novo cupom' : 'Editar cupom'}
           </DialogTitle>
           <DialogDescription>
             Cupons disponíveis para suas campanhas e disparos.
@@ -194,8 +195,8 @@ function CupomDialog({
             <Label htmlFor='codigo'>Código</Label>
             <Input
               id='codigo'
-              value={form.codigo}
-              onChange={(e) => setForm({ ...form, codigo: e.target.value })}
+              value={form.code}
+              onChange={(e) => setForm({ ...form, code: e.target.value })}
               placeholder='ACHADINHO10'
               autoFocus
             />
@@ -205,37 +206,37 @@ function CupomDialog({
             <div className='grid gap-2'>
               <Label htmlFor='tipo'>Tipo</Label>
               <Select
-                value={form.tipo}
+                value={form.type}
                 onValueChange={(v) =>
-                  setForm({ ...form, tipo: v as TipoCupom })
+                  setForm({ ...form, type: v as CouponType })
                 }
               >
                 <SelectTrigger id='tipo'>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value='fixo_reais'>Fixo (R$)</SelectItem>
-                  <SelectItem value='percentual'>Percentual (%)</SelectItem>
+                  <SelectItem value='fixed_reais'>Fixo (R$)</SelectItem>
+                  <SelectItem value='percentage'>Percentual (%)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className='grid gap-2'>
               <Label htmlFor='valor'>
-                Valor {form.tipo === 'percentual' ? '(%)' : '(R$)'}
+                Valor {form.type === 'percentage' ? '(%)' : '(R$)'}
               </Label>
               <Input
                 id='valor'
                 type='number'
                 min='0'
                 step='0.01'
-                value={form.valor}
-                onChange={(e) => setForm({ ...form, valor: e.target.value })}
-                placeholder={form.tipo === 'percentual' ? '10' : '10.00'}
+                value={form.value}
+                onChange={(e) => setForm({ ...form, value: e.target.value })}
+                placeholder={form.type === 'percentage' ? '10' : '10.00'}
               />
             </div>
           </div>
 
-          {form.tipo === 'percentual' && (
+          {form.type === 'percentage' && (
             <div className='grid gap-2'>
               <Label htmlFor='teto'>Teto de desconto (R$)</Label>
               <Input
@@ -243,9 +244,9 @@ function CupomDialog({
                 type='number'
                 min='0'
                 step='0.01'
-                value={form.tetoDesconto}
+                value={form.discountCap}
                 onChange={(e) =>
-                  setForm({ ...form, tetoDesconto: e.target.value })
+                  setForm({ ...form, discountCap: e.target.value })
                 }
                 placeholder='50.00'
               />
@@ -262,9 +263,9 @@ function CupomDialog({
             <Label htmlFor='loja'>Loja (shop_id) — opcional</Label>
             <Input
               id='loja'
-              value={form.shopIdRestricao}
+              value={form.shopIdRestriction}
               onChange={(e) =>
-                setForm({ ...form, shopIdRestricao: e.target.value })
+                setForm({ ...form, shopIdRestriction: e.target.value })
               }
               placeholder='Todas as lojas'
             />
@@ -275,9 +276,9 @@ function CupomDialog({
             <Input
               id='validade'
               type='datetime-local'
-              value={form.validadeFim}
+              value={form.validUntil}
               onChange={(e) =>
-                setForm({ ...form, validadeFim: e.target.value })
+                setForm({ ...form, validUntil: e.target.value })
               }
             />
           </div>
@@ -291,7 +292,7 @@ function CupomDialog({
           >
             Cancelar
           </Button>
-          <Button onClick={() => onSubmit(form)} disabled={!podeSalvar}>
+          <Button onClick={() => onSubmit(form)} disabled={!canSave}>
             {saving ? 'Salvando…' : 'Salvar'}
           </Button>
         </DialogFooter>
@@ -300,54 +301,54 @@ function CupomDialog({
   )
 }
 
-export function Cupons() {
+export function Coupons() {
   // ── tRPC + TanStack Query (v5). list → { items, nextCursor } ───────────────
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  const cuponsList = trpc.biblioteca.cupons.list
+  const couponsList = trpc.library.coupons.list
   const { data, isLoading, isError, error } = useQuery(
-    cuponsList.queryOptions({})
+    couponsList.queryOptions({})
   )
-  const items = (data?.items ?? []) as CupomRow[]
+  const items = (data?.items ?? []) as CouponRow[]
 
   function invalidate() {
-    queryClient.invalidateQueries({ queryKey: cuponsList.queryKey() })
+    queryClient.invalidateQueries({ queryKey: couponsList.queryKey() })
   }
 
   // ── mutations ──────────────────────────────────────────────────────────────
-  const criar = useMutation(
-    trpc.biblioteca.cupons.create.mutationOptions({
+  const create = useMutation(
+    trpc.library.coupons.create.mutationOptions({
       onSuccess: () => {
         toast.success('Cupom criado')
-        setCriarOpen(false)
+        setCreateOpen(false)
         invalidate()
       },
       onError: (e) => toast.error(e.message),
     })
   )
-  const atualizar = useMutation(
-    trpc.biblioteca.cupons.update.mutationOptions({
+  const update = useMutation(
+    trpc.library.coupons.update.mutationOptions({
       onSuccess: () => {
         toast.success('Cupom atualizado')
-        setEditando(null)
+        setEditing(null)
         invalidate()
       },
       onError: (e) => toast.error(e.message),
     })
   )
-  const arquivar = useMutation(
-    trpc.biblioteca.cupons.remove.mutationOptions({
+  const archive = useMutation(
+    trpc.library.coupons.remove.mutationOptions({
       onSuccess: () => {
         toast.success('Cupom arquivado')
-        setExcluindo(null)
+        setDeleting(null)
         invalidate()
       },
       onError: (e) => toast.error(e.message),
     })
   )
-  const habilitar = useMutation(
-    trpc.biblioteca.cupons.enable.mutationOptions({
+  const enable = useMutation(
+    trpc.library.coupons.enable.mutationOptions({
       onSuccess: () => {
         toast.success('Cupom ativado')
         invalidate()
@@ -355,8 +356,8 @@ export function Cupons() {
       onError: (e) => toast.error(e.message),
     })
   )
-  const desabilitar = useMutation(
-    trpc.biblioteca.cupons.disable.mutationOptions({
+  const disable = useMutation(
+    trpc.library.coupons.disable.mutationOptions({
       onSuccess: () => {
         toast.success('Cupom desativado')
         invalidate()
@@ -366,24 +367,26 @@ export function Cupons() {
   )
 
   // ── estado de UI ─────────────────────────────────────────────────────────
-  const [criarOpen, setCriarOpen] = useState(false)
-  const [editando, setEditando] = useState<CupomRow | null>(null)
-  const [excluindo, setExcluindo] = useState<CupomRow | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [editing, setEditing] = useState<CouponRow | null>(null)
+  const [deleting, setDeleting] = useState<CouponRow | null>(null)
 
   // Converte o form em input do router (string vazia → null/omitido).
   function formToInput(f: FormState) {
     return {
-      codigo: f.codigo.trim(),
-      tipo: f.tipo,
-      valor: Number(f.valor),
-      tetoDesconto:
-        f.tetoDesconto.trim() === '' ? null : Number(f.tetoDesconto),
-      shopIdRestricao:
-        f.shopIdRestricao.trim() === '' ? null : f.shopIdRestricao.trim(),
-      validadeFim:
-        f.validadeFim.trim() === ''
+      code: f.code.trim(),
+      type: f.type,
+      value: Number(f.value),
+      discountCap:
+        f.discountCap.trim() === '' ? null : Number(f.discountCap),
+      shopIdRestriction:
+        f.shopIdRestriction.trim() === ''
           ? null
-          : new Date(f.validadeFim).toISOString(),
+          : f.shopIdRestriction.trim(),
+      validUntil:
+        f.validUntil.trim() === ''
+          ? null
+          : new Date(f.validUntil).toISOString(),
     }
   }
 
@@ -396,7 +399,7 @@ export function Cupons() {
       <Main>
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Cupons</h1>
-          <Button onClick={() => setCriarOpen(true)}>
+          <Button onClick={() => setCreateOpen(true)}>
             <Plus />
             Novo cupom
           </Button>
@@ -453,7 +456,7 @@ export function Cupons() {
                             Cadastre um cupom para usar nas suas campanhas.
                           </p>
                         </div>
-                        <Button onClick={() => setCriarOpen(true)}>
+                        <Button onClick={() => setCreateOpen(true)}>
                           <Plus />
                           Novo cupom
                         </Button>
@@ -463,17 +466,17 @@ export function Cupons() {
                 ) : (
                   items.map((c) => (
                     <TableRow key={c.id}>
-                      <TableCell className='font-mono'>{c.codigo}</TableCell>
+                      <TableCell className='font-mono'>{c.code}</TableCell>
                       <TableCell>
-                        {c.tipo === 'percentual' ? 'Percentual' : 'Fixo'}
+                        {c.type === 'percentage' ? 'Percentual' : 'Fixo'}
                       </TableCell>
-                      <TableCell>{formatValor(c)}</TableCell>
+                      <TableCell>{formatValue(c)}</TableCell>
                       <TableCell className='text-muted-foreground'>
-                        {formatValidade(c)}
+                        {formatValidity(c)}
                       </TableCell>
                       <TableCell className='text-muted-foreground'>
-                        {c.shopIdRestricao != null
-                          ? String(c.shopIdRestricao)
+                        {c.shopIdRestriction != null
+                          ? String(c.shopIdRestriction)
                           : 'Todas'}
                       </TableCell>
                       <TableCell>
@@ -488,18 +491,18 @@ export function Cupons() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end'>
-                            <DropdownMenuItem onClick={() => setEditando(c)}>
+                            <DropdownMenuItem onClick={() => setEditing(c)}>
                               Editar
                             </DropdownMenuItem>
-                            {c.status === 'ativo' ? (
+                            {c.status === 'active' ? (
                               <DropdownMenuItem
-                                onClick={() => desabilitar.mutate({ id: c.id })}
+                                onClick={() => disable.mutate({ id: c.id })}
                               >
                                 Desativar
                               </DropdownMenuItem>
                             ) : (
                               <DropdownMenuItem
-                                onClick={() => habilitar.mutate({ id: c.id })}
+                                onClick={() => enable.mutate({ id: c.id })}
                               >
                                 Ativar
                               </DropdownMenuItem>
@@ -507,7 +510,7 @@ export function Cupons() {
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant='destructive'
-                              onClick={() => setExcluindo(c)}
+                              onClick={() => setDeleting(c)}
                             >
                               Arquivar
                             </DropdownMenuItem>
@@ -524,33 +527,33 @@ export function Cupons() {
       </Main>
 
       {/* ── Criar ──────────────────────────────────────────────────────────── */}
-      <CupomDialog
-        open={criarOpen}
-        onOpenChange={setCriarOpen}
-        inicial={emptyForm()}
-        modo='criar'
-        saving={criar.isPending}
-        onSubmit={(f) => criar.mutate(formToInput(f))}
+      <CouponDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        initial={emptyForm()}
+        mode='create'
+        saving={create.isPending}
+        onSubmit={(f) => create.mutate(formToInput(f))}
       />
 
       {/* ── Editar ─────────────────────────────────────────────────────────── */}
-      {editando && (
-        <CupomDialog
-          open={!!editando}
-          onOpenChange={(v) => !v && setEditando(null)}
-          inicial={rowToForm(editando)}
-          modo='editar'
-          saving={atualizar.isPending}
+      {editing && (
+        <CouponDialog
+          open={!!editing}
+          onOpenChange={(v) => !v && setEditing(null)}
+          initial={rowToForm(editing)}
+          mode='edit'
+          saving={update.isPending}
           onSubmit={(f) =>
-            atualizar.mutate({ id: editando.id, ...formToInput(f) })
+            update.mutate({ id: editing.id, ...formToInput(f) })
           }
         />
       )}
 
       {/* ── Arquivar (confirm) ─────────────────────────────────────────────── */}
       <AlertDialog
-        open={!!excluindo}
-        onOpenChange={(v) => !v && setExcluindo(null)}
+        open={!!deleting}
+        onOpenChange={(v) => !v && setDeleting(null)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -558,24 +561,24 @@ export function Cupons() {
             <AlertDialogDescription>
               O cupom{' '}
               <span className='font-mono font-medium'>
-                {excluindo?.codigo}
+                {deleting?.code}
               </span>{' '}
               será arquivado e deixará de aparecer na lista. Esta ação não pode
               ser desfeita por aqui.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={arquivar.isPending}>
+            <AlertDialogCancel disabled={archive.isPending}>
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault()
-                if (excluindo) arquivar.mutate({ id: excluindo.id })
+                if (deleting) archive.mutate({ id: deleting.id })
               }}
-              disabled={arquivar.isPending}
+              disabled={archive.isPending}
             >
-              {arquivar.isPending ? 'Arquivando…' : 'Arquivar'}
+              {archive.isPending ? 'Arquivando…' : 'Arquivar'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

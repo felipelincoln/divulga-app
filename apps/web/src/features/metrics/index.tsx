@@ -46,16 +46,16 @@ const num = (v: number) => v.toLocaleString('pt-BR')
 // ── Selo de confiabilidade ───────────────────────────────────────────────────
 // Cada KPI carrega `fonte_confiabilidade`: firme (clique, tempo real) |
 // defasada (comissão Shopee, ~D+1) | piso (recibo de leitura, cota inferior).
-type Fonte = 'firme' | 'defasada' | 'piso'
-const fonteInfo: Record<Fonte, { label: string; dot: string }> = {
-  firme: { label: 'Firme', dot: 'bg-green-500' },
-  defasada: { label: 'Defasada', dot: 'bg-amber-500' },
-  piso: { label: 'Piso', dot: 'bg-sky-500' },
+type SourceReliability = 'firm' | 'lagged' | 'floor'
+const reliabilityInfo: Record<SourceReliability, { label: string; dot: string }> = {
+  firm: { label: 'Firme', dot: 'bg-green-500' },
+  lagged: { label: 'Defasada', dot: 'bg-amber-500' },
+  floor: { label: 'Piso', dot: 'bg-sky-500' },
 }
 
-function SeloConfiabilidade({ fonte }: { fonte: string }) {
-  const info = fonteInfo[fonte as Fonte] ?? {
-    label: fonte,
+function ReliabilityBadge({ source }: { source: string }) {
+  const info = reliabilityInfo[source as SourceReliability] ?? {
+    label: source,
     dot: 'bg-muted-foreground',
   }
   return (
@@ -67,46 +67,46 @@ function SeloConfiabilidade({ fonte }: { fonte: string }) {
 }
 
 // Janela padrão: últimos 30 dias.
-function janela30d() {
-  const ate = new Date()
-  const desde = new Date(ate.getTime() - 30 * 24 * 60 * 60 * 1000)
-  return { desde, ate }
+function window30d() {
+  const until = new Date()
+  const since = new Date(until.getTime() - 30 * 24 * 60 * 60 * 1000)
+  return { since, until }
 }
 
-export function Metricas() {
+export function Metrics() {
   const trpc = useTRPC()
 
   // date-range default 30d — memoizado p/ não recriar Date a cada render
   // (evita refetch em loop, já que o input vira a queryKey).
-  const periodo = useMemo(() => janela30d(), [])
+  const period = useMemo(() => window30d(), [])
 
   // ── VISÃO GERAL (cards de resumo) ──────────────────────────────────────────
-  const visaoGeral = useQuery(trpc.metricas.visaoGeral.queryOptions(periodo))
+  const overview = useQuery(trpc.metrics.overview.queryOptions(period))
 
-  // ── Campanha-alvo p/ por-grupo e funil (ambos exigem campanhaId) ────────────
-  // por-grupo e funil são por-campanha; selecionamos uma campanha (default =
+  // ── Campanha-alvo p/ por-grupo e funnel (ambos exigem campaignId) ────────────
+  // por-grupo e funnel são por-campanha; selecionamos uma campanha (default =
   // a primeira da lista) p/ alimentar as duas consultas.
-  const campanhasQuery = useQuery(trpc.campanhas.list.queryOptions({}))
-  const campanhas = campanhasQuery.data?.items ?? []
-  const [campanhaId, setCampanhaId] = useState<string | undefined>(undefined)
-  const campanhaSelecionada = campanhaId ?? campanhas[0]?.id
+  const campaignsQuery = useQuery(trpc.campaigns.list.queryOptions({}))
+  const campaigns = campaignsQuery.data?.items ?? []
+  const [campaignId, setCampaignId] = useState<string | undefined>(undefined)
+  const selectedCampaign = campaignId ?? campaigns[0]?.id
 
-  const porGrupo = useQuery(
-    trpc.metricas.porGrupo.queryOptions(
-      { campanhaId: campanhaSelecionada!, ...periodo },
-      { enabled: !!campanhaSelecionada }
+  const byGroup = useQuery(
+    trpc.metrics.byGroup.queryOptions(
+      { campaignId: selectedCampaign!, ...period },
+      { enabled: !!selectedCampaign }
     )
   )
 
-  const funil = useQuery(
-    trpc.metricas.funil.queryOptions(
-      { campanhaId: campanhaSelecionada!, ...periodo },
-      { enabled: !!campanhaSelecionada }
+  const funnel = useQuery(
+    trpc.metrics.funnel.queryOptions(
+      { campaignId: selectedCampaign!, ...period },
+      { enabled: !!selectedCampaign }
     )
   )
 
-  const vg = visaoGeral.data
-  const linhasGrupo = porGrupo.data?.linhas ?? []
+  const ov = overview.data
+  const groupRows = byGroup.data?.rows ?? []
 
   return (
     <>
@@ -122,16 +122,16 @@ export function Metricas() {
           <span className='text-xs text-muted-foreground'>Últimos 30 dias</span>
         </div>
 
-        {/* ── CARDS DE RESUMO (visaoGeral) ──────────────────────────────────── */}
-        {visaoGeral.isError ? (
+        {/* ── CARDS DE RESUMO (overview) ──────────────────────────────────── */}
+        {overview.isError ? (
           <div className='mb-4 flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-12 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
               Não foi possível carregar o resumo
             </p>
             <p className='max-w-sm text-xs text-muted-foreground'>
-              {visaoGeral.error instanceof Error
-                ? visaoGeral.error.message
+              {overview.error instanceof Error
+                ? overview.error.message
                 : 'Tente novamente.'}
             </p>
           </div>
@@ -144,19 +144,19 @@ export function Metricas() {
                 <MousePointerClick className='h-4 w-4 text-muted-foreground' />
               </CardHeader>
               <CardContent>
-                {visaoGeral.isLoading || !vg ? (
+                {overview.isLoading || !ov ? (
                   <Skeleton className='h-8 w-24' />
                 ) : (
                   <>
                     <div className='text-2xl font-bold tabular-nums'>
-                      {num(vg.cliques.valor)}
+                      {num(ov.clicks.value)}
                     </div>
                     <div className='mt-1 flex items-center gap-2'>
-                      <SeloConfiabilidade
-                        fonte={vg.cliques.fonte_confiabilidade}
+                      <ReliabilityBadge
+                        source={ov.clicks.source_reliability}
                       />
                       <span className='text-xs text-muted-foreground'>
-                        {num(vg.nao_atribuido)} não atribuídos
+                        {num(ov.unattributed)} não atribuídos
                       </span>
                     </div>
                   </>
@@ -173,19 +173,19 @@ export function Metricas() {
                 <DollarSign className='h-4 w-4 text-muted-foreground' />
               </CardHeader>
               <CardContent>
-                {visaoGeral.isLoading || !vg ? (
+                {overview.isLoading || !ov ? (
                   <Skeleton className='h-8 w-32' />
                 ) : (
                   <>
                     <div className='text-2xl font-bold tabular-nums'>
-                      {brl(vg.comissao_confirmada.valor)}
+                      {brl(ov.confirmed_commission.value)}
                     </div>
                     <div className='mt-1 flex items-center gap-2'>
-                      <SeloConfiabilidade
-                        fonte={vg.comissao_confirmada.fonte_confiabilidade}
+                      <ReliabilityBadge
+                        source={ov.confirmed_commission.source_reliability}
                       />
                       <span className='text-xs text-muted-foreground'>
-                        est. {brl(vg.comissao_estimada.valor)}
+                        est. {brl(ov.estimated_commission.value)}
                       </span>
                     </div>
                   </>
@@ -202,19 +202,19 @@ export function Metricas() {
                 <Users className='h-4 w-4 text-muted-foreground' />
               </CardHeader>
               <CardContent>
-                {visaoGeral.isLoading || !vg ? (
+                {overview.isLoading || !ov ? (
                   <Skeleton className='h-8 w-24' />
                 ) : (
                   <>
                     <div className='text-2xl font-bold tabular-nums'>
-                      {num(vg.leitores_distintos.valor)}
+                      {num(ov.distinct_readers.value)}
                     </div>
                     <div className='mt-1 flex items-center gap-2'>
-                      <SeloConfiabilidade
-                        fonte={vg.leitores_distintos.fonte_confiabilidade}
+                      <ReliabilityBadge
+                        source={ov.distinct_readers.source_reliability}
                       />
                       <span className='text-xs text-muted-foreground'>
-                        {num(vg.entregas.valor)} entregas
+                        {num(ov.deliveries.value)} entregas
                       </span>
                     </div>
                   </>
@@ -229,36 +229,36 @@ export function Metricas() {
           <CardHeader className='flex flex-row items-center justify-between space-y-0'>
             <CardTitle>Funil</CardTitle>
             {/* Seletor de campanha — alimenta funil + por-grupo (ambos exigem
-                campanhaId). */}
+                campaignId). */}
             <Select
-              value={campanhaSelecionada ?? ''}
-              onValueChange={setCampanhaId}
-              disabled={campanhas.length === 0}
+              value={selectedCampaign ?? ''}
+              onValueChange={setCampaignId}
+              disabled={campaigns.length === 0}
             >
               <SelectTrigger className='w-[220px]'>
                 <SelectValue placeholder='Selecione uma campanha' />
               </SelectTrigger>
               <SelectContent>
-                {campanhas.map((c) => (
+                {campaigns.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
-                    {c.nome}
+                    {c.name}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </CardHeader>
           <CardContent>
-            {!campanhaSelecionada ? (
+            {!selectedCampaign ? (
               <p className='py-8 text-center text-sm text-muted-foreground'>
-                {campanhasQuery.isLoading
+                {campaignsQuery.isLoading
                   ? 'Carregando campanhas…'
                   : 'Crie uma campanha para ver o funil.'}
               </p>
-            ) : funil.isError ? (
+            ) : funnel.isError ? (
               <p className='py-8 text-center text-sm text-muted-foreground'>
                 Não foi possível carregar o funil.
               </p>
-            ) : funil.isLoading || !funil.data ? (
+            ) : funnel.isLoading || !funnel.data ? (
               <div className='grid gap-4 sm:grid-cols-3'>
                 {Array.from({ length: 3 }).map((_, i) => (
                   <Skeleton key={i} className='h-16' />
@@ -270,32 +270,32 @@ export function Metricas() {
                   <div>
                     <div className='text-xs text-muted-foreground'>Envios</div>
                     <div className='text-2xl font-bold tabular-nums'>
-                      {num(funil.data.envio)}
+                      {num(funnel.data.send)}
                     </div>
                   </div>
                   <div>
                     <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                      Cliques <SeloConfiabilidade fonte='firme' />
+                      Cliques <ReliabilityBadge source='firme' />
                     </div>
                     <div className='text-2xl font-bold tabular-nums'>
-                      {num(funil.data.clique)}
+                      {num(funnel.data.click)}
                     </div>
                   </div>
                   <div>
                     <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                      Conversões <SeloConfiabilidade fonte='defasada' />
+                      Conversões <ReliabilityBadge source='defasada' />
                     </div>
                     <div className='text-2xl font-bold tabular-nums'>
-                      {num(funil.data.conversao)}
+                      {num(funnel.data.conversion)}
                     </div>
                     <div className='text-xs text-muted-foreground'>
-                      {brl(funil.data.comissao_confirmada)} confirmada
+                      {brl(funnel.data.confirmed_commission)} confirmada
                     </div>
                   </div>
                 </div>
-                {funil.data.sem_afiliado && (
+                {funnel.data.no_affiliate && (
                   <p className='mt-4 text-xs text-muted-foreground'>
-                    Conta sem chaves Shopee: o funil para no clique (sem
+                    Conta sem chaves Shopee: o funnel para no clique (sem
                     afiliado = sem comissão).
                   </p>
                 )}
@@ -304,7 +304,7 @@ export function Metricas() {
           </CardContent>
         </Card>
 
-        {/* ── POR GRUPO (porGrupo da campanha selecionada) ──────────────────── */}
+        {/* ── POR GRUPO (byGroup da campanha selecionada) ──────────────────── */}
         <Card>
           <CardHeader>
             <CardTitle>Desempenho por grupo</CardTitle>
@@ -320,18 +320,18 @@ export function Metricas() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {!campanhaSelecionada ? (
+                {!selectedCampaign ? (
                   <TableRow>
                     <TableCell
                       colSpan={4}
                       className='py-12 text-center text-sm text-muted-foreground'
                     >
-                      {campanhasQuery.isLoading
+                      {campaignsQuery.isLoading
                         ? 'Carregando campanhas…'
                         : 'Crie uma campanha para ver o desempenho por grupo.'}
                     </TableCell>
                   </TableRow>
-                ) : porGrupo.isError ? (
+                ) : byGroup.isError ? (
                   <TableRow>
                     <TableCell
                       colSpan={4}
@@ -340,7 +340,7 @@ export function Metricas() {
                       Não foi possível carregar os grupos.
                     </TableCell>
                   </TableRow>
-                ) : porGrupo.isLoading ? (
+                ) : byGroup.isLoading ? (
                   Array.from({ length: 5 }).map((_, i) => (
                     <TableRow key={i}>
                       <TableCell>
@@ -357,7 +357,7 @@ export function Metricas() {
                       </TableCell>
                     </TableRow>
                   ))
-                ) : linhasGrupo.length === 0 ? (
+                ) : groupRows.length === 0 ? (
                   <TableRow>
                     <TableCell
                       colSpan={4}
@@ -367,17 +367,17 @@ export function Metricas() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  linhasGrupo.map((g) => (
+                  groupRows.map((g) => (
                     <TableRow
-                      key={g.grupo_id}
-                      className={cn(g.grupo_morto && 'text-muted-foreground')}
+                      key={g.group_id}
+                      className={cn(g.dead_group && 'text-muted-foreground')}
                     >
                       <TableCell className='font-medium'>
                         <div className='flex items-center gap-2'>
-                          {/* WIRE: porGrupo traz grupo_id, não o nome do grupo.
+                          {/* WIRE: byGroup traz group_id, não o nome do grupo.
                               Exibimos o id até o router expor um rótulo. */}
-                          <span className='font-mono text-xs'>{g.grupo_id}</span>
-                          {g.grupo_morto && (
+                          <span className='font-mono text-xs'>{g.group_id}</span>
+                          {g.dead_group && (
                             <Badge variant='secondary'>
                               <span className='me-1 size-2 rounded-full bg-muted-foreground' />
                               Parado
@@ -386,13 +386,13 @@ export function Metricas() {
                         </div>
                       </TableCell>
                       <TableCell className='text-end tabular-nums'>
-                        {num(g.cliques)}
+                        {num(g.clicks)}
                       </TableCell>
                       <TableCell className='text-end tabular-nums'>
-                        {num(g.conversoes)}
+                        {num(g.conversions)}
                       </TableCell>
                       <TableCell className='text-end tabular-nums'>
-                        {brl(g.comissao_confirmada)}
+                        {brl(g.confirmed_commission)}
                       </TableCell>
                     </TableRow>
                   ))

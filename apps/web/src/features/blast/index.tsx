@@ -25,12 +25,12 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// disparo.create é uma efeitoExternoProcedure: o servidor EXIGE o header
+// blast.create é uma efeitoExternoProcedure: o servidor EXIGE o header
 // `Idempotency-Key` (= disparo_id) — gerado NO CLIENTE antes do 1º POST. O
 // trpcClient global (src/lib/trpc.ts) não injeta esse header, então criamos
 // aqui um cliente efêmero por disparo com a chave fixada no httpBatchLink. A
 // idempotência real (dedup do efeito) é garantida no domínio do servidor.
-function criarClienteComChave(idempotencyKey: string) {
+function createClientWithKey(idempotencyKey: string) {
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
@@ -42,17 +42,15 @@ function criarClienteComChave(idempotencyKey: string) {
 }
 
 // estado agregado do disparo → rótulo PT-BR + cor da bolinha de status.
-const estadoInfo: Record<string, { label: string; dot: string }> = {
-  enviando: { label: 'Enviando', dot: 'bg-amber-500' },
-  concluido: { label: 'Concluído', dot: 'bg-green-500' },
-  concluído: { label: 'Concluído', dot: 'bg-green-500' },
-  parcial: { label: 'Parcial', dot: 'bg-amber-500' },
-  cancelado: { label: 'Cancelado', dot: 'bg-muted-foreground' },
-  pendente: { label: 'Pendente', dot: 'bg-muted-foreground' },
+const stateInfo: Record<string, { label: string; dot: string }> = {
+  sending: { label: 'Enviando', dot: 'bg-amber-500' },
+  completed: { label: 'Concluído', dot: 'bg-green-500' },
+  partial: { label: 'Parcial', dot: 'bg-amber-500' },
+  failed: { label: 'Falhou', dot: 'bg-red-500' },
 }
 
-function EstadoBadge({ estado }: { estado: string }) {
-  const info = estadoInfo[estado] ?? { label: estado, dot: 'bg-muted-foreground' }
+function StateBadge({ state }: { state: string }) {
+  const info = stateInfo[state] ?? { label: state, dot: 'bg-muted-foreground' }
   return (
     <Badge variant='secondary'>
       <span className={cn('me-1 size-2 rounded-full', info.dot)} />
@@ -61,63 +59,63 @@ function EstadoBadge({ estado }: { estado: string }) {
   )
 }
 
-// Célula N/M: busca o status agregado por disparo (trpc.disparo.get) e mostra
+// Célula N/M: busca o status agregado por disparo (trpc.blast.get) e mostra
 // o progresso { n, m }. Loading discreto via "—".
-function ProgressoCell({ disparoId }: { disparoId: string }) {
+function ProgressCell({ blastId }: { blastId: string }) {
   const trpc = useTRPC()
   const { data, isLoading } = useQuery(
-    trpc.disparo.get.queryOptions({ disparoId })
+    trpc.blast.get.queryOptions({ blastId })
   )
   if (isLoading || !data) {
     return <span className='text-muted-foreground'>—</span>
   }
   return (
     <span className='tabular-nums'>
-      {data.progresso.n}/{data.progresso.m}
+      {data.progress.n}/{data.progress.m}
     </span>
   )
 }
 
-export function DisparoRapido() {
+export function QuickBlast() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  const [mensagem, setMensagem] = useState('')
-  const [selecionados, setSelecionados] = useState<string[]>([])
+  const [message, setMessage] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
 
-  // ── Grupos (multiselect) — visão global reconciliada (grupos.list) ──────────
+  // ── Grupos (multiselect) — visão global reconciliada (groups.list) ──────────
   const {
-    data: gruposData,
-    isLoading: gruposLoading,
-    isError: gruposError,
-    error: gruposErr,
-  } = useQuery(trpc.grupos.list.queryOptions({}))
-  const grupos = gruposData?.items ?? []
+    data: groupsData,
+    isLoading: groupsLoading,
+    isError: groupsError,
+    error: groupsErr,
+  } = useQuery(trpc.groups.list.queryOptions({}))
+  const groups = groupsData?.items ?? []
 
-  // ── Histórico recente (disparo.list → { items, nextCursor }) ────────────────
+  // ── Histórico recente (blast.list → { items, nextCursor }) ──────────────────
   const {
     data: histData,
     isLoading: histLoading,
     isError: histError,
     error: histErr,
-  } = useQuery(trpc.disparo.list.queryOptions({}))
-  const historico = histData?.items ?? []
+  } = useQuery(trpc.blast.list.queryOptions({}))
+  const history = histData?.items ?? []
 
   // ── Disparar agora — gera disparo_id (= Idempotency-Key) no cliente ─────────
-  const disparar = useMutation({
-    mutationFn: async (vars: { mensagem: string; gruposIds: string[] }) => {
-      const disparoId = crypto.randomUUID()
-      const client = criarClienteComChave(disparoId)
-      return client.disparo.create.mutate(vars)
+  const blast = useMutation({
+    mutationFn: async (vars: { message: string; groupIds: string[] }) => {
+      const blastId = crypto.randomUUID()
+      const client = createClientWithKey(blastId)
+      return client.blast.create.mutate(vars)
     },
     onSuccess: (res) => {
       toast.success('Disparo enviado!', {
-        description: `${res.aceitos} de ${res.totalGrupos} grupos aceitos.`,
+        description: `${res.accepted} de ${res.totalGroups} grupos aceitos.`,
       })
-      setMensagem('')
-      setSelecionados([])
+      setMessage('')
+      setSelected([])
       void queryClient.invalidateQueries({
-        queryKey: trpc.disparo.list.queryKey(),
+        queryKey: trpc.blast.list.queryKey(),
       })
     },
     onError: (err) => {
@@ -127,25 +125,25 @@ export function DisparoRapido() {
     },
   })
 
-  function alternar(grupoId: string) {
-    setSelecionados((atual) =>
-      atual.includes(grupoId)
-        ? atual.filter((g) => g !== grupoId)
-        : [...atual, grupoId]
+  function toggle(groupId: string) {
+    setSelected((current) =>
+      current.includes(groupId)
+        ? current.filter((g) => g !== groupId)
+        : [...current, groupId]
     )
   }
 
-  const mensagemVazia = mensagem.trim().length === 0
-  const podeDisparar =
-    !mensagemVazia && selecionados.length > 0 && !disparar.isPending
+  const messageEmpty = message.trim().length === 0
+  const canBlast =
+    !messageEmpty && selected.length > 0 && !blast.isPending
 
-  function handleDisparar() {
-    if (mensagemVazia) {
+  function handleBlast() {
+    if (messageEmpty) {
       toast.error('Escreva uma mensagem antes de disparar.')
       return
     }
-    if (selecionados.length === 0) return
-    disparar.mutate({ mensagem: mensagem.trim(), gruposIds: selecionados })
+    if (selected.length === 0) return
+    blast.mutate({ message: message.trim(), groupIds: selected })
   }
 
   return (
@@ -169,11 +167,11 @@ export function DisparoRapido() {
               <Label htmlFor='mensagem'>Mensagem</Label>
               <Textarea
                 id='mensagem'
-                value={mensagem}
-                onChange={(e) => setMensagem(e.target.value)}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
                 placeholder='Ex: Em 10 minutos começam os cupons do dia, fica ligado!'
               />
-              {mensagemVazia && (
+              {messageEmpty && (
                 <p className='text-xs text-muted-foreground'>
                   A mensagem não pode ficar vazia.
                 </p>
@@ -183,25 +181,25 @@ export function DisparoRapido() {
             <div className='space-y-3'>
               <Label>Grupos</Label>
 
-              {gruposError ? (
+              {groupsError ? (
                 <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-10 text-center'>
                   <AlertCircle className='size-7 text-destructive' />
                   <p className='text-sm font-medium'>
                     Não foi possível carregar os grupos
                   </p>
                   <p className='max-w-sm text-xs text-muted-foreground'>
-                    {gruposErr instanceof Error
-                      ? gruposErr.message
+                    {groupsErr instanceof Error
+                      ? groupsErr.message
                       : 'Tente novamente.'}
                   </p>
                 </div>
-              ) : gruposLoading ? (
+              ) : groupsLoading ? (
                 <div className='grid gap-3 sm:grid-cols-2'>
                   {Array.from({ length: 6 }).map((_, i) => (
                     <Skeleton key={i} className='h-5 w-40' />
                   ))}
                 </div>
-              ) : grupos.length === 0 ? (
+              ) : groups.length === 0 ? (
                 <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-10 text-center'>
                   <Users className='size-7 text-muted-foreground' />
                   <p className='text-sm font-medium'>Nenhum grupo disponível</p>
@@ -211,15 +209,15 @@ export function DisparoRapido() {
                 </div>
               ) : (
                 <div className='grid gap-3 sm:grid-cols-2'>
-                  {grupos.map((grupo) => (
-                    <div key={grupo.id} className='flex items-center gap-2'>
+                  {groups.map((group) => (
+                    <div key={group.id} className='flex items-center gap-2'>
                       <Checkbox
-                        id={grupo.id}
-                        checked={selecionados.includes(grupo.id)}
-                        onCheckedChange={() => alternar(grupo.id)}
+                        id={group.id}
+                        checked={selected.includes(group.id)}
+                        onCheckedChange={() => toggle(group.id)}
                       />
-                      <Label htmlFor={grupo.id} className='font-normal'>
-                        {grupo.subject ?? grupo.jid}
+                      <Label htmlFor={group.id} className='font-normal'>
+                        {group.subject ?? group.jid}
                       </Label>
                     </div>
                   ))}
@@ -229,11 +227,11 @@ export function DisparoRapido() {
 
             <div className='flex items-center justify-between border-t pt-4'>
               <span className='text-sm text-muted-foreground'>
-                {selecionados.length} grupos selecionados
+                {selected.length} grupos selecionados
               </span>
-              <Button disabled={!podeDisparar} onClick={handleDisparar}>
+              <Button disabled={!canBlast} onClick={handleBlast}>
                 <Send />
-                {disparar.isPending ? 'Disparando…' : 'Disparar agora'}
+                {blast.isPending ? 'Disparando…' : 'Disparar agora'}
               </Button>
             </div>
           </CardContent>
@@ -282,7 +280,7 @@ export function DisparoRapido() {
                       </TableCell>
                     </TableRow>
                   ))
-                ) : historico.length === 0 ? (
+                ) : history.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={3} className='py-12'>
                       <div className='flex flex-col items-center justify-center gap-2 text-center'>
@@ -297,11 +295,11 @@ export function DisparoRapido() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  historico.map((d) => (
-                    <TableRow key={d.disparoId}>
+                  history.map((d) => (
+                    <TableRow key={d.blastId}>
                       <TableCell>
                         <div className='max-w-md truncate font-medium'>
-                          {d.mensagem || (
+                          {d.message || (
                             <span className='text-muted-foreground'>
                               (sem texto)
                             </span>
@@ -309,10 +307,10 @@ export function DisparoRapido() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <EstadoBadge estado={d.estado} />
+                        <StateBadge state={d.state} />
                       </TableCell>
                       <TableCell className='text-end text-muted-foreground'>
-                        <ProgressoCell disparoId={d.disparoId} />
+                        <ProgressCell blastId={d.blastId} />
                       </TableCell>
                     </TableRow>
                   ))

@@ -16,30 +16,30 @@ export function Dashboard() {
   const trpc = useTRPC()
 
   // Resumo do painel inicial: chips conectados, grupos cobertos ativos e total
-  // de membros — agregados no servidor (inicio.resumo), sob RLS por conta.
-  const resumoQ = useQuery(trpc.inicio.resumo.queryOptions())
-  const r = resumoQ.data
+  // de membros — agregados no servidor (start.summary), sob RLS por conta.
+  const summaryQ = useQuery(trpc.start.summary.queryOptions())
+  const r = summaryQ.data
 
   const num = (v: number) => v.toLocaleString('pt-BR')
 
   const cards = [
     {
-      titulo: 'Chips conectados',
-      icone: Smartphone,
-      valor: r?.chipsConectados,
-      rodape: 'sessões WhatsApp abertas',
+      title: 'Chips conectados',
+      icon: Smartphone,
+      value: r?.connectedChips,
+      footer: 'sessões WhatsApp abertas',
     },
     {
-      titulo: 'Grupos cobertos ativos',
-      icone: Users,
-      valor: r?.gruposCobertosAtivos,
-      rodape: 'ativos e atendidos por um chip',
+      title: 'Grupos cobertos ativos',
+      icon: Users,
+      value: r?.activeCoveredGroups,
+      footer: 'ativos e atendidos por um chip',
     },
     {
-      titulo: 'Total de membros',
-      icone: UsersRound,
-      valor: r?.totalMembros,
-      rodape: 'somados nos grupos cobertos',
+      title: 'Total de membros',
+      icon: UsersRound,
+      value: r?.totalMembers,
+      footer: 'somados nos grupos cobertos',
     },
   ]
 
@@ -57,22 +57,22 @@ export function Dashboard() {
         </div>
         <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           {cards.map((c) => (
-            <Card key={c.titulo}>
+            <Card key={c.title}>
               <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                 <CardTitle className='text-sm font-medium'>
-                  {c.titulo}
+                  {c.title}
                 </CardTitle>
-                <c.icone className='h-4 w-4 text-muted-foreground' />
+                <c.icon className='h-4 w-4 text-muted-foreground' />
               </CardHeader>
               <CardContent>
-                {resumoQ.isLoading ? (
+                {summaryQ.isLoading ? (
                   <Skeleton className='h-8 w-16' />
                 ) : (
                   <div className='text-2xl font-bold tabular-nums'>
-                    {c.valor !== undefined ? num(c.valor) : '—'}
+                    {c.value !== undefined ? num(c.value) : '—'}
                   </div>
                 )}
-                <p className='text-xs text-muted-foreground'>{c.rodape}</p>
+                <p className='text-xs text-muted-foreground'>{c.footer}</p>
               </CardContent>
             </Card>
           ))}

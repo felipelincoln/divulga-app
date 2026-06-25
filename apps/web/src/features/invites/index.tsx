@@ -40,14 +40,14 @@ import { Search } from '@/components/search'
 
 // Estados do ConviteLink (EstadoCiclo): ativo | desabilitado | arquivado. A
 // lista nunca traz "arquivado" (filtrado no router), mas mapeamos p/ robustez.
-const estadoInfo: Record<string, { label: string; dot: string }> = {
-  ativo: { label: 'Ativo', dot: 'bg-green-500' },
-  desabilitado: { label: 'Desabilitado', dot: 'bg-muted-foreground' },
-  arquivado: { label: 'Arquivado', dot: 'bg-muted-foreground' },
+const stateInfo: Record<string, { label: string; dot: string }> = {
+  active: { label: 'Ativo', dot: 'bg-green-500' },
+  disabled: { label: 'Desabilitado', dot: 'bg-muted-foreground' },
+  archived: { label: 'Arquivado', dot: 'bg-muted-foreground' },
 }
 
-function EstadoBadge({ estado }: { estado: string }) {
-  const info = estadoInfo[estado] ?? { label: estado, dot: 'bg-muted-foreground' }
+function StateBadge({ state }: { state: string }) {
+  const info = stateInfo[state] ?? { label: state, dot: 'bg-muted-foreground' }
   return (
     <Badge variant='secondary'>
       <span className={cn('me-1 size-2 rounded-full', info.dot)} />
@@ -89,35 +89,35 @@ function NovoLinkDialog() {
   const queryClient = useQueryClient()
 
   const [open, setOpen] = useState(false)
-  const [nome, setNome] = useState('')
+  const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
-  const [gruposIds, setGruposIds] = useState<string[]>([])
+  const [groupIds, setGroupIds] = useState<string[]>([])
 
-  // Multiselect de grupos que o link atende (trpc.grupos.list). Lista os
+  // Multiselect de grupos que o link atende (trpc.groups.list). Lista os
   // grupos da conta; o label é `subject` (snapshot do discovery).
-  const gruposQuery = useQuery(trpc.grupos.list.queryOptions({}))
-  const grupos = gruposQuery.data?.items ?? []
+  const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
+  const groups = groupsQuery.data?.items ?? []
 
-  const criar = useMutation(
-    trpc.convites.create.mutationOptions({
+  const create = useMutation(
+    trpc.invites.create.mutationOptions({
       onSuccess: async () => {
         await queryClient.invalidateQueries({
-          queryKey: trpc.convites.list.queryKey(),
+          queryKey: trpc.invites.list.queryKey(),
         })
         setOpen(false)
-        setNome('')
+        setName('')
         setSlug('')
-        setGruposIds([])
+        setGroupIds([])
       },
     })
   )
 
   const slugValido = /^[a-z0-9][a-z0-9-]*$/.test(slug)
-  const podeSalvar =
-    nome.trim().length > 0 && slug.length > 0 && slugValido && !criar.isPending
+  const canSave =
+    name.trim().length > 0 && slug.length > 0 && slugValido && !create.isPending
 
-  function toggleGrupo(id: string, checked: boolean) {
-    setGruposIds((prev) =>
+  function toggleGroup(id: string, checked: boolean) {
+    setGroupIds((prev) =>
       checked ? [...prev, id] : prev.filter((g) => g !== id)
     )
   }
@@ -144,8 +144,8 @@ function NovoLinkDialog() {
             <Label htmlFor='convite-nome'>Nome</Label>
             <Input
               id='convite-nome'
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder='Ex.: Instagram bio'
             />
           </div>
@@ -172,21 +172,21 @@ function NovoLinkDialog() {
           <div className='space-y-2'>
             <Label>Grupos atendidos</Label>
             <div className='max-h-48 space-y-1 overflow-y-auto rounded-md border p-2'>
-              {gruposQuery.isLoading ? (
+              {groupsQuery.isLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <Skeleton key={i} className='h-6 w-full' />
                 ))
-              ) : gruposQuery.isError ? (
+              ) : groupsQuery.isError ? (
                 <p className='px-1 py-2 text-xs text-destructive'>
                   Não foi possível carregar os grupos.
                 </p>
-              ) : grupos.length === 0 ? (
+              ) : groups.length === 0 ? (
                 <p className='px-1 py-2 text-xs text-muted-foreground'>
                   Nenhum grupo disponível.
                 </p>
               ) : (
-                grupos.map((g) => {
-                  const checked = gruposIds.includes(g.id)
+                groups.map((g) => {
+                  const checked = groupIds.includes(g.id)
                   return (
                     <label
                       key={g.id}
@@ -194,7 +194,7 @@ function NovoLinkDialog() {
                     >
                       <Checkbox
                         checked={checked}
-                        onCheckedChange={(v) => toggleGrupo(g.id, v === true)}
+                        onCheckedChange={(v) => toggleGroup(g.id, v === true)}
                       />
                       <span className='truncate text-sm'>{g.subject}</span>
                     </label>
@@ -202,17 +202,17 @@ function NovoLinkDialog() {
                 })
               )}
             </div>
-            {gruposIds.length > 0 ? (
+            {groupIds.length > 0 ? (
               <p className='text-xs text-muted-foreground'>
-                {gruposIds.length} grupo(s) selecionado(s).
+                {groupIds.length} grupo(s) selecionado(s).
               </p>
             ) : null}
           </div>
 
-          {criar.isError ? (
+          {create.isError ? (
             <p className='text-xs text-destructive'>
-              {criar.error instanceof Error
-                ? criar.error.message
+              {create.error instanceof Error
+                ? create.error.message
                 : 'Não foi possível criar o link.'}
             </p>
           ) : null}
@@ -220,16 +220,16 @@ function NovoLinkDialog() {
 
         <DialogFooter>
           <Button
-            disabled={!podeSalvar}
+            disabled={!canSave}
             onClick={() =>
-              criar.mutate({
-                nome: nome.trim(),
+              create.mutate({
+                name: name.trim(),
                 slug,
-                ...(gruposIds.length > 0 ? { gruposIds } : {}),
+                ...(groupIds.length > 0 ? { groupIds } : {}),
               })
             }
           >
-            {criar.isPending ? 'Criando…' : 'Criar link'}
+            {create.isPending ? 'Criando…' : 'Criar link'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -237,20 +237,20 @@ function NovoLinkDialog() {
   )
 }
 
-// Botão enable/disable — alterna o estado do link via convites.enable/disable.
-function ToggleEstadoButton({ id, estado }: { id: string; estado: string }) {
+// Botão enable/disable — alterna o estado do link via invites.enable/disable.
+function ToggleStateButton({ id, state }: { id: string; state: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const ativo = estado === 'ativo'
+  const active = state === 'active'
 
   const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: trpc.convites.list.queryKey() })
+    queryClient.invalidateQueries({ queryKey: trpc.invites.list.queryKey() })
 
   const enable = useMutation(
-    trpc.convites.enable.mutationOptions({ onSuccess: invalidate })
+    trpc.invites.enable.mutationOptions({ onSuccess: invalidate })
   )
   const disable = useMutation(
-    trpc.convites.disable.mutationOptions({ onSuccess: invalidate })
+    trpc.invites.disable.mutationOptions({ onSuccess: invalidate })
   )
   const pending = enable.isPending || disable.isPending
 
@@ -258,29 +258,29 @@ function ToggleEstadoButton({ id, estado }: { id: string; estado: string }) {
     <Button
       variant='ghost'
       size='icon'
-      title={ativo ? 'Desabilitar' : 'Habilitar'}
+      title={active ? 'Desabilitar' : 'Habilitar'}
       disabled={pending}
       onClick={() =>
-        ativo ? disable.mutate({ id }) : enable.mutate({ id })
+        active ? disable.mutate({ id }) : enable.mutate({ id })
       }
     >
-      {ativo ? (
+      {active ? (
         <PowerOff className='size-4' />
       ) : (
         <Power className='size-4 text-green-500' />
       )}
-      <span className='sr-only'>{ativo ? 'Desabilitar' : 'Habilitar'}</span>
+      <span className='sr-only'>{active ? 'Desabilitar' : 'Habilitar'}</span>
     </Button>
   )
 }
 
-export function Convites() {
+export function Invites() {
   // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
-  // trpc.convites.list → { items, nextCursor }. Cada item traz urlPublica,
-  // gruposCount e cliquesTotal (ver router convites.ts).
+  // trpc.invites.list → { items, nextCursor }. Cada item traz publicUrl,
+  // groupsCount e clicksTotal (ver router invites.ts).
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
-    trpc.convites.list.queryOptions({})
+    trpc.invites.list.queryOptions({})
   )
   const items = data?.items ?? []
 
@@ -371,7 +371,7 @@ export function Convites() {
                   items.map((c) => (
                     <TableRow key={c.id}>
                       <TableCell>
-                        <div className='font-medium'>{c.nome}</div>
+                        <div className='font-medium'>{c.name}</div>
                         <div className='text-xs text-muted-foreground'>
                           {c.id}
                         </div>
@@ -379,22 +379,22 @@ export function Convites() {
                       <TableCell>
                         <div className='flex items-center gap-1'>
                           <span className='max-w-[16rem] truncate text-xs text-muted-foreground'>
-                            {c.urlPublica}
+                            {c.publicUrl}
                           </span>
-                          <CopyUrlButton url={c.urlPublica} />
+                          <CopyUrlButton url={c.publicUrl} />
                         </div>
                       </TableCell>
                       <TableCell>
-                        <EstadoBadge estado={c.estado} />
+                        <StateBadge state={c.state} />
                       </TableCell>
                       <TableCell className='text-end tabular-nums text-muted-foreground'>
-                        {c.gruposCount}
+                        {c.groupsCount}
                       </TableCell>
                       <TableCell className='text-end tabular-nums text-muted-foreground'>
-                        {c.cliquesTotal}
+                        {c.clicksTotal}
                       </TableCell>
                       <TableCell className='text-end'>
-                        <ToggleEstadoButton id={c.id} estado={c.estado} />
+                        <ToggleStateButton id={c.id} state={c.state} />
                       </TableCell>
                     </TableRow>
                   ))

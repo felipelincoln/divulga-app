@@ -64,12 +64,12 @@ import {
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
-import { CampanhaDetalheSheet } from './campaign-detail'
-import { statusCampanhaInfo } from './status'
+import { CampaignDetailSheet } from './campaign-detail'
+import { campaignStatusInfo } from './status'
 
 function StatusBadge({ status }: { status: string }) {
   const info =
-    statusCampanhaInfo[status] ?? { label: status, dot: 'bg-muted-foreground' }
+    campaignStatusInfo[status] ?? { label: status, dot: 'bg-muted-foreground' }
   return (
     <Badge variant='secondary'>
       <span className={cn('me-1 size-2 rounded-full', info.dot)} />
@@ -86,52 +86,52 @@ const NENHUM = '__nenhum__'
 // obrigatório; expomos os campos diretos mais úteis (fonte, template, cupom,
 // grupos-alvo, converterAfiliado). janela/diasSemana/intervalo/preview ficam
 // fora deste form simples — ajustáveis depois via update. // WIRE
-function NovaCampanhaDialog() {
+function NewCampaignDialog() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
   const [open, setOpen] = useState(false)
-  const [nome, setNome] = useState('')
-  const [fonte, setFonte] = useState<'grupo_entrada' | 'colagem'>('grupo_entrada')
+  const [name, setName] = useState('')
+  const [source, setSource] = useState<'entry_group' | 'paste'>('entry_group')
   const [templateId, setTemplateId] = useState<string>(NENHUM)
-  const [cupomId, setCupomId] = useState<string>(NENHUM)
-  const [gruposAlvoIds, setGruposAlvoIds] = useState<string[]>([])
-  const [converterAfiliado, setConverterAfiliado] = useState(false)
+  const [couponId, setCouponId] = useState<string>(NENHUM)
+  const [targetGroupIds, setTargetGroupIds] = useState<string[]>([])
+  const [convertAffiliate, setConvertAffiliate] = useState(false)
 
   // ── Prévia do post ── (vai no campo `preview` do trpc.campanhas.create)
-  const [previewTitulo, setPreviewTitulo] = useState(true)
-  const [previewDescricao, setPreviewDescricao] = useState(true)
-  const [previewImagem, setPreviewImagem] = useState<'original' | 'paisagem'>(
+  const [previewTitle, setPreviewTitle] = useState(true)
+  const [previewDescription, setPreviewDescription] = useState(true)
+  const [previewImage, setPreviewImage] = useState<'original' | 'landscape'>(
     'original'
   )
-  const [previewCorFundo, setPreviewCorFundo] = useState('#ffffff')
+  const [previewBackgroundColor, setPreviewBackgroundColor] = useState('#ffffff')
 
   // Selects/multiselect alimentados por listas reais do backend.
-  const gruposQuery = useQuery(trpc.grupos.list.queryOptions({}))
-  const grupos = gruposQuery.data?.items ?? []
-  const templatesQuery = useQuery(trpc.biblioteca.templates.list.queryOptions({}))
+  const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
+  const groups = groupsQuery.data?.items ?? []
+  const templatesQuery = useQuery(trpc.library.templates.list.queryOptions({}))
   const templates = templatesQuery.data?.items ?? []
-  const cuponsQuery = useQuery(trpc.biblioteca.cupons.list.queryOptions({}))
-  const cupons = cuponsQuery.data?.items ?? []
+  const couponsQuery = useQuery(trpc.library.coupons.list.queryOptions({}))
+  const coupons = couponsQuery.data?.items ?? []
 
   function reset() {
-    setNome('')
-    setFonte('grupo_entrada')
+    setName('')
+    setSource('entry_group')
     setTemplateId(NENHUM)
-    setCupomId(NENHUM)
-    setGruposAlvoIds([])
-    setConverterAfiliado(false)
-    setPreviewTitulo(true)
-    setPreviewDescricao(true)
-    setPreviewImagem('original')
-    setPreviewCorFundo('#ffffff')
+    setCouponId(NENHUM)
+    setTargetGroupIds([])
+    setConvertAffiliate(false)
+    setPreviewTitle(true)
+    setPreviewDescription(true)
+    setPreviewImage('original')
+    setPreviewBackgroundColor('#ffffff')
   }
 
-  const criar = useMutation(
-    trpc.campanhas.create.mutationOptions({
+  const create = useMutation(
+    trpc.campaigns.create.mutationOptions({
       onSuccess: async () => {
         await queryClient.invalidateQueries({
-          queryKey: trpc.campanhas.list.queryKey(),
+          queryKey: trpc.campaigns.list.queryKey(),
         })
         toast.success('Campanha criada')
         setOpen(false)
@@ -145,29 +145,31 @@ function NovaCampanhaDialog() {
     })
   )
 
-  const podeSalvar = nome.trim().length > 0 && !criar.isPending
+  const canSave = name.trim().length > 0 && !create.isPending
 
-  function toggleGrupo(id: string, checked: boolean) {
-    setGruposAlvoIds((prev) =>
+  function toggleGroup(id: string, checked: boolean) {
+    setTargetGroupIds((prev) =>
       checked ? [...prev, id] : prev.filter((g) => g !== id)
     )
   }
 
   function submit() {
-    criar.mutate({
-      nome: nome.trim(),
-      fonte,
-      converterAfiliado,
+    create.mutate({
+      name: name.trim(),
+      source,
+      convertAffiliate,
       preview: {
-        titulo: previewTitulo,
-        descricao: previewDescricao,
-        imagem: previewImagem,
+        title: previewTitle,
+        description: previewDescription,
+        image: previewImage,
         // cor de fundo só faz sentido no modo paisagem.
-        ...(previewImagem === 'paisagem' ? { corFundo: previewCorFundo } : {}),
+        ...(previewImage === 'landscape'
+          ? { backgroundColor: previewBackgroundColor }
+          : {}),
       },
       ...(templateId !== NENHUM ? { templateId } : {}),
-      ...(cupomId !== NENHUM ? { cupomId } : {}),
-      ...(gruposAlvoIds.length > 0 ? { gruposAlvoIds } : {}),
+      ...(couponId !== NENHUM ? { couponId } : {}),
+      ...(targetGroupIds.length > 0 ? { targetGroupIds } : {}),
     })
   }
 
@@ -200,8 +202,8 @@ function NovaCampanhaDialog() {
             <Label htmlFor='campanha-nome'>Nome</Label>
             <Input
               id='campanha-nome'
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder='Ex.: Ofertas do dia'
             />
           </div>
@@ -210,15 +212,15 @@ function NovaCampanhaDialog() {
           <div className='space-y-2'>
             <Label>Fonte</Label>
             <Select
-              value={fonte}
-              onValueChange={(v) => setFonte(v as 'grupo_entrada' | 'colagem')}
+              value={source}
+              onValueChange={(v) => setSource(v as 'entry_group' | 'paste')}
             >
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value='grupo_entrada'>Grupo de entrada</SelectItem>
-                <SelectItem value='colagem'>Colagem (links manuais)</SelectItem>
+                <SelectItem value='entry_group'>Grupo de entrada</SelectItem>
+                <SelectItem value='paste'>Colagem (links manuais)</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -238,7 +240,7 @@ function NovaCampanhaDialog() {
                 <SelectItem value={NENHUM}>Sem template</SelectItem>
                 {templates.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
-                    {t.nome}
+                    {t.name}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -248,19 +250,19 @@ function NovaCampanhaDialog() {
           {/* ── Cupom (opcional) ── */}
           <div className='space-y-2'>
             <Label>Cupom</Label>
-            <Select value={cupomId} onValueChange={setCupomId}>
+            <Select value={couponId} onValueChange={setCouponId}>
               <SelectTrigger>
                 <SelectValue
                   placeholder={
-                    cuponsQuery.isLoading ? 'Carregando…' : 'Sem cupom'
+                    couponsQuery.isLoading ? 'Carregando…' : 'Sem cupom'
                   }
                 />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NENHUM}>Sem cupom</SelectItem>
-                {cupons.map((c) => (
+                {coupons.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
-                    {c.codigo}
+                    {c.code}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -271,21 +273,21 @@ function NovaCampanhaDialog() {
           <div className='space-y-2'>
             <Label>Grupos-alvo</Label>
             <div className='max-h-48 space-y-1 overflow-y-auto rounded-md border p-2'>
-              {gruposQuery.isLoading ? (
+              {groupsQuery.isLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <Skeleton key={i} className='h-6 w-full' />
                 ))
-              ) : gruposQuery.isError ? (
+              ) : groupsQuery.isError ? (
                 <p className='px-1 py-2 text-xs text-destructive'>
                   Não foi possível carregar os grupos.
                 </p>
-              ) : grupos.length === 0 ? (
+              ) : groups.length === 0 ? (
                 <p className='px-1 py-2 text-xs text-muted-foreground'>
                   Nenhum grupo disponível.
                 </p>
               ) : (
-                grupos.map((g) => {
-                  const checked = gruposAlvoIds.includes(g.id)
+                groups.map((g) => {
+                  const checked = targetGroupIds.includes(g.id)
                   return (
                     <label
                       key={g.id}
@@ -293,7 +295,7 @@ function NovaCampanhaDialog() {
                     >
                       <Checkbox
                         checked={checked}
-                        onCheckedChange={(v) => toggleGrupo(g.id, v === true)}
+                        onCheckedChange={(v) => toggleGroup(g.id, v === true)}
                       />
                       <span className='truncate text-sm'>{g.subject}</span>
                     </label>
@@ -301,9 +303,9 @@ function NovaCampanhaDialog() {
                 })
               )}
             </div>
-            {gruposAlvoIds.length > 0 ? (
+            {targetGroupIds.length > 0 ? (
               <p className='text-xs text-muted-foreground'>
-                {gruposAlvoIds.length} grupo(s) selecionado(s).
+                {targetGroupIds.length} grupo(s) selecionado(s).
               </p>
             ) : null}
           </div>
@@ -318,8 +320,8 @@ function NovaCampanhaDialog() {
             </div>
             <Switch
               id='campanha-converter'
-              checked={converterAfiliado}
-              onCheckedChange={setConverterAfiliado}
+              checked={convertAffiliate}
+              onCheckedChange={setConvertAffiliate}
             />
           </div>
 
@@ -342,8 +344,8 @@ function NovaCampanhaDialog() {
               </Label>
               <Switch
                 id='preview-titulo'
-                checked={previewTitulo}
-                onCheckedChange={setPreviewTitulo}
+                checked={previewTitle}
+                onCheckedChange={setPreviewTitle}
               />
             </div>
 
@@ -357,8 +359,8 @@ function NovaCampanhaDialog() {
               </Label>
               <Switch
                 id='preview-descricao'
-                checked={previewDescricao}
-                onCheckedChange={setPreviewDescricao}
+                checked={previewDescription}
+                onCheckedChange={setPreviewDescription}
               />
             </div>
 
@@ -366,9 +368,9 @@ function NovaCampanhaDialog() {
             <div className='space-y-2'>
               <Label className='font-normal text-muted-foreground'>Imagem</Label>
               <RadioGroup
-                value={previewImagem}
+                value={previewImage}
                 onValueChange={(v) =>
-                  setPreviewImagem(v as 'original' | 'paisagem')
+                  setPreviewImage(v as 'original' | 'landscape')
                 }
                 className='flex gap-4'
               >
@@ -379,7 +381,7 @@ function NovaCampanhaDialog() {
                   </Label>
                 </div>
                 <div className='flex items-center gap-2'>
-                  <RadioGroupItem value='paisagem' id='preview-img-paisagem' />
+                  <RadioGroupItem value='landscape' id='preview-img-paisagem' />
                   <Label htmlFor='preview-img-paisagem' className='font-normal'>
                     Paisagem
                   </Label>
@@ -388,7 +390,7 @@ function NovaCampanhaDialog() {
             </div>
 
             {/* Cor de fundo — só no modo paisagem */}
-            {previewImagem === 'paisagem' ? (
+            {previewImage === 'landscape' ? (
               <div className='flex items-center justify-between'>
                 <Label
                   htmlFor='preview-cor-fundo'
@@ -399,26 +401,26 @@ function NovaCampanhaDialog() {
                 <Input
                   id='preview-cor-fundo'
                   type='color'
-                  value={previewCorFundo}
-                  onChange={(e) => setPreviewCorFundo(e.target.value)}
+                  value={previewBackgroundColor}
+                  onChange={(e) => setPreviewBackgroundColor(e.target.value)}
                   className='h-8 w-14 cursor-pointer p-1'
                 />
               </div>
             ) : null}
           </div>
 
-          {criar.isError ? (
+          {create.isError ? (
             <p className='text-xs text-destructive'>
-              {criar.error instanceof Error
-                ? criar.error.message
+              {create.error instanceof Error
+                ? create.error.message
                 : 'Não foi possível criar a campanha.'}
             </p>
           ) : null}
         </div>
 
         <DialogFooter>
-          <Button disabled={!podeSalvar} onClick={submit}>
-            {criar.isPending ? 'Criando…' : 'Criar campanha'}
+          <Button disabled={!canSave} onClick={submit}>
+            {create.isPending ? 'Criando…' : 'Criar campanha'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -427,25 +429,25 @@ function NovaCampanhaDialog() {
 }
 
 // ── Linha da tabela + ações (abrir detalhe / pausar / retomar / arquivar) ──────
-function LinhaCampanha({
-  campanha,
-  onAbrir,
+function CampaignRow({
+  campaign,
+  onOpen,
 }: {
-  campanha: { id: string; nome: string; status: string }
-  onAbrir: (id: string) => void
+  campaign: { id: string; name: string; status: string }
+  onOpen: (id: string) => void
 }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const [confirmarArquivar, setConfirmarArquivar] = useState(false)
+  const [confirmArchive, setConfirmArchive] = useState(false)
 
   function invalidate() {
     void queryClient.invalidateQueries({
-      queryKey: trpc.campanhas.list.queryKey(),
+      queryKey: trpc.campaigns.list.queryKey(),
     })
   }
 
-  const pausar = useMutation(
-    trpc.campanhas.pause.mutationOptions({
+  const pause = useMutation(
+    trpc.campaigns.pause.mutationOptions({
       onSuccess: () => {
         toast.success('Campanha pausada')
         invalidate()
@@ -454,8 +456,8 @@ function LinhaCampanha({
         toast.error(e instanceof Error ? e.message : 'Não foi possível pausar'),
     })
   )
-  const retomar = useMutation(
-    trpc.campanhas.resume.mutationOptions({
+  const resume = useMutation(
+    trpc.campaigns.resume.mutationOptions({
       onSuccess: () => {
         toast.success('Campanha retomada')
         invalidate()
@@ -466,8 +468,8 @@ function LinhaCampanha({
         ),
     })
   )
-  const arquivar = useMutation(
-    trpc.campanhas.archive.mutationOptions({
+  const archive = useMutation(
+    trpc.campaigns.archive.mutationOptions({
       onSuccess: () => {
         toast.success('Campanha arquivada')
         invalidate()
@@ -479,19 +481,19 @@ function LinhaCampanha({
     })
   )
 
-  const ativa = campanha.status === 'ativa'
+  const active = campaign.status === 'active'
 
   return (
     <>
       <TableRow
         className='cursor-pointer'
-        onClick={() => onAbrir(campanha.id)}
+        onClick={() => onOpen(campaign.id)}
       >
         <TableCell>
-          <div className='font-medium'>{campanha.nome}</div>
+          <div className='font-medium'>{campaign.name}</div>
         </TableCell>
         <TableCell>
-          <StatusBadge status={campanha.status} />
+          <StatusBadge status={campaign.status} />
         </TableCell>
         <TableCell className='text-end' onClick={(e) => e.stopPropagation()}>
           <DropdownMenu>
@@ -502,17 +504,17 @@ function LinhaCampanha({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align='end'>
-              {ativa ? (
+              {active ? (
                 <DropdownMenuItem
-                  onClick={() => pausar.mutate({ id: campanha.id })}
+                  onClick={() => pause.mutate({ id: campaign.id })}
                 >
                   <Pause />
                   Pausar
                 </DropdownMenuItem>
               ) : (
                 <DropdownMenuItem
-                  disabled={campanha.status === 'arquivada'}
-                  onClick={() => retomar.mutate({ id: campanha.id })}
+                  disabled={campaign.status === 'archived'}
+                  onClick={() => resume.mutate({ id: campaign.id })}
                 >
                   <Play />
                   Retomar
@@ -521,7 +523,7 @@ function LinhaCampanha({
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant='destructive'
-                onClick={() => setConfirmarArquivar(true)}
+                onClick={() => setConfirmArchive(true)}
               >
                 <Archive />
                 Arquivar
@@ -531,19 +533,19 @@ function LinhaCampanha({
         </TableCell>
       </TableRow>
 
-      <AlertDialog open={confirmarArquivar} onOpenChange={setConfirmarArquivar}>
+      <AlertDialog open={confirmArchive} onOpenChange={setConfirmArchive}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Arquivar campanha?</AlertDialogTitle>
             <AlertDialogDescription>
-              A campanha “{campanha.nome}” deixa de aparecer na lista. Os envios
+              A campanha “{campaign.name}” deixa de aparecer na lista. Os envios
               já feitos não são afetados. Esta ação não exclui os dados.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => arquivar.mutate({ id: campanha.id })}
+              onClick={() => archive.mutate({ id: campaign.id })}
             >
               Arquivar
             </AlertDialogAction>
@@ -554,24 +556,24 @@ function LinhaCampanha({
   )
 }
 
-export function Campanhas() {
+export function Campaigns() {
   // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
   // `useTRPC()` devolve proxies de queryOptions tipados pelo AppRouter; passe o
   // resultado p/ `useQuery`. A query bate em /trpc/campanhas.list (proxy do
   // Vite → apps/api) e devolve { items, nextCursor }.
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
-    trpc.campanhas.list.queryOptions({})
+    trpc.campaigns.list.queryOptions({})
   )
   const items = data?.items ?? []
 
   // Detalhe abre num Sheet (mantém o routeTree intacto — sem rota nova).
-  const [detalheId, setDetalheId] = useState<string | null>(null)
-  const [detalheAberto, setDetalheAberto] = useState(false)
+  const [detailId, setDetailId] = useState<string | null>(null)
+  const [detailOpen, setDetailOpen] = useState(false)
 
-  function abrirDetalhe(id: string) {
-    setDetalheId(id)
-    setDetalheAberto(true)
+  function openDetail(id: string) {
+    setDetailId(id)
+    setDetailOpen(true)
   }
 
   return (
@@ -585,7 +587,7 @@ export function Campanhas() {
       <Main>
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Campanhas</h1>
-          <NovaCampanhaDialog />
+          <NewCampaignDialog />
         </div>
 
         {isError ? (
@@ -641,17 +643,17 @@ export function Campanhas() {
                             Crie sua primeira campanha para começar a divulgar.
                           </p>
                         </div>
-                        <NovaCampanhaDialog />
+                        <NewCampaignDialog />
                       </div>
                     </TableCell>
                   </TableRow>
                 ) : (
                   // ── DADOS REAIS ────────────────────────────────────────────
                   items.map((c) => (
-                    <LinhaCampanha
+                    <CampaignRow
                       key={c.id}
-                      campanha={{ id: c.id, nome: c.nome, status: c.status }}
-                      onAbrir={abrirDetalhe}
+                      campaign={{ id: c.id, name: c.name, status: c.status }}
+                      onOpen={openDetail}
                     />
                   ))
                 )}
@@ -661,10 +663,10 @@ export function Campanhas() {
         )}
       </Main>
 
-      <CampanhaDetalheSheet
-        campanhaId={detalheId}
-        open={detalheAberto}
-        onOpenChange={setDetalheAberto}
+      <CampaignDetailSheet
+        campaignId={detailId}
+        open={detailOpen}
+        onOpenChange={setDetailOpen}
       />
     </>
   )

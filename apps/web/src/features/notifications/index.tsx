@@ -17,20 +17,20 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// Severidade real do backend (NotificacaoSeveridade): info | aviso | erro.
+// Severidade real do backend (NotificationSeverity): info | warning | error.
 // dot = cor do indicador; label = rótulo PT-BR; variant = estilo do Badge.
-const severidadeInfo: Record<
+const severityInfo: Record<
   string,
   { label: string; dot: string; variant: 'secondary' | 'destructive' }
 > = {
   info: { label: 'Info', dot: 'bg-sky-500', variant: 'secondary' },
-  aviso: { label: 'Aviso', dot: 'bg-amber-500', variant: 'secondary' },
-  erro: { label: 'Erro', dot: 'bg-red-500', variant: 'destructive' },
+  warning: { label: 'Aviso', dot: 'bg-amber-500', variant: 'secondary' },
+  error: { label: 'Erro', dot: 'bg-red-500', variant: 'destructive' },
 }
 
-function SeveridadeBadge({ severidade }: { severidade: string }) {
-  const info = severidadeInfo[severidade] ?? {
-    label: severidade,
+function SeverityBadge({ severity }: { severity: string }) {
+  const info = severityInfo[severity] ?? {
+    label: severity,
     dot: 'bg-muted-foreground',
     variant: 'secondary' as const,
   }
@@ -42,9 +42,9 @@ function SeveridadeBadge({ severidade }: { severidade: string }) {
   )
 }
 
-// "quando" relativo curto em PT-BR a partir de criadoEm (ISO/Date do backend).
-function quando(criadoEm: string | Date): string {
-  const d = criadoEm instanceof Date ? criadoEm : new Date(criadoEm)
+// "quando" relativo curto em PT-BR a partir de createdAt (ISO/Date do backend).
+function when(createdAt: string | Date): string {
+  const d = createdAt instanceof Date ? createdAt : new Date(createdAt)
   const diffMs = Date.now() - d.getTime()
   const min = Math.floor(diffMs / 60000)
   if (min < 1) return 'agora'
@@ -56,7 +56,7 @@ function quando(criadoEm: string | Date): string {
   return d.toLocaleDateString('pt-BR')
 }
 
-export function Notificacoes() {
+export function Notifications() {
   // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
   // Lista paginada por cursor (criadoEm desc), filtrável por `lida`. Aqui trazemos
   // TODAS (sem filtro) e marcamos as não-lidas com destaque. Ações: read (uma) e
@@ -65,28 +65,28 @@ export function Notificacoes() {
   const queryClient = useQueryClient()
 
   const { data, isLoading, isError, error } = useQuery(
-    trpc.notificacoes.list.queryOptions({})
+    trpc.notifications.list.queryOptions({})
   )
   const items = data?.items ?? []
 
-  const invalidar = () => {
+  const invalidate = () => {
     // Invalida a lista e o contador do sino (header) após mutações.
     queryClient.invalidateQueries({
-      queryKey: trpc.notificacoes.list.queryKey(),
+      queryKey: trpc.notifications.list.queryKey(),
     })
     queryClient.invalidateQueries({
-      queryKey: trpc.notificacoes.unreadCount.queryKey(),
+      queryKey: trpc.notifications.unreadCount.queryKey(),
     })
   }
 
   const readM = useMutation(
-    trpc.notificacoes.read.mutationOptions({ onSuccess: invalidar })
+    trpc.notifications.read.mutationOptions({ onSuccess: invalidate })
   )
   const readAllM = useMutation(
-    trpc.notificacoes.readAll.mutationOptions({ onSuccess: invalidar })
+    trpc.notifications.readAll.mutationOptions({ onSuccess: invalidate })
   )
 
-  const algumaNaoLida = items.some((n) => !n.lida)
+  const someUnread = items.some((n) => !n.read)
 
   return (
     <>
@@ -101,7 +101,7 @@ export function Notificacoes() {
           <h1 className='text-2xl font-bold tracking-tight'>Notificações</h1>
           <Button
             variant='outline'
-            disabled={!algumaNaoLida || readAllM.isPending}
+            disabled={!someUnread || readAllM.isPending}
             onClick={() => readAllM.mutate()}
           >
             <CheckCheck />
@@ -172,43 +172,43 @@ export function Notificacoes() {
                   items.map((n) => (
                     <TableRow
                       key={n.id}
-                      className={cn(!n.lida && 'bg-muted/40')}
+                      className={cn(!n.read && 'bg-muted/40')}
                     >
                       <TableCell>
-                        <SeveridadeBadge severidade={n.severidade} />
+                        <SeverityBadge severity={n.severity} />
                       </TableCell>
                       <TableCell>
                         <div className='flex items-center gap-2'>
-                          {!n.lida && (
+                          {!n.read && (
                             <span className='size-2 shrink-0 rounded-full bg-primary' />
                           )}
                           <div>
                             <div
                               className={cn(
                                 'text-sm',
-                                !n.lida ? 'font-semibold' : 'font-medium'
+                                !n.read ? 'font-semibold' : 'font-medium'
                               )}
                             >
-                              {n.titulo}
-                              {n.contador > 1 && (
+                              {n.title}
+                              {n.counter > 1 && (
                                 <span className='ms-2 text-xs text-muted-foreground'>
-                                  ×{n.contador}
+                                  ×{n.counter}
                                 </span>
                               )}
                             </div>
-                            {n.corpo && (
+                            {n.body && (
                               <div className='text-xs text-muted-foreground'>
-                                {n.corpo}
+                                {n.body}
                               </div>
                             )}
                           </div>
                         </div>
                       </TableCell>
                       <TableCell className='whitespace-nowrap text-xs text-muted-foreground'>
-                        {quando(n.criadoEm)}
+                        {when(n.createdAt)}
                       </TableCell>
                       <TableCell className='text-end'>
-                        {n.lida ? (
+                        {n.read ? (
                           <span className='text-xs text-muted-foreground'>
                             Lida
                           </span>

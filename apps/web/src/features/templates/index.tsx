@@ -72,24 +72,24 @@ import { Search } from '@/components/search'
 
 type TemplateRow = {
   id: string
-  nome: string
-  corpo: string
-  validado: boolean
+  name: string
+  body: string
+  validated: boolean
   version: number
-  estado: string
+  state: string
 }
 
 // Estados do backend (espelha biblioteca: ativo | desabilitado | arquivado).
 // A lista nunca traz "arquivado" (filtrado no router).
-const estadoInfo: Record<string, { label: string; dot: string }> = {
-  ativo: { label: 'Ativo', dot: 'bg-green-500' },
-  desabilitado: { label: 'Desabilitado', dot: 'bg-muted-foreground' },
-  arquivado: { label: 'Arquivado', dot: 'bg-muted-foreground' },
+const stateInfo: Record<string, { label: string; dot: string }> = {
+  active: { label: 'Ativo', dot: 'bg-green-500' },
+  disabled: { label: 'Desabilitado', dot: 'bg-muted-foreground' },
+  archived: { label: 'Arquivado', dot: 'bg-muted-foreground' },
 }
 
-function EstadoBadge({ estado }: { estado: string }) {
-  const info = estadoInfo[estado] ?? {
-    label: estado,
+function StateBadge({ state }: { state: string }) {
+  const info = stateInfo[state] ?? {
+    label: state,
     dot: 'bg-muted-foreground',
   }
   return (
@@ -103,10 +103,10 @@ function EstadoBadge({ estado }: { estado: string }) {
 // ═════════════════════════════════════════════════════════════════════════════
 // Aba "Variáveis" — tags do sistema + $variáveis do user (templates.tags).
 // ═════════════════════════════════════════════════════════════════════════════
-function VariaveisTab({ onInsert }: { onInsert: (tag: string) => void }) {
+function VariablesTab({ onInsert }: { onInsert: (tag: string) => void }) {
   const trpc = useTRPC()
   const { data, isLoading, isError } = useQuery(
-    trpc.biblioteca.templates.tags.queryOptions()
+    trpc.library.templates.tags.queryOptions()
   )
 
   if (isLoading) {
@@ -127,8 +127,8 @@ function VariaveisTab({ onInsert }: { onInsert: (tag: string) => void }) {
     )
   }
 
-  const sistema = data?.sistema ?? []
-  const variaveis = data?.variaveis ?? []
+  const system = data?.system ?? []
+  const variables = data?.variables ?? []
 
   const Chip = ({ tag }: { tag: string }) => (
     <button
@@ -146,7 +146,7 @@ function VariaveisTab({ onInsert }: { onInsert: (tag: string) => void }) {
       <div>
         <p className='mb-2 font-medium'>Tags do sistema</p>
         <div className='flex flex-wrap gap-2'>
-          {sistema.map((t) => (
+          {system.map((t) => (
             <Chip key={t} tag={t} />
           ))}
         </div>
@@ -154,13 +154,13 @@ function VariaveisTab({ onInsert }: { onInsert: (tag: string) => void }) {
       <Separator />
       <div>
         <p className='mb-2 font-medium'>Suas variáveis</p>
-        {variaveis.length === 0 ? (
+        {variables.length === 0 ? (
           <p className='text-xs text-muted-foreground'>
             Nenhuma variável cadastrada ainda.
           </p>
         ) : (
           <div className='flex flex-wrap gap-2'>
-            {variaveis.map((t) => (
+            {variables.map((t) => (
               <Chip key={t} tag={t} />
             ))}
           </div>
@@ -202,98 +202,98 @@ function TemplateEditor({
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  const [nome, setNome] = useState('')
-  const [corpo, setCorpo] = useState('')
+  const [name, setName] = useState('')
+  const [body, setBody] = useState('')
   // resultado de validar: null = não validado ainda
-  const [validacao, setValidacao] = useState<{
+  const [validation, setValidation] = useState<{
     ok: boolean
-    erros: Array<{ linha: number; msg: string }>
+    errors: Array<{ row: number; msg: string }>
   } | null>(null)
-  const [previa, setPrevia] = useState<string | null>(null)
+  const [preview, setPreview] = useState<string | null>(null)
 
-  const editando = template !== null
+  const editing = template !== null
 
   // Sincroniza o form ao (re)abrir o sheet.
   // Usa key no <Sheet content> via prop `template?.id` para resetar — ver render.
   function resetForm() {
-    setNome(template?.nome ?? '')
-    setCorpo(template?.corpo ?? '')
-    setValidacao(null)
-    setPrevia(null)
+    setName(template?.name ?? '')
+    setBody(template?.body ?? '')
+    setValidation(null)
+    setPreview(null)
   }
 
-  const invalidarLista = () =>
+  const invalidateList = () =>
     queryClient.invalidateQueries(
-      trpc.biblioteca.templates.list.pathFilter()
+      trpc.library.templates.list.pathFilter()
     )
 
-  const validar = useMutation(
-    trpc.biblioteca.templates.validar.mutationOptions({
+  const validate = useMutation(
+    trpc.library.templates.validate.mutationOptions({
       onSuccess: (res) => {
-        setValidacao(res)
+        setValidation(res)
         if (res.ok) toast.success('Template válido.')
       },
       onError: (e) => toast.error(e.message),
     })
   )
 
-  const preview = useMutation(
-    trpc.biblioteca.templates.preview.mutationOptions({
+  const previewMutation = useMutation(
+    trpc.library.templates.preview.mutationOptions({
       onSuccess: (res) => {
         // montarPost devolve { post, templateVersion }. `post` é o objeto
         // renderizado; o texto fica em post.texto (WIRE: confirmar shape exato
         // de `post` no domínio montarPost — usamos texto/legenda como fallback).
         const p = res.post as unknown as Record<string, unknown>
-        const texto =
+        const text =
           (typeof p?.texto === 'string' && p.texto) ||
           (typeof p?.legenda === 'string' && p.legenda) ||
           (typeof p?.mensagem === 'string' && p.mensagem) ||
           JSON.stringify(res.post, null, 2)
-        setPrevia(texto)
+        setPreview(text)
       },
       onError: (e) => toast.error(e.message),
     })
   )
 
-  const criar = useMutation(
-    trpc.biblioteca.templates.create.mutationOptions({
+  const create = useMutation(
+    trpc.library.templates.create.mutationOptions({
       onSuccess: () => {
         toast.success('Template criado.')
-        invalidarLista()
+        invalidateList()
         onOpenChange(false)
       },
       onError: (e) => toast.error(e.message),
     })
   )
 
-  const atualizar = useMutation(
-    trpc.biblioteca.templates.update.mutationOptions({
+  const update = useMutation(
+    trpc.library.templates.update.mutationOptions({
       onSuccess: () => {
         toast.success('Template atualizado.')
-        invalidarLista()
+        invalidateList()
         onOpenChange(false)
       },
       onError: (e) => toast.error(e.message),
     })
   )
 
-  const salvando = criar.isPending || atualizar.isPending
+  const saving = create.isPending || update.isPending
 
-  function handleSalvar() {
-    if (!nome.trim()) {
+  function handleSave() {
+    if (!name.trim()) {
       toast.error('Dê um nome ao template.')
       return
     }
-    if (editando) {
-      atualizar.mutate({ id: template!.id, nome, corpo })
+    if (editing) {
+      update.mutate({ id: template!.id, name, body })
     } else {
-      criar.mutate({ nome, corpo })
+      create.mutate({ name, body })
     }
   }
 
-  function inserirTag(tag: string) {
-    setCorpo((c) => (c ? `${c} ${tag}` : tag))
-    setValidacao(null)
+  function insertTag(tag: string) {
+    setBody((c) => (c ? `${c} ${tag}` : tag))
+    setValidation(null)
   }
 
   return (
@@ -311,7 +311,7 @@ function TemplateEditor({
       >
         <SheetHeader>
           <SheetTitle>
-            {editando ? 'Editar template' : 'Novo template'}
+            {editing ? 'Editar template' : 'Novo template'}
           </SheetTitle>
           <SheetDescription>
             Use $nome_produto, $preco… e blocos {'{{cupom}}'}..{'{{/cupom}}'}.
@@ -324,8 +324,8 @@ function TemplateEditor({
             <Label htmlFor='tpl-nome'>Nome</Label>
             <Input
               id='tpl-nome'
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder='Ex.: Oferta padrão'
             />
           </div>
@@ -336,11 +336,11 @@ function TemplateEditor({
                 <FileText className='size-4' />
                 Corpo
               </TabsTrigger>
-              <TabsTrigger value='previa'>
+              <TabsTrigger value='preview'>
                 <Eye className='size-4' />
                 Prévia
               </TabsTrigger>
-              <TabsTrigger value='variaveis'>
+              <TabsTrigger value='variables'>
                 <Variable className='size-4' />
                 Variáveis
               </TabsTrigger>
@@ -349,10 +349,10 @@ function TemplateEditor({
             {/* ── CORPO ────────────────────────────────────────────────────── */}
             <TabsContent value='editor' className='space-y-3'>
               <Textarea
-                value={corpo}
+                value={body}
                 onChange={(e) => {
-                  setCorpo(e.target.value)
-                  setValidacao(null)
+                  setBody(e.target.value)
+                  setValidation(null)
                 }}
                 placeholder={
                   '🔥 *$nome_produto*\n{{cupom}}De ~R$ $preco~ Por *R$ $preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}💰 R$ $preco{{/cupom}}\n🛒 $link_produto'
@@ -365,8 +365,8 @@ function TemplateEditor({
                   type='button'
                   variant='outline'
                   size='sm'
-                  onClick={() => validar.mutate({ corpo })}
-                  disabled={validar.isPending}
+                  onClick={() => validate.mutate({ body })}
+                  disabled={validate.isPending}
                 >
                   <CheckCircle2 className='size-4' />
                   Validar
@@ -376,41 +376,41 @@ function TemplateEditor({
                   variant='outline'
                   size='sm'
                   onClick={() =>
-                    preview.mutate({
-                      corpo,
+                    previewMutation.mutate({
+                      body,
                       // produto/cupom de exemplo: o backend usa defaults
                       // próprios quando não enviamos. WIRE: oferecer ao user
                       // escolher um produto real numa fase futura.
                     })
                   }
-                  disabled={preview.isPending}
+                  disabled={previewMutation.isPending}
                 >
                   <Eye className='size-4' />
                   Prévia
                 </Button>
               </div>
 
-              {validacao && (
+              {validation && (
                 <div
                   className={cn(
                     'flex items-start gap-2 rounded-md border p-3 text-sm',
-                    validacao.ok
+                    validation.ok
                       ? 'border-green-500/30 text-green-600 dark:text-green-400'
                       : 'border-destructive/30 text-destructive'
                   )}
                 >
-                  {validacao.ok ? (
+                  {validation.ok ? (
                     <CheckCircle2 className='mt-0.5 size-4 shrink-0' />
                   ) : (
                     <XCircle className='mt-0.5 size-4 shrink-0' />
                   )}
                   <div className='space-y-0.5'>
-                    {validacao.ok ? (
+                    {validation.ok ? (
                       <span>Template válido.</span>
                     ) : (
-                      validacao.erros.map((er, i) => (
+                      validation.errors.map((er, i) => (
                         <div key={i}>
-                          Linha {er.linha}: {er.msg}
+                          Linha {er.row}: {er.msg}
                         </div>
                       ))
                     )}
@@ -420,16 +420,16 @@ function TemplateEditor({
             </TabsContent>
 
             {/* ── PRÉVIA ───────────────────────────────────────────────────── */}
-            <TabsContent value='previa'>
-              {preview.isPending ? (
+            <TabsContent value='preview'>
+              {previewMutation.isPending ? (
                 <Skeleton className='h-40 w-full' />
-              ) : previa ? (
+              ) : preview ? (
                 <div className='rounded-md border bg-muted/40 p-4'>
                   <p className='mb-2 text-xs text-muted-foreground'>
                     Como vai aparecer (produto de exemplo):
                   </p>
                   <pre className='whitespace-pre-wrap font-sans text-sm'>
-                    {previa}
+                    {preview}
                   </pre>
                 </div>
               ) : (
@@ -443,15 +443,15 @@ function TemplateEditor({
             </TabsContent>
 
             {/* ── VARIÁVEIS ────────────────────────────────────────────────── */}
-            <TabsContent value='variaveis'>
-              <VariaveisTab onInsert={inserirTag} />
+            <TabsContent value='variables'>
+              <VariablesTab onInsert={insertTag} />
             </TabsContent>
           </Tabs>
         </div>
 
         <SheetFooter>
-          <Button onClick={handleSalvar} disabled={salvando}>
-            {salvando ? 'Salvando…' : 'Salvar'}
+          <Button onClick={handleSave} disabled={saving}>
+            {saving ? 'Salvando…' : 'Salvar'}
           </Button>
           <Button variant='outline' onClick={() => onOpenChange(false)}>
             Cancelar
@@ -470,35 +470,35 @@ export function Templates() {
   const queryClient = useQueryClient()
 
   const { data, isLoading, isError, error } = useQuery(
-    trpc.biblioteca.templates.list.queryOptions({})
+    trpc.library.templates.list.queryOptions({})
   )
   const items = (data?.items ?? []) as TemplateRow[]
 
   const [editorOpen, setEditorOpen] = useState(false)
-  const [editando, setEditando] = useState<TemplateRow | null>(null)
-  const [aRemover, setARemover] = useState<TemplateRow | null>(null)
+  const [editing, setEditing] = useState<TemplateRow | null>(null)
+  const [toRemove, setToRemove] = useState<TemplateRow | null>(null)
 
-  const invalidarLista = () =>
-    queryClient.invalidateQueries(trpc.biblioteca.templates.list.pathFilter())
+  const invalidateList = () =>
+    queryClient.invalidateQueries(trpc.library.templates.list.pathFilter())
 
-  const remover = useMutation(
-    trpc.biblioteca.templates.remove.mutationOptions({
+  const remove = useMutation(
+    trpc.library.templates.remove.mutationOptions({
       onSuccess: () => {
         toast.success('Template arquivado.')
-        invalidarLista()
-        setARemover(null)
+        invalidateList()
+        setToRemove(null)
       },
       onError: (e) => toast.error(e.message),
     })
   )
 
-  function abrirNovo() {
-    setEditando(null)
+  function openNew() {
+    setEditing(null)
     setEditorOpen(true)
   }
 
-  function abrirEdicao(t: TemplateRow) {
-    setEditando(t)
+  function openEdit(t: TemplateRow) {
+    setEditing(t)
     setEditorOpen(true)
   }
 
@@ -513,7 +513,7 @@ export function Templates() {
       <Main>
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Templates</h1>
-          <Button onClick={abrirNovo}>
+          <Button onClick={openNew}>
             <Plus />
             Novo template
           </Button>
@@ -571,7 +571,7 @@ export function Templates() {
                             Crie seu primeiro template de mensagem.
                           </p>
                         </div>
-                        <Button onClick={abrirNovo}>
+                        <Button onClick={openNew}>
                           <Plus />
                           Novo template
                         </Button>
@@ -582,13 +582,13 @@ export function Templates() {
                   items.map((t) => (
                     <TableRow key={t.id}>
                       <TableCell>
-                        <div className='font-medium'>{t.nome}</div>
+                        <div className='font-medium'>{t.name}</div>
                         <div className='line-clamp-1 max-w-md text-xs text-muted-foreground'>
-                          {t.corpo || '—'}
+                          {t.body || '—'}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <EstadoBadge estado={t.estado} />
+                        <StateBadge state={t.state} />
                       </TableCell>
                       <TableCell className='text-end tabular-nums text-muted-foreground'>
                         v{t.version}
@@ -598,7 +598,7 @@ export function Templates() {
                           <Button
                             variant='ghost'
                             size='icon'
-                            onClick={() => abrirEdicao(t)}
+                            onClick={() => openEdit(t)}
                             title='Editar'
                           >
                             <Pencil className='size-4' />
@@ -606,7 +606,7 @@ export function Templates() {
                           <Button
                             variant='ghost'
                             size='icon'
-                            onClick={() => setARemover(t)}
+                            onClick={() => setToRemove(t)}
                             title='Arquivar'
                           >
                             <Trash2 className='size-4' />
@@ -626,19 +626,19 @@ export function Templates() {
       <TemplateEditor
         open={editorOpen}
         onOpenChange={setEditorOpen}
-        template={editando}
+        template={editing}
       />
 
       {/* Confirmar arquivamento */}
       <AlertDialog
-        open={aRemover !== null}
-        onOpenChange={(v) => !v && setARemover(null)}
+        open={toRemove !== null}
+        onOpenChange={(v) => !v && setToRemove(null)}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Arquivar template?</AlertDialogTitle>
             <AlertDialogDescription>
-              {aRemover ? `"${aRemover.nome}" ` : ''}será arquivado e deixará de
+              {toRemove ? `"${toRemove.name}" ` : ''}será arquivado e deixará de
               aparecer na lista. Esta ação não apaga o histórico.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -646,11 +646,11 @@ export function Templates() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() =>
-                aRemover && remover.mutate({ id: aRemover.id })
+                toRemove && remove.mutate({ id: toRemove.id })
               }
-              disabled={remover.isPending}
+              disabled={remove.isPending}
             >
-              {remover.isPending ? 'Arquivando…' : 'Arquivar'}
+              {remove.isPending ? 'Arquivando…' : 'Arquivar'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

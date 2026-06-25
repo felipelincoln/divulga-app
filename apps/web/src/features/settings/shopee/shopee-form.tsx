@@ -33,11 +33,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 // sem_acesso = ainda não configurado ou aguardando health-check;
 // ativa = health-check confirmou; invalida/revogada = falha. dot = cor do
 // indicador; label = rótulo PT-BR.
-const estadoInfo: Record<string, { label: string; dot: string }> = {
-  ativa: { label: 'Ativa', dot: 'bg-green-500' },
-  sem_acesso: { label: 'Sem acesso', dot: 'bg-muted-foreground' },
-  invalida: { label: 'Inválida', dot: 'bg-destructive' },
-  revogada: { label: 'Revogada', dot: 'bg-destructive' },
+const stateInfo: Record<string, { label: string; dot: string }> = {
+  active: { label: 'Ativa', dot: 'bg-green-500' },
+  no_access: { label: 'Sem acesso', dot: 'bg-muted-foreground' },
+  invalid: { label: 'Inválida', dot: 'bg-destructive' },
+  revoked: { label: 'Revogada', dot: 'bg-destructive' },
 }
 
 // Forma serializada (JSON) do output de `config.shopee.get`. O contrato real é
@@ -48,14 +48,14 @@ const estadoInfo: Record<string, { label: string; dot: string }> = {
 // que colapsa o useQuery para `() => never`. O `select` abaixo é identidade em
 // runtime; só reancora o TIPO no shape correto sem tocar no backend.
 type ShopeeStatus = {
-  estado: string
+  state: string
   appId: string | null
-  ultimaVerificacao: string | null
+  lastVerification: string | null
 }
 
-function EstadoBadge({ estado }: { estado: string }) {
-  const info = estadoInfo[estado] ?? {
-    label: estado,
+function StateBadge({ state }: { state: string }) {
+  const info = stateInfo[state] ?? {
+    label: state,
     dot: 'bg-muted-foreground',
   }
   return (
@@ -85,12 +85,12 @@ export function ShopeeForm() {
     })
   )
 
-  const invalidarShopee = () =>
+  const invalidateShopee = () =>
     queryClient.invalidateQueries({
       queryKey: trpc.config.shopee.get.queryKey(),
     })
 
-  const temChave = !!shopee && shopee.estado !== 'sem_acesso'
+  const hasKey = !!shopee && shopee.state !== 'no_access'
 
   // ── FORM (write-only) ─────────────────────────────────────────────────────
   const [appId, setAppId] = useState('')
@@ -101,10 +101,10 @@ export function ShopeeForm() {
     if (shopee?.appId) setAppId(shopee.appId)
   }, [shopee?.appId])
 
-  const salvar = useMutation(
+  const save = useMutation(
     trpc.config.shopee.put.mutationOptions({
       onSuccess: () => {
-        void invalidarShopee()
+        void invalidateShopee()
         setAppSecret('')
         toast.success('Chaves Shopee salvas. Use "Testar" para validar.')
       },
@@ -112,16 +112,16 @@ export function ShopeeForm() {
     })
   )
 
-  const testar = useMutation(
+  const test = useMutation(
     trpc.config.shopee.healthCheck.mutationOptions({
       onSuccess: (res) => {
-        void invalidarShopee()
-        const ok = res.estado === 'ativa'
+        void invalidateShopee()
+        const ok = res.state === 'active'
         if (ok) toast.success('Chaves Shopee validadas')
         else
           toast.warning(
             `Verificação concluída — estado: ${
-              estadoInfo[res.estado]?.label ?? res.estado
+              stateInfo[res.state]?.label ?? res.state
             }`
           )
       },
@@ -129,10 +129,10 @@ export function ShopeeForm() {
     })
   )
 
-  const excluir = useMutation(
+  const remove = useMutation(
     trpc.config.shopee.remove.mutationOptions({
       onSuccess: () => {
-        void invalidarShopee()
+        void invalidateShopee()
         setAppId('')
         setAppSecret('')
         toast.success('Chaves Shopee removidas')
@@ -141,13 +141,13 @@ export function ShopeeForm() {
     })
   )
 
-  const onSalvar = (e: React.FormEvent) => {
+  const onSave = (e: React.FormEvent) => {
     e.preventDefault()
     if (!appId.trim() || !appSecret.trim()) {
       toast.error('Informe o App ID e o App Secret')
       return
     }
-    salvar.mutate({ appId: appId.trim(), appSecret: appSecret.trim() })
+    save.mutate({ appId: appId.trim(), appSecret: appSecret.trim() })
   }
 
   return (
@@ -162,7 +162,7 @@ export function ShopeeForm() {
                 Credenciais Shopee
               </CardTitle>
               <CardDescription>
-                {temChave
+                {hasKey
                   ? 'Há um par de chaves salvo nesta conta.'
                   : 'Nenhuma chave configurada ainda.'}
               </CardDescription>
@@ -172,7 +172,7 @@ export function ShopeeForm() {
             ) : shopeeError ? (
               <Badge variant='destructive'>Erro</Badge>
             ) : (
-              <EstadoBadge estado={shopee?.estado ?? 'sem_acesso'} />
+              <StateBadge state={shopee?.state ?? 'no_access'} />
             )}
           </div>
         </CardHeader>
@@ -189,15 +189,15 @@ export function ShopeeForm() {
               Última verificação:{' '}
               {shopeeLoading ? (
                 '—'
-              ) : shopee?.ultimaVerificacao ? (
-                new Date(shopee.ultimaVerificacao).toLocaleString('pt-BR')
+              ) : shopee?.lastVerification ? (
+                new Date(shopee.lastVerification).toLocaleString('pt-BR')
               ) : (
                 'nunca'
               )}
             </p>
           )}
 
-          <form onSubmit={onSalvar} className='space-y-4'>
+          <form onSubmit={onSave} className='space-y-4'>
             <div className='space-y-2'>
               <Label htmlFor='shopee-app-id'>App ID</Label>
               <Input
@@ -217,7 +217,7 @@ export function ShopeeForm() {
                 value={appSecret}
                 onChange={(e) => setAppSecret(e.target.value)}
                 placeholder={
-                  temChave
+                  hasKey
                     ? '•••••••• (preencha para substituir)'
                     : 'Segredo do app'
                 }
@@ -230,8 +230,8 @@ export function ShopeeForm() {
             </div>
 
             <div className='flex flex-wrap items-center gap-2'>
-              <Button type='submit' disabled={salvar.isPending}>
-                {salvar.isPending && (
+              <Button type='submit' disabled={save.isPending}>
+                {save.isPending && (
                   <Loader2 className='size-4 animate-spin' />
                 )}
                 Salvar
@@ -240,10 +240,10 @@ export function ShopeeForm() {
               <Button
                 type='button'
                 variant='outline'
-                disabled={!temChave || testar.isPending}
-                onClick={() => testar.mutate()}
+                disabled={!hasKey || test.isPending}
+                onClick={() => test.mutate()}
               >
-                {testar.isPending ? (
+                {test.isPending ? (
                   <Loader2 className='size-4 animate-spin' />
                 ) : (
                   <Activity className='size-4' />
@@ -257,9 +257,9 @@ export function ShopeeForm() {
                     type='button'
                     variant='ghost'
                     className='text-destructive hover:text-destructive'
-                    disabled={!temChave || excluir.isPending}
+                    disabled={!hasKey || remove.isPending}
                   >
-                    {excluir.isPending ? (
+                    {remove.isPending ? (
                       <Loader2 className='size-4 animate-spin' />
                     ) : (
                       <Trash2 className='size-4' />
@@ -279,7 +279,7 @@ export function ShopeeForm() {
                     <AlertDialogCancel>Cancelar</AlertDialogCancel>
                     <AlertDialogAction
                       className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-                      onClick={() => excluir.mutate()}
+                      onClick={() => remove.mutate()}
                     >
                       Excluir
                     </AlertDialogAction>
@@ -294,17 +294,17 @@ export function ShopeeForm() {
       <Separator />
 
       {/* ── CARD: CONFIG DA CONTA (fuso / cooldown / janela) ──────────────── */}
-      <ContaConfigCard />
+      <AccountConfigCard />
     </div>
   )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONFIG DA CONTA (opcional na tela): fuso horário, cooldown e janela ativa.
-// config.get → { fusoHorario, cooldownDuracaoSeg, janelaAtivaPadrao?, ... }
+// config.get → { timezone, cooldownDurationSec, defaultActiveWindow?, ... }
 // config.update → PATCH dos mesmos campos.
 // ─────────────────────────────────────────────────────────────────────────────
-function ContaConfigCard() {
+function AccountConfigCard() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
@@ -312,22 +312,22 @@ function ContaConfigCard() {
     trpc.config.get.queryOptions()
   )
 
-  const [fuso, setFuso] = useState('')
+  const [timezone, setTimezone] = useState('')
   const [cooldown, setCooldown] = useState('')
-  const [janelaInicio, setJanelaInicio] = useState('')
-  const [janelaFim, setJanelaFim] = useState('')
+  const [windowStart, setWindowStart] = useState('')
+  const [windowEnd, setWindowEnd] = useState('')
 
   useEffect(() => {
     if (!data) return
-    setFuso(data.fusoHorario ?? '')
+    setTimezone(data.timezone ?? '')
     setCooldown(
-      data.cooldownDuracaoSeg != null ? String(data.cooldownDuracaoSeg) : ''
+      data.cooldownDurationSec != null ? String(data.cooldownDurationSec) : ''
     )
-    setJanelaInicio(data.janelaAtivaPadrao?.inicio ?? '')
-    setJanelaFim(data.janelaAtivaPadrao?.fim ?? '')
+    setWindowStart(data.defaultActiveWindow?.start ?? '')
+    setWindowEnd(data.defaultActiveWindow?.end ?? '')
   }, [data])
 
-  const salvar = useMutation(
+  const save = useMutation(
     trpc.config.update.mutationOptions({
       onSuccess: () => {
         void queryClient.invalidateQueries({
@@ -339,7 +339,7 @@ function ContaConfigCard() {
     })
   )
 
-  const onSalvar = (e: React.FormEvent) => {
+  const onSave = (e: React.FormEvent) => {
     e.preventDefault()
     const cd = cooldown.trim() === '' ? undefined : Number(cooldown)
     if (cd !== undefined && (!Number.isInteger(cd) || cd < 0)) {
@@ -347,14 +347,14 @@ function ContaConfigCard() {
       return
     }
     // janela só é enviada se ambos os campos HH:MM estiverem preenchidos.
-    const janela =
-      janelaInicio && janelaFim
-        ? { inicio: janelaInicio, fim: janelaFim }
+    const window =
+      windowStart && windowEnd
+        ? { start: windowStart, end: windowEnd }
         : undefined
-    salvar.mutate({
-      ...(fuso.trim() ? { fusoHorario: fuso.trim() } : {}),
-      ...(cd !== undefined ? { cooldownDuracaoSeg: cd } : {}),
-      ...(janela ? { janelaAtivaPadrao: janela } : {}),
+    save.mutate({
+      ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
+      ...(cd !== undefined ? { cooldownDurationSec: cd } : {}),
+      ...(window ? { defaultActiveWindow: window } : {}),
     })
   }
 
@@ -381,13 +381,13 @@ function ContaConfigCard() {
             <Skeleton className='h-9 w-full' />
           </div>
         ) : (
-          <form onSubmit={onSalvar} className='space-y-4'>
+          <form onSubmit={onSave} className='space-y-4'>
             <div className='space-y-2'>
-              <Label htmlFor='cfg-fuso'>Fuso horário</Label>
+              <Label htmlFor='cfg-timezone'>Fuso horário</Label>
               <Input
-                id='cfg-fuso'
-                value={fuso}
-                onChange={(e) => setFuso(e.target.value)}
+                id='cfg-timezone'
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
                 placeholder='America/Sao_Paulo'
                 autoComplete='off'
               />
@@ -411,15 +411,15 @@ function ContaConfigCard() {
                 <Input
                   aria-label='Início da janela'
                   type='time'
-                  value={janelaInicio}
-                  onChange={(e) => setJanelaInicio(e.target.value)}
+                  value={windowStart}
+                  onChange={(e) => setWindowStart(e.target.value)}
                 />
                 <span className='text-muted-foreground'>até</span>
                 <Input
                   aria-label='Fim da janela'
                   type='time'
-                  value={janelaFim}
-                  onChange={(e) => setJanelaFim(e.target.value)}
+                  value={windowEnd}
+                  onChange={(e) => setWindowEnd(e.target.value)}
                 />
               </div>
               {/* WIRE: o backend guarda a janela em HORAS inteiras
@@ -430,8 +430,8 @@ function ContaConfigCard() {
               </p>
             </div>
 
-            <Button type='submit' disabled={salvar.isPending}>
-              {salvar.isPending && <Loader2 className='size-4 animate-spin' />}
+            <Button type='submit' disabled={save.isPending}>
+              {save.isPending && <Loader2 className='size-4 animate-spin' />}
               Salvar configurações
             </Button>
           </form>

@@ -46,19 +46,19 @@ import { Search } from '@/components/search'
 // ativo | desabilitado | arquivado. A lista esconde arquivados por padrão; o
 // filtro explícito sobrepõe (grupos.list aceita { estado }).
 const estadoInfo: Record<string, { label: string; dot: string }> = {
-  ativo: { label: 'Ativo', dot: 'bg-green-500' },
-  desabilitado: { label: 'Desabilitado', dot: 'bg-amber-500' },
-  arquivado: { label: 'Arquivado', dot: 'bg-muted-foreground' },
+  active: { label: 'Ativo', dot: 'bg-green-500' },
+  disabled: { label: 'Desabilitado', dot: 'bg-amber-500' },
+  archived: { label: 'Arquivado', dot: 'bg-muted-foreground' },
 }
 
 // ── MEMBERSHIP (GrupoMembership — dirigido pelo discovery) ───────────────────
 const membershipInfo: Record<string, { label: string; dot: string }> = {
-  descoberto: { label: 'Descoberto', dot: 'bg-sky-500' },
-  ativo: { label: 'Ativo', dot: 'bg-green-500' },
-  saiu: { label: 'Saiu', dot: 'bg-red-500' },
-  cheio: { label: 'Cheio', dot: 'bg-amber-500' },
-  curado: { label: 'Curado', dot: 'bg-violet-500' },
-  inelegivel: { label: 'Inelegível', dot: 'bg-muted-foreground' },
+  discovered: { label: 'Descoberto', dot: 'bg-sky-500' },
+  active: { label: 'Ativo', dot: 'bg-green-500' },
+  left: { label: 'Saiu', dot: 'bg-red-500' },
+  full: { label: 'Cheio', dot: 'bg-amber-500' },
+  curated: { label: 'Curado', dot: 'bg-violet-500' },
+  ineligible: { label: 'Inelegível', dot: 'bg-muted-foreground' },
 }
 
 function DotBadge({
@@ -77,9 +77,9 @@ function DotBadge({
   )
 }
 
-const ESTADO_FILTROS = ['ativo', 'desabilitado', 'arquivado'] as const
+const STATE_FILTERS = ['active', 'disabled', 'archived'] as const
 
-export function Grupos() {
+export function Groups() {
   // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
   // grupos.list → { items, nextCursor }. items = Grupo[] (linhas cruas do
   // schema): id, jid, subject, membership, estado, chipPreferidoId, habilitado.
@@ -87,38 +87,38 @@ export function Grupos() {
   const queryClient = useQueryClient()
 
   // 'todos' = sem filtro (router esconde arquivados por padrão).
-  const [estado, setEstado] = useState<string>('todos')
+  const [state, setState] = useState<string>('todos')
 
-  const listInput = estado === 'todos' ? {} : { estado: estado as any }
+  const listInput = state === 'todos' ? {} : { state: state as any }
 
   const { data, isLoading, isError, error } = useQuery(
-    trpc.grupos.list.queryOptions(listInput)
+    trpc.groups.list.queryOptions(listInput)
   )
   const items = data?.items ?? []
 
   // Revalida a lista após qualquer ação (estado/membership podem mudar e sair
-  // do filtro atual). Invalida TODA a família grupos.list p/ simplicidade.
+  // do filtro atual). Invalida TODA a família groups.list p/ simplicidade.
   const invalidate = () =>
     queryClient.invalidateQueries({
-      queryKey: trpc.grupos.list.queryKey(),
+      queryKey: trpc.groups.list.queryKey(),
     })
 
-  const marcarCurado = useMutation(
-    trpc.grupos.marcarCurado.mutationOptions({ onSuccess: invalidate })
+  const markCurated = useMutation(
+    trpc.groups.markCurated.mutationOptions({ onSuccess: invalidate })
   )
-  const arquivar = useMutation(
-    trpc.grupos.arquivar.mutationOptions({ onSuccess: invalidate })
+  const archive = useMutation(
+    trpc.groups.archive.mutationOptions({ onSuccess: invalidate })
   )
   const enable = useMutation(
-    trpc.grupos.enable.mutationOptions({ onSuccess: invalidate })
+    trpc.groups.enable.mutationOptions({ onSuccess: invalidate })
   )
   const disable = useMutation(
-    trpc.grupos.disable.mutationOptions({ onSuccess: invalidate })
+    trpc.groups.disable.mutationOptions({ onSuccess: invalidate })
   )
   // Botão "Atualizar": re-fetch grupos+membros (pega grupo novo, atualiza
   // contagem, reapa grupo que o chip deixou).
-  const ressincronizar = useMutation(
-    trpc.grupos.ressincronizar.mutationOptions({
+  const resync = useMutation(
+    trpc.groups.resync.mutationOptions({
       onSuccess: (r) => {
         invalidate()
         if (r.chips === 0) {
@@ -126,7 +126,7 @@ export function Grupos() {
           return
         }
         toast.success(
-          `Sincronizado: ${r.grupos} grupo(s) em ${r.chips} chip(s)` +
+          `Sincronizado: ${r.groups} grupo(s) em ${r.chips} chip(s)` +
             (r.reaped > 0 ? ` · ${r.reaped} removido(s)` : '')
         )
       },
@@ -135,8 +135,8 @@ export function Grupos() {
   )
 
   const anyPending =
-    marcarCurado.isPending ||
-    arquivar.isPending ||
+    markCurated.isPending ||
+    archive.isPending ||
     enable.isPending ||
     disable.isPending
 
@@ -161,25 +161,25 @@ export function Grupos() {
             <Button
               variant='outline'
               size='sm'
-              onClick={() => ressincronizar.mutate()}
-              disabled={ressincronizar.isPending}
+              onClick={() => resync.mutate()}
+              disabled={resync.isPending}
             >
               <RefreshCw
                 className={cn(
                   'size-4',
-                  ressincronizar.isPending && 'animate-spin'
+                  resync.isPending && 'animate-spin'
                 )}
               />
               Atualizar
             </Button>
             {/* ── FILTRO POR ESTADO ─────────────────────────────────────────── */}
-            <Select value={estado} onValueChange={setEstado}>
+            <Select value={state} onValueChange={setState}>
               <SelectTrigger className='w-44'>
                 <SelectValue placeholder='Estado' />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value='todos'>Todos (ativos)</SelectItem>
-                {ESTADO_FILTROS.map((e) => (
+                {STATE_FILTERS.map((e) => (
                   <SelectItem key={e} value={e}>
                     {estadoInfo[e]?.label ?? e}
                   </SelectItem>
@@ -242,12 +242,12 @@ export function Grupos() {
                         <Users2 className='size-8 text-muted-foreground' />
                         <div>
                           <p className='text-sm font-medium'>
-                            {estado === 'todos'
+                            {state === 'todos'
                               ? 'Nenhum grupo descoberto ainda'
                               : 'Nenhum grupo neste estado'}
                           </p>
                           <p className='max-w-sm text-xs text-muted-foreground'>
-                            {estado === 'todos'
+                            {state === 'todos'
                               ? 'Conecte um chip e rode o discovery para reconciliar os grupos participantes.'
                               : 'Ajuste o filtro de estado para ver outros grupos.'}
                           </p>
@@ -266,7 +266,7 @@ export function Grupos() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <DotBadge info={estadoInfo[g.estado]} raw={g.estado} />
+                        <DotBadge info={estadoInfo[g.state]} raw={g.state} />
                       </TableCell>
                       <TableCell>
                         <DotBadge
@@ -279,7 +279,7 @@ export function Grupos() {
                             nome do chip (sem include). Quando o router expor o
                             chip (ou um chips.list p/ resolver id→nome), trocar
                             por <Badge> com o apelido do chip. */}
-                        {g.chipPreferidoId ? 'Definido' : '—'}
+                        {g.preferredChipId ? 'Definido' : '—'}
                       </TableCell>
                       <TableCell className='text-end'>
                         <DropdownMenu>
@@ -295,15 +295,15 @@ export function Grupos() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end'>
                             <DropdownMenuItem
-                              disabled={g.membership === 'curado'}
+                              disabled={g.membership === 'curated'}
                               onClick={() =>
-                                marcarCurado.mutate({ id: g.id })
+                                markCurated.mutate({ id: g.id })
                               }
                             >
                               <CheckCircle2 className='size-4' />
                               Marcar curado
                             </DropdownMenuItem>
-                            {g.estado === 'desabilitado' ? (
+                            {g.state === 'disabled' ? (
                               <DropdownMenuItem
                                 onClick={() => enable.mutate({ id: g.id })}
                               >
@@ -312,7 +312,7 @@ export function Grupos() {
                               </DropdownMenuItem>
                             ) : (
                               <DropdownMenuItem
-                                disabled={g.estado === 'arquivado'}
+                                disabled={g.state === 'archived'}
                                 onClick={() => disable.mutate({ id: g.id })}
                               >
                                 <PowerOff className='size-4' />
@@ -322,8 +322,8 @@ export function Grupos() {
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant='destructive'
-                              disabled={g.estado === 'arquivado'}
-                              onClick={() => arquivar.mutate({ id: g.id })}
+                              disabled={g.state === 'archived'}
+                              onClick={() => archive.mutate({ id: g.id })}
                             >
                               <Archive className='size-4' />
                               Arquivar

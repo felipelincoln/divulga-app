@@ -17,40 +17,40 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { criarClienteComChave } from './idempotency-client'
+import { createClientWithKey } from './idempotency-client'
 
 // FORÇAR ENVIO — override explícito e auditado, por LINK (controles.md). Fura o
 // cooldown/dedup da campanha p/ um link específico, opcionalmente restrito a um
 // subconjunto de grupos. É efeitoExternoProcedure: precisa de Idempotency-Key
 // (a ação de forçar). Double-click na mesma chave = mesmo forçado_seq (no-op).
-export function ForcarDialog({ campanhaId }: { campanhaId: string }) {
+export function ForceDialog({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
   const [open, setOpen] = useState(false)
   const [link, setLink] = useState('')
-  const [gruposIds, setGruposIds] = useState<string[]>([])
+  const [groupIds, setGroupIds] = useState<string[]>([])
 
-  const gruposQuery = useQuery(trpc.grupos.list.queryOptions({}))
-  const grupos = gruposQuery.data?.items ?? []
+  const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
+  const groups = groupsQuery.data?.items ?? []
 
   function reset() {
     setLink('')
-    setGruposIds([])
+    setGroupIds([])
   }
 
-  const forcar = useMutation({
+  const force = useMutation({
     mutationFn: async (vars: {
       link: string
-      gruposIds?: string[]
+      groupIds?: string[]
     }) => {
       // chave nova por clique de Forçar (auditoria distinta por ação).
-      const client = criarClienteComChave(crypto.randomUUID())
-      return client.campanhas.forcar.mutate({
-        id: campanhaId,
+      const client = createClientWithKey(crypto.randomUUID())
+      return client.campaigns.force.mutate({
+        id: campaignId,
         link: vars.link,
-        ...(vars.gruposIds && vars.gruposIds.length > 0
-          ? { gruposIds: vars.gruposIds }
+        ...(vars.groupIds && vars.groupIds.length > 0
+          ? { groupIds: vars.groupIds }
           : {}),
       })
     },
@@ -59,7 +59,7 @@ export function ForcarDialog({ campanhaId }: { campanhaId: string }) {
         description: 'O link foi forçado, furando cooldown/dedup.',
       })
       void queryClient.invalidateQueries({
-        queryKey: trpc.campanhas.log.queryKey({ id: campanhaId }),
+        queryKey: trpc.campaigns.log.queryKey({ id: campaignId }),
       })
       setOpen(false)
       reset()
@@ -71,13 +71,13 @@ export function ForcarDialog({ campanhaId }: { campanhaId: string }) {
     },
   })
 
-  function toggleGrupo(id: string, checked: boolean) {
-    setGruposIds((prev) =>
+  function toggleGroup(id: string, checked: boolean) {
+    setGroupIds((prev) =>
       checked ? [...prev, id] : prev.filter((g) => g !== id)
     )
   }
 
-  const podeForcar = link.trim().length > 0 && !forcar.isPending
+  const canForce = link.trim().length > 0 && !force.isPending
 
   return (
     <Dialog
@@ -116,23 +116,23 @@ export function ForcarDialog({ campanhaId }: { campanhaId: string }) {
           <div className='space-y-2'>
             <Label>Grupos (opcional — vazio = todos os alvos)</Label>
             <div className='max-h-44 space-y-1 overflow-y-auto rounded-md border p-2'>
-              {gruposQuery.isLoading ? (
+              {groupsQuery.isLoading ? (
                 Array.from({ length: 3 }).map((_, i) => (
                   <Skeleton key={i} className='h-6 w-full' />
                 ))
-              ) : grupos.length === 0 ? (
+              ) : groups.length === 0 ? (
                 <p className='px-1 py-2 text-xs text-muted-foreground'>
                   Nenhum grupo disponível.
                 </p>
               ) : (
-                grupos.map((g) => (
+                groups.map((g) => (
                   <label
                     key={g.id}
                     className='flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-accent'
                   >
                     <Checkbox
-                      checked={gruposIds.includes(g.id)}
-                      onCheckedChange={(v) => toggleGrupo(g.id, v === true)}
+                      checked={groupIds.includes(g.id)}
+                      onCheckedChange={(v) => toggleGroup(g.id, v === true)}
                     />
                     <span className='truncate text-sm'>
                       {g.subject ?? g.jid}
@@ -146,13 +146,13 @@ export function ForcarDialog({ campanhaId }: { campanhaId: string }) {
 
         <DialogFooter>
           <Button
-            disabled={!podeForcar}
+            disabled={!canForce}
             onClick={() =>
-              forcar.mutate({ link: link.trim(), gruposIds })
+              force.mutate({ link: link.trim(), groupIds })
             }
           >
-            {forcar.isPending ? <Loader2 className='animate-spin' /> : <Zap />}
-            {forcar.isPending ? 'Forçando…' : 'Forçar envio'}
+            {force.isPending ? <Loader2 className='animate-spin' /> : <Zap />}
+            {force.isPending ? 'Forçando…' : 'Forçar envio'}
           </Button>
         </DialogFooter>
       </DialogContent>

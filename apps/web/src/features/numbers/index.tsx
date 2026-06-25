@@ -52,35 +52,35 @@ import { Search } from '@/components/search'
 // | aberto | deslogado | estacionado. Mapeamos os 5 -> rótulo PT-BR + cor do dot.
 // Para o card mostramos a sessão como status principal (é o que o operador age).
 // ─────────────────────────────────────────────────────────────────────────────
-const sessaoInfo: Record<string, { label: string; dot: string }> = {
-  aberto: { label: 'Conectado', dot: 'bg-green-500' },
-  qr_pendente: { label: 'Aguardando QR', dot: 'bg-amber-500' },
-  estacionado: { label: 'Estacionado', dot: 'bg-amber-500' },
-  desconectado: { label: 'Desconectado', dot: 'bg-muted-foreground' },
-  deslogado: { label: 'Deslogado', dot: 'bg-red-500' },
+const sessionInfo: Record<string, { label: string; dot: string }> = {
+  open: { label: 'Conectado', dot: 'bg-green-500' },
+  qr_pending: { label: 'Aguardando QR', dot: 'bg-amber-500' },
+  parked: { label: 'Estacionado', dot: 'bg-amber-500' },
+  disconnected: { label: 'Desconectado', dot: 'bg-muted-foreground' },
+  logged_out: { label: 'Deslogado', dot: 'bg-red-500' },
 }
 
 // Estado de VIDA do chip (EstadoCiclo): ativo | desabilitado | arquivado.
 // A lista nunca traz "arquivado" (filtrado no router).
-function vidaLabel(estado: string) {
-  return estado === 'desabilitado' ? 'Desabilitado' : 'Ativo'
+function lifeLabel(state: string) {
+  return state === 'disabled' ? 'Desabilitado' : 'Ativo'
 }
 
 type Chip = {
   id: string
   label: string
-  telefone: string | null
-  estado: string
-  estadoSessao: string
-  estadoRampa: string
-  limiteDiario: number
-  limiteEfetivoHoje: number
+  phone: string | null
+  state: string
+  sessionState: string
+  rampState: string
+  dailyLimit: number
+  effectiveLimitToday: number
 }
 
-function SessaoBadge({ chip }: { chip: Chip }) {
+function SessionBadge({ chip }: { chip: Chip }) {
   const info =
-    sessaoInfo[chip.estadoSessao] ?? {
-      label: chip.estadoSessao,
+    sessionInfo[chip.sessionState] ?? {
+      label: chip.sessionState,
       dot: 'bg-muted-foreground',
     }
   return (
@@ -106,23 +106,23 @@ function SessaoBadge({ chip }: { chip: Chip }) {
 //   openEventoSchema   = { telefone: string } → sessão abriu
 //   loggedOutEvento    = { classe, … }        → terminal (pede QR novo)
 // ─────────────────────────────────────────────────────────────────────────────
-type EstadoSessaoStream =
-  | { fase: 'conectando' }
-  | { fase: 'qr'; qr: string }
-  | { fase: 'aberto'; telefone: string | null }
-  | { fase: 'deslogado'; motivo?: string }
-  | { fase: 'erro' }
+type SessionStreamState =
+  | { phase: 'connecting' }
+  | { phase: 'qr'; qr: string }
+  | { phase: 'open'; phone: string | null }
+  | { phase: 'logged_out'; reason?: string }
+  | { phase: 'error' }
 
-function useChipSessionStream(chipId: string | null): EstadoSessaoStream {
-  const [estado, setEstado] = useState<EstadoSessaoStream>({
-    fase: 'conectando',
+function useChipSessionStream(chipId: string | null): SessionStreamState {
+  const [state, setState] = useState<SessionStreamState>({
+    phase: 'connecting',
   })
   // mantém o último estado entre renders sem reabrir o stream.
   const esRef = useRef<EventSource | null>(null)
 
   useEffect(() => {
     if (!chipId) return
-    setEstado({ fase: 'conectando' })
+    setState({ phase: 'connecting' })
 
     // caminho RELATIVO: o proxy do Vite encaminha p/ a API (evita CORS).
     const es = new EventSource(`/stream/chips/${chipId}/session`)
@@ -131,7 +131,7 @@ function useChipSessionStream(chipId: string | null): EstadoSessaoStream {
     es.addEventListener('qr', (ev) => {
       try {
         const { qr } = JSON.parse((ev as MessageEvent).data) as { qr: string }
-        setEstado({ fase: 'qr', qr })
+        setState({ phase: 'qr', qr })
       } catch {
         /* payload malformado: ignora, mantém estado atual */
       }
@@ -141,31 +141,31 @@ function useChipSessionStream(chipId: string | null): EstadoSessaoStream {
       // OBS: `open` aqui é o EVENTO DE DOMÍNIO (sessão abriu), nomeado pelo
       // backend — não confundir com EventSource.onopen (handshake do transporte).
       try {
-        const { telefone } = JSON.parse((ev as MessageEvent).data) as {
-          telefone: string
+        const { phone } = JSON.parse((ev as MessageEvent).data) as {
+          phone: string
         }
-        setEstado({ fase: 'aberto', telefone: telefone ?? null })
+        setState({ phase: 'open', phone: phone ?? null })
       } catch {
-        setEstado({ fase: 'aberto', telefone: null })
+        setState({ phase: 'open', phone: null })
       }
     })
 
     es.addEventListener('logged_out', (ev) => {
       try {
-        const { motivo } = JSON.parse((ev as MessageEvent).data) as {
-          motivo?: string
+        const { reason } = JSON.parse((ev as MessageEvent).data) as {
+          reason?: string
         }
-        setEstado({ fase: 'deslogado', motivo })
+        setState({ phase: 'logged_out', reason })
       } catch {
-        setEstado({ fase: 'deslogado' })
+        setState({ phase: 'logged_out' })
       }
     })
 
     // erro de transporte (rede/proxy). O browser reconecta sozinho; só
     // sinalizamos visualmente se ainda não temos QR/aberto.
     es.onerror = () => {
-      setEstado((prev) =>
-        prev.fase === 'qr' || prev.fase === 'aberto' ? prev : { fase: 'erro' }
+      setState((prev) =>
+        prev.phase === 'qr' || prev.phase === 'open' ? prev : { phase: 'error' }
       )
     }
 
@@ -175,45 +175,45 @@ function useChipSessionStream(chipId: string | null): EstadoSessaoStream {
     }
   }, [chipId])
 
-  return estado
+  return state
 }
 
 // Conteúdo do QR no Dialog — reage ao estado do stream. Compartilhado pelo
 // fluxo "Conectar número" (cria + conecta) e pela ação "Conectar" do card.
-function QrConteudo({
+function QrContent({
   chipId,
-  onAberto,
+  onOpen,
 }: {
   chipId: string | null
-  onAberto: () => void
+  onOpen: () => void
 }) {
-  const sessao = useChipSessionStream(chipId)
+  const session = useChipSessionStream(chipId)
 
   // ao abrir a sessão, avisa o pai (invalida lista + fecha em seguida).
   useEffect(() => {
-    if (sessao.fase === 'aberto') onAberto()
+    if (session.phase === 'open') onOpen()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessao.fase])
+  }, [session.phase])
 
-  if (sessao.fase === 'aberto') {
+  if (session.phase === 'open') {
     return (
       <div className='flex flex-col items-center justify-center gap-3 py-6'>
         <CheckCircle2 className='size-12 text-green-500' />
         <p className='text-sm font-medium'>Número conectado</p>
-        {sessao.telefone ? (
-          <p className='text-xs text-muted-foreground'>{sessao.telefone}</p>
+        {session.phone ? (
+          <p className='text-xs text-muted-foreground'>{session.phone}</p>
         ) : null}
       </div>
     )
   }
 
-  if (sessao.fase === 'deslogado') {
+  if (session.phase === 'logged_out') {
     return (
       <div className='flex flex-col items-center justify-center gap-3 py-6'>
         <AlertCircle className='size-10 text-destructive' />
         <p className='text-sm font-medium'>Sessão encerrada</p>
         <p className='max-w-xs text-center text-xs text-muted-foreground'>
-          {sessao.motivo ?? 'O número foi deslogado. Tente conectar de novo.'}
+          {session.reason ?? 'O número foi deslogado. Tente conectar de novo.'}
         </p>
       </div>
     )
@@ -221,10 +221,10 @@ function QrConteudo({
 
   return (
     <div className='flex flex-col items-center justify-center gap-3 py-6'>
-      {sessao.fase === 'qr' ? (
+      {session.phase === 'qr' ? (
         // QR REAL: string crua do evento `qr` → SVG (alto contraste p/ leitura).
         <div className='rounded-md bg-white p-3'>
-          <QRCodeSVG value={sessao.qr} size={192} level='M' />
+          <QRCodeSVG value={session.qr} size={192} level='M' />
         </div>
       ) : (
         <div className='flex size-48 items-center justify-center rounded-md border border-dashed'>
@@ -233,9 +233,9 @@ function QrConteudo({
       )}
       <div className='flex items-center gap-2 text-sm text-muted-foreground'>
         <Loader2 className='size-4 animate-spin' />
-        {sessao.fase === 'qr'
+        {session.phase === 'qr'
           ? 'Escaneie o QR Code…'
-          : sessao.fase === 'erro'
+          : session.phase === 'error'
             ? 'Reconectando ao servidor…'
             : 'Aguardando QR Code…'}
       </div>
@@ -243,7 +243,7 @@ function QrConteudo({
   )
 }
 
-export function Numeros() {
+export function Numbers() {
   // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
   // useTRPC() devolve proxies tipados pelo AppRouter. A lista bate em
   // /trpc/chips.list e devolve { items: Chip[] }. As ações são mutations que,
@@ -256,23 +256,23 @@ export function Numeros() {
   )
   const items = (data?.items ?? []) as Chip[]
 
-  const invalidarLista = () =>
+  const invalidateList = () =>
     queryClient.invalidateQueries({
       queryKey: trpc.chips.list.queryKey(),
     })
 
   // chip cuja SESSÃO está em pareamento (assina o stream + pinta o QR). Pode vir
   // do fluxo "Conectar número" (chip recém-criado) ou da ação "Conectar" do card.
-  const [conectandoId, setConectandoId] = useState<string | null>(null)
+  const [connectingId, setConnectingId] = useState<string | null>(null)
 
   // Dialog de CRIAÇÃO ("Conectar número"): cria o slot e dispara o connect.
-  const [criarOpen, setCriarOpen] = useState(false)
-  const [novoLabel, setNovoLabel] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newLabel, setNewLabel] = useState('')
 
   const enable = useMutation(
     trpc.chips.enable.mutationOptions({
       onSuccess: () => {
-        void invalidarLista()
+        void invalidateList()
         toast.success('Número ativado')
       },
       onError: (e) => toast.error(e.message),
@@ -282,7 +282,7 @@ export function Numeros() {
   const disable = useMutation(
     trpc.chips.disable.mutationOptions({
       onSuccess: () => {
-        void invalidarLista()
+        void invalidateList()
         toast.success('Número desabilitado')
       },
       onError: (e) => toast.error(e.message),
@@ -292,8 +292,8 @@ export function Numeros() {
   const connect = useMutation(
     trpc.chips.connect.mutationOptions({
       onSuccess: (res) => {
-        void invalidarLista()
-        setConectandoId(res.chipId)
+        void invalidateList()
+        setConnectingId(res.chipId)
       },
       onError: (e) => toast.error(e.message),
     })
@@ -304,9 +304,9 @@ export function Numeros() {
   const create = useMutation(
     trpc.chips.create.mutationOptions({
       onSuccess: (chip) => {
-        void invalidarLista()
-        setCriarOpen(false)
-        setNovoLabel('')
+        void invalidateList()
+        setCreateOpen(false)
+        setNewLabel('')
         connect.mutate({ id: chip.id })
       },
       onError: (e) => toast.error(e.message),
@@ -316,27 +316,27 @@ export function Numeros() {
   const logout = useMutation(
     trpc.chips.logout.mutationOptions({
       onSuccess: () => {
-        void invalidarLista()
+        void invalidateList()
         toast.success('Número desconectado')
       },
       onError: (e) => toast.error(e.message),
     })
   )
 
-  const chipConectando = items.find((c) => c.id === conectandoId) ?? null
-  const criando = create.isPending || connect.isPending
+  const connectingChip = items.find((c) => c.id === connectingId) ?? null
+  const creating = create.isPending || connect.isPending
 
-  function submitCriar() {
-    const label = novoLabel.trim()
+  function submitCreate() {
+    const label = newLabel.trim()
     if (!label) return
     create.mutate({ label })
   }
 
   // QR aberto com sucesso: refaz a lista e fecha o Dialog logo em seguida.
-  function aoAbrirSessao() {
-    void invalidarLista()
+  function onSessionOpen() {
+    void invalidateList()
     toast.success('Número conectado')
-    setTimeout(() => setConectandoId(null), 1200)
+    setTimeout(() => setConnectingId(null), 1200)
   }
 
   return (
@@ -351,7 +351,7 @@ export function Numeros() {
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Números</h1>
           {items.length > 0 ? (
-            <Button onClick={() => setCriarOpen(true)}>
+            <Button onClick={() => setCreateOpen(true)}>
               <Plus />
               Conectar número
             </Button>
@@ -401,7 +401,7 @@ export function Numeros() {
                 Conecte seu primeiro número para começar a disparar.
               </p>
             </div>
-            <Button onClick={() => setCriarOpen(true)}>
+            <Button onClick={() => setCreateOpen(true)}>
               <Plus />
               Conectar número
             </Button>
@@ -410,10 +410,10 @@ export function Numeros() {
           // ── DADOS REAIS (grid de cards) ───────────────────────────────────
           <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
             {items.map((chip) => {
-              const conectado = chip.estadoSessao === 'aberto'
-              const desabilitado = chip.estado === 'desabilitado'
+              const connected = chip.sessionState === 'open'
+              const disabled = chip.state === 'disabled'
               return (
-                <Card key={chip.id} className={cn(desabilitado && 'opacity-60')}>
+                <Card key={chip.id} className={cn(disabled && 'opacity-60')}>
                   <CardHeader className='flex flex-row items-center justify-between space-y-0'>
                     <div className='flex items-center gap-3'>
                       <Avatar>
@@ -426,17 +426,17 @@ export function Numeros() {
                           {chip.label}
                         </CardTitle>
                         <p className='text-xs text-muted-foreground'>
-                          {chip.telefone ?? 'Sem número'}
+                          {chip.phone ?? 'Sem número'}
                         </p>
                       </div>
                     </div>
-                    <SessaoBadge chip={chip} />
+                    <SessionBadge chip={chip} />
                   </CardHeader>
 
                   <CardContent className='space-y-3'>
                     <div className='flex items-center gap-2 text-sm text-muted-foreground'>
-                      <span>{vidaLabel(chip.estado)}</span>
-                      {chip.estadoRampa === 'aquecendo' && (
+                      <span>{lifeLabel(chip.state)}</span>
+                      {chip.rampState === 'warming' && (
                         <Badge variant='outline' className='text-amber-600'>
                           Aquecendo
                         </Badge>
@@ -452,7 +452,7 @@ export function Numeros() {
                         Limite do dia
                       </span>
                       <span className='text-lg font-semibold tabular-nums'>
-                        {chip.limiteEfetivoHoje}
+                        {chip.effectiveLimitToday}
                         <span className='ms-1 text-xs font-normal text-muted-foreground'>
                           envios
                         </span>
@@ -466,7 +466,7 @@ export function Numeros() {
                       </span>
 
                       <div className='flex items-center gap-1'>
-                        {!conectado && (
+                        {!connected && (
                           <Button
                             size='sm'
                             variant='outline'
@@ -493,7 +493,7 @@ export function Numeros() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align='end'>
-                            {desabilitado ? (
+                            {disabled ? (
                               <DropdownMenuItem
                                 onClick={() => enable.mutate({ id: chip.id })}
                               >
@@ -511,7 +511,7 @@ export function Numeros() {
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               variant='destructive'
-                              disabled={chip.estadoSessao === 'deslogado'}
+                              disabled={chip.sessionState === 'logged_out'}
                               onClick={() => logout.mutate({ id: chip.id })}
                             >
                               <LogOut />
@@ -533,11 +533,11 @@ export function Numeros() {
           Passo 1: nomeia o número e cria o slot (chips.create). No sucesso,
           dispara chips.connect e abre o Dialog de QR (conectandoId). */}
       <Dialog
-        open={criarOpen}
+        open={createOpen}
         onOpenChange={(o) => {
-          if (criando) return // não fecha no meio da criação.
-          setCriarOpen(o)
-          if (!o) setNovoLabel('')
+          if (creating) return // não fecha no meio da criação.
+          setCreateOpen(o)
+          if (!o) setNewLabel('')
         }}
       >
         <DialogContent>
@@ -553,10 +553,10 @@ export function Numeros() {
             <Label htmlFor='novo-chip-label'>Nome</Label>
             <Input
               id='novo-chip-label'
-              value={novoLabel}
-              onChange={(e) => setNovoLabel(e.target.value)}
+              value={newLabel}
+              onChange={(e) => setNewLabel(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') submitCriar()
+                if (e.key === 'Enter') submitCreate()
               }}
               placeholder='Ex.: Número principal'
               autoFocus
@@ -566,14 +566,14 @@ export function Numeros() {
           <DialogFooter>
             <Button
               variant='outline'
-              onClick={() => setCriarOpen(false)}
-              disabled={criando}
+              onClick={() => setCreateOpen(false)}
+              disabled={creating}
             >
               Cancelar
             </Button>
-            <Button disabled={!novoLabel.trim() || criando} onClick={submitCriar}>
-              {criando ? <Loader2 className='animate-spin' /> : null}
-              {criando ? 'Conectando…' : 'Conectar'}
+            <Button disabled={!newLabel.trim() || creating} onClick={submitCreate}>
+              {creating ? <Loader2 className='animate-spin' /> : null}
+              {creating ? 'Conectando…' : 'Conectar'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -584,22 +584,22 @@ export function Numeros() {
           quando chega `qr`; ao chegar `open`, mostra "conectado", invalida a
           lista e fecha. Aberto quando há um chip em pareamento (conectandoId). */}
       <Dialog
-        open={conectandoId !== null}
-        onOpenChange={(o) => !o && setConectandoId(null)}
+        open={connectingId !== null}
+        onOpenChange={(o) => !o && setConnectingId(null)}
       >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Conectar número</DialogTitle>
             <DialogDescription>
               Abra o WhatsApp no celular, vá em Aparelhos conectados e escaneie
-              o QR Code para parear {chipConectando?.label ?? 'o número'}.
+              o QR Code para parear {connectingChip?.label ?? 'o número'}.
             </DialogDescription>
           </DialogHeader>
 
-          <QrConteudo chipId={conectandoId} onAberto={aoAbrirSessao} />
+          <QrContent chipId={connectingId} onOpen={onSessionOpen} />
 
           <DialogFooter>
-            <Button variant='outline' onClick={() => setConectandoId(null)}>
+            <Button variant='outline' onClick={() => setConnectingId(null)}>
               Fechar
             </Button>
           </DialogFooter>
