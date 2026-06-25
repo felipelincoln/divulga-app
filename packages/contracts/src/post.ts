@@ -19,7 +19,7 @@ export type PostPreview = z.infer<typeof postPreviewSchema>;
 
 // Attached media (quick blast with media, or card=media). Opaque ref + type.
 export const postMediaSchema = z.object({
-  type: z.enum(["imagem", "video", "document"]),
+  type: z.enum(["image", "video", "document"]),
   ref: z.string(), // opaque URL/storage-ref/handle — no I/O here
   mimetype: z.string().optional(),
   caption: z.string().optional(),

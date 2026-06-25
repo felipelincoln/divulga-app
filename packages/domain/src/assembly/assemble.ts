@@ -133,7 +133,7 @@ export function buildPost(
       type: "media",
       text,
       ...(product.safeImage
-        ? { media: { type: "imagem" as const, ref: product.safeImage, caption: text } }
+        ? { media: { type: "image" as const, ref: product.safeImage, caption: text } }
         : {}),
     };
   } else {

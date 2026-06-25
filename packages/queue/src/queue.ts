@@ -165,7 +165,7 @@ class QueueImpl implements Queue {
       async (tx) => {
         // Target universe (to separate cancelled from ignored).
         const where: Prisma.JobWhereInput =
-          target.type === "id_pedido"
+          target.type === "job_id"
             ? { jobId: target.job_id }
             : { batchId: target.batch_id };
 

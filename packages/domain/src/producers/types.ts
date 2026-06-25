@@ -133,7 +133,7 @@ export interface QuickBlastInput {
   message: string;
   /** optional (image/video/doc). */
   media?: {
-    type: "imagem" | "video" | "document";
+    type: "image" | "video" | "document";
     ref: string;
     mimetype?: string;
     caption?: string;

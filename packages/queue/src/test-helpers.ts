@@ -59,7 +59,7 @@ export function newJob(
   const jobId = over.job_id ?? randomUUID();
   const batch = over.batch_id ?? randomUUID();
   return {
-    job_id: jobId as Job["id_pedido"],
+    job_id: jobId as Job["job_id"],
     account_id: ACCOUNT,
     group_id: group,
     source: { type: "quick_blast", blast_id: batch as never },

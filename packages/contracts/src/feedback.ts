@@ -103,7 +103,7 @@ export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;
 // (fila-de-envios.md §Cancelamento)
 // ───────────────────────────────────────────────────────────────────────────
 export const cancelJobSchema = z.object({
-  type: z.literal("id_pedido"),
+  type: z.literal("job_id"),
   job_id: jobIdSchema,
 });
 export const cancelBatchSchema = z.object({

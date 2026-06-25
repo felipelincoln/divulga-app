@@ -1064,7 +1064,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       // ref is an opaque URL/handle — Baileys downloads from the URL (egress via the
       // host IP; per-session proxy is a Direction, not yet in code). // VALIDAR-E2E
       const url = { url: md.ref };
-      if (md.type === "imagem") {
+      if (md.type === "image") {
         return { image: url, caption, mimetype: md.mimetype };
       }
       if (md.type === "video") {

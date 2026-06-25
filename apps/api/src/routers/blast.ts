@@ -39,7 +39,7 @@ const cursorInput = z.object({
 });
 
 const mediaInput = z.object({
-  type: z.enum(["imagem", "video", "document"]),
+  type: z.enum(["image", "video", "document"]),
   ref: z.string().min(1),
   mimetype: z.string().optional(),
   caption: z.string().optional(),

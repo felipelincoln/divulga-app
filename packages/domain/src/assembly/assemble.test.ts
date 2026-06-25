@@ -147,7 +147,7 @@ describe("modo mídia", () => {
     const { post } = buildPost(makeInput({ mode: "media" }));
     expect(post.type).toBe("media");
     expect(post.media?.ref).toBe("img://fone");
-    expect(post.media?.type).toBe("imagem");
+    expect(post.media?.type).toBe("image");
     expect(post.preview).toBeUndefined();
   });
 });

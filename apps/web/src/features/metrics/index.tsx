@@ -275,7 +275,7 @@ export function Metrics() {
                   </div>
                   <div>
                     <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                      Cliques <ReliabilityBadge source='firme' />
+                      Cliques <ReliabilityBadge source='firm' />
                     </div>
                     <div className='text-2xl font-bold tabular-nums'>
                       {num(funnel.data.click)}
@@ -283,7 +283,7 @@ export function Metrics() {
                   </div>
                   <div>
                     <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                      Conversões <ReliabilityBadge source='defasada' />
+                      Conversões <ReliabilityBadge source='lagged' />
                     </div>
                     <div className='text-2xl font-bold tabular-nums'>
                       {num(funnel.data.conversion)}
