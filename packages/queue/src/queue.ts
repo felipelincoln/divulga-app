@@ -20,7 +20,6 @@ import type {
   ChipNack,
   TerminalFeedback,
   Job,
-  BlastPolicy,
 } from "@divulga/contracts";
 
 import type {
@@ -520,7 +519,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // gating tick — promotes awaiting_window → eligible, spacing by rate_key
+  // gating tick — promotes awaiting_window → eligible when available_at is due
   // ───────────────────────────────────────────────────────────────────────
 
   async tickGating(account_id: AccountId): Promise<JobId[]> {
@@ -528,24 +527,17 @@ class QueueImpl implements Queue {
     return withAccount(
       account_id,
       async (tx) => {
-        // GLOBAL spacing by rate_key + ENFORCE of the per-campaign intervalo_seg
-        // (C4): at most one job per rate_key becomes eligible per tick, AND only
-        // when `last_release + intervalo_seg <= now`. Postgres does NOT allow
-        // DISTINCT ON + FOR UPDATE in the same query, so:
-        //  (1) `locked` locks the due rows with SKIP LOCKED (serializes the lane
-        //      between concurrent ticks) and reads intervalo_seg from the policy;
-        //  (2) `elected` picks the 1st of each rate_key (DISTINCT ON) FILTERING
-        //      by the rate_key's last release (rate_key_release) + intervalo_seg;
-        //  (3) `promoted` promotes the elected to eligible (RETURNING);
-        //  (4) the UPSERT into rate_key_release stamps the release in the SAME TX
-        //      — atomic: two concurrent gating instances never promote within the
-        //      same interval (the 2nd sees the bumped last_at or blocks on the
-        //      row lock). quick_blast has intervalo_seg=0 and is born eligible at
-        //      deposit, so it doesn't enter here.
+        // CADENCE REDESIGN — the interval is FOLDED INTO `available_at` upstream
+        // (the domain pre-stamps each round's scheduled instant from the campaign
+        // cursor, anchored to window_open + R×interval). So gating is now a plain
+        // promotion: every `pending`/`awaiting_window` job whose `available_at <=
+        // now` becomes `eligible`. A whole round (all the link's group-jobs share
+        // ONE `available_at`) promotes together. No more per-rate_key interval gate,
+        // no DISTINCT-ON one-per-key throttle, no rate_key_release stamp.
+        // `FOR UPDATE SKIP LOCKED` still serializes concurrent ticks cleanly.
         const promoted = await tx.$queryRaw<{ job_id: string }[]>`
           WITH locked AS (
-            SELECT job_id, rate_key, available_at, deposited_at,
-                   COALESCE((blast_policy->>'intervalo_seg')::int, 0) AS intervalo_seg
+            SELECT job_id
             FROM job
             WHERE account_id = ${account_id}
               AND state = 'pending'
@@ -553,27 +545,12 @@ class QueueImpl implements Queue {
               AND (available_at IS NULL OR available_at <= ${now})
             FOR UPDATE SKIP LOCKED
           ),
-          elected AS (
-            SELECT DISTINCT ON (t.rate_key) t.job_id, t.rate_key
-            FROM locked t
-            LEFT JOIN rate_key_release l
-              ON l.account_id = ${account_id} AND l.rate_key = t.rate_key
-            WHERE l.last_at IS NULL
-               OR l.last_at + (t.intervalo_seg || ' seconds')::interval <= ${now}
-            ORDER BY t.rate_key, t.available_at ASC NULLS FIRST, t.deposited_at ASC
-          ),
           promoted AS (
             UPDATE job p
             SET sub_state = 'eligible', updated_at = ${now}
-            FROM elected e
-            WHERE p.job_id = e.job_id
-            RETURNING p.job_id, p.rate_key
-          ),
-          stamp AS (
-            INSERT INTO rate_key_release (account_id, rate_key, last_at)
-            SELECT ${account_id}, rate_key, ${now} FROM promoted
-            ON CONFLICT (account_id, rate_key)
-              DO UPDATE SET last_at = EXCLUDED.last_at
+            FROM locked l
+            WHERE p.job_id = l.job_id
+            RETURNING p.job_id
           )
           SELECT job_id FROM promoted
         `;
@@ -602,79 +579,46 @@ class CleanRollback extends Error {
 }
 
 /**
- * PURE predicate of the per-rate_key `intervalo_seg` enforce (C4) — mirrors the
- * SQL clause in `tickGating` (`l.last_at IS NULL OR l.last_at + intervalo_seg <=
- * now`). Exposed for deterministic testing of the interval computation (the real
- * query is the source of truth; this is the same computation in TS).
+ * PURE predicate mirroring the SQL clause in the (redesigned) `tickGating`:
+ * `available_at IS NULL OR available_at <= now`. The cadence interval is now
+ * FOLDED INTO each round's `available_at` (computed by the domain from the campaign
+ * cursor), so gating is a plain due-check — no per-rate_key interval math. A whole
+ * round shares one `available_at`, so this predicate decides the WHOLE round.
+ * Exposed for deterministic testing of the promotion boundary (the real query is
+ * the source of truth; this is the same computation in TS).
  *
- * @param lastAt     the rate_key's last release (null = never released).
- * @param intervalSec per-campaign spacing in seconds (0 = no spacing).
- * @param now        the tick instant.
+ * @param availableAt the round's scheduled instant (null = no hold → due).
+ * @param now         the tick instant.
  */
-export function intervalReleased(
-  lastAt: Date | null | undefined,
-  intervalSec: number,
+export function roundDue(
+  availableAt: Date | null | undefined,
   now: Date,
 ): boolean {
-  if (!lastAt) return true; // never released → release.
-  return lastAt.getTime() + intervalSec * 1000 <= now.getTime();
+  if (!availableAt) return true; // no hold → due.
+  return availableAt.getTime() <= now.getTime();
 }
 
 /**
- * Initial gating at deposit:
- *  - WITHOUT a blast policy (quick blast, interval 0) → born eligible now.
- *  - WITH a policy → if the window/day is open now, eligible immediately;
- *    otherwise awaiting_window with available_at = the window's next opening. The
- *    per-rate_key intervalo_seg spacing is applied in the promotion tick.
+ * Initial gating at deposit (cadence redesign). The round's `available_at` is now
+ * pre-computed by the DOMAIN (campaign cursor; TZ-aware window+interval folded into
+ * one instant) and the job row is written there BEFORE the relay deposits — so this
+ * path only fires on a direct deposit of a NEW job.
+ *
+ *  - WITHOUT a blast policy (quick blast) → born eligible now (free pass).
+ *  - WITH a policy → eligible now. The queue NO LONGER computes a window here (the
+ *    domain owns the schedule via `available_at`). A policy-carrying job that needs
+ *    holding is deposited with its `available_at` already stamped on the row (the
+ *    common pipeline path), which this no-op-duplicate deposit never overwrites.
  */
 function initialGating(
   envelope: Job,
   now: Date,
 ): { sub_state: "eligible" | "awaiting_window"; available_at: Date } {
-  const policy = envelope.blast_policy;
-  if (!policy) {
-    return { sub_state: "eligible", available_at: now };
-  }
-  const next = nextOpening(policy, now);
-  if (next <= now) {
-    return { sub_state: "eligible", available_at: now };
-  }
-  return { sub_state: "awaiting_window", available_at: next };
-}
-
-/**
- * Window's next opening (HH:MM on week_days), evaluated in UTC for determinism
- * in tests. Fine-tuning the account's timezone is the producer's responsibility
- * when building the policy; here we only gate on the already-normalized date.
- */
-function nextOpening(policy: BlastPolicy, now: Date): Date {
-  const [hStart, mStart] = policy.window.start.split(":").map((s) => Number(s));
-  const [hEnd, mEnd] = policy.window.end.split(":").map((s) => Number(s));
-  const days = new Set(policy.week_days);
-
-  for (let d = 0; d <= 7; d++) {
-    const cand = new Date(now);
-    cand.setUTCDate(now.getUTCDate() + d);
-    const dow = cand.getUTCDay();
-    if (days.size > 0 && !days.has(dow)) continue;
-
-    const start = new Date(cand);
-    start.setUTCHours(hStart ?? 0, mStart ?? 0, 0, 0);
-    const end = new Date(cand);
-    end.setUTCHours(hEnd ?? 23, mEnd ?? 59, 0, 0);
-
-    if (d === 0) {
-      // today: if inside the window, already open; if before, opens at the start
-      // of today.
-      if (now >= start && now <= end) return now;
-      if (now < start) return start;
-      // after today's end → try the following days.
-      continue;
-    }
-    return start;
-  }
-  // No eligible day in the week ahead — hold indefinitely (fallback).
-  return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  // The schedule lives on the row (stamped by the domain). On a fresh direct
+  // deposit we have no round context here, so the job is born eligible; gating's
+  // tick promotes by `available_at` regardless.
+  void envelope;
+  return { sub_state: "eligible", available_at: now };
 }
 
 /**

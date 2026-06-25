@@ -37,7 +37,9 @@ import { NOTIF_NOOP } from "../notifications/port.js";
 import { buildPost } from "../assembly/assemble.js";
 import type { CanonicalProduct as AssemblyProduct } from "../assembly/types.js";
 import { cooldownCycle, campaignJobId } from "./ids.js";
+import { firstWindowOpen, advanceRound } from "./schedule.js";
 import type {
+  CampaignSnapshot,
   PipelineDeps,
   ProcessLinkInput,
   ProcessLinkResult,
@@ -328,6 +330,11 @@ export async function processLink(
 
   const cycle = cooldownCycle(now.getTime(), e.campaign.cooldownDurationMs);
 
+  // Step C.5 — RESERVE THIS ROUND'S available_at (cadence). One link = one round;
+  // ALL its group-jobs share the SAME available_at (the round's scheduled instant),
+  // computed race-safely from the campaign cursor. quick_blast / no-policy → now.
+  const availableAt = await reserveRound(deps, e.campaign, now);
+
   let firedGroups = 0;
   let groupsInCooldown = 0;
 
@@ -404,7 +411,7 @@ export async function processLink(
         };
 
         await tx.job.createMany({
-          data: [jobRow(envelope, now)],
+          data: [jobRow(envelope, now, availableAt)],
           skipDuplicates: true,
         });
         await tx.outbox.createMany({
@@ -439,19 +446,80 @@ export async function processLink(
 }
 
 /**
+ * RACE-SAFE ROUND RESERVATION (cadence core). One inbound link = one "round"
+ * blasted to all the campaign's output groups; rounds are spaced by the campaign
+ * interval and held inside the window/days. We pre-stamp the round's `available_at`
+ * here, anchored to window_open + R×interval (no drift), and advance the campaign
+ * cursor.
+ *
+ * The campaign row is locked `FOR UPDATE` so two concurrent inbound links never
+ * grab the same `next_round_at` (each gets a distinct, monotonically-advancing
+ * round). Runs in its OWN short transaction (separate from the per-group writes):
+ *  - cursor null → availableAt = firstWindowOpen(now);
+ *  - else        → availableAt = cursor;
+ *  - then cursor := advanceRound(availableAt).
+ *
+ * If the campaign carries no policy (shouldn't happen for ingestion — window is
+ * required — but defensive), returns `now` (free pass) without touching the cursor.
+ */
+async function reserveRound(
+  deps: PipelineDeps,
+  campaign: CampaignSnapshot,
+  now: Date,
+): Promise<Date> {
+  const policy = campaign.policy;
+  if (!policy) return now;
+
+  const window = policy.window;
+  const days = policy.week_days;
+  const tz = campaign.timezone;
+  const intervalMs = policy.interval_ms;
+
+  return withAccount(
+    campaign.accountId as string,
+    async (tx) => {
+      // Lock the campaign row → serialize concurrent round reservations.
+      const rows = await tx.$queryRaw<{ next_round_at: Date | null }[]>`
+        SELECT next_round_at FROM campaign
+        WHERE id = ${campaign.campaignId}
+        FOR UPDATE
+      `;
+      const cursor = rows[0]?.next_round_at ?? null;
+
+      const availableAt = cursor ?? firstWindowOpen(now, window, days, tz);
+      const next = advanceRound(availableAt, intervalMs, window, days, tz);
+
+      await tx.$executeRaw`
+        UPDATE campaign SET next_round_at = ${next}, updated_at = ${now}
+        WHERE id = ${campaign.campaignId}
+      `;
+      return availableAt;
+    },
+    deps.db,
+  );
+}
+
+/**
  * Job row (createMany) from the envelope.
  *
- * INITIAL GATING: the `job` is written HERE (the outbox FK requires it to exist
- * first), so the relay `deposit` sees it as a `duplicate` and does NOT re-apply
- * gating. That's why the initial sub_state is seeded here, mirroring the queue's
- * `initialGating`:
- *  - WITHOUT blast_policy (quick blast) → born `eligible` (free pass).
- *  - WITH policy → born `awaiting_window` with available_at = now; the queue's
- *    `tickGating` promotes it to `eligible`, respecting window/days/interval per
- *    rate_key (ownership of fine-grained gating stays in the queue).
+ * INITIAL GATING (cadence redesign): the `job` is written HERE (the outbox FK
+ * requires it to exist first), so the relay `deposit` sees it as a `duplicate` and
+ * does NOT re-apply gating. The round's `available_at` is computed UPSTREAM (in the
+ * domain, from the campaign cursor — see `reserveRound`) and passed in:
+ *  - WITHOUT blast_policy (quick blast) → born `eligible` now (free pass).
+ *  - WITH policy → `available_at` is the round's scheduled instant; the row is
+ *    born `eligible` if it's already due (≤ now) else `awaiting_window`. The queue's
+ *    `tickGating` merely promotes `available_at <= now` (the interval is folded into
+ *    `available_at`; there is no longer a per-rate_key interval gate).
+ * `availableAt` defaults to `now` when not provided (force/blast paths).
  */
-export function jobRow(envelope: Job, now: Date): Prisma.JobCreateManyInput {
+export function jobRow(
+  envelope: Job,
+  now: Date,
+  availableAt?: Date,
+): Prisma.JobCreateManyInput {
   const freePass = !envelope.blast_policy;
+  const at = availableAt ?? now;
   return {
     jobId: envelope.job_id,
     accountId: envelope.account_id,
@@ -464,8 +532,8 @@ export function jobRow(envelope: Job, now: Date): Prisma.JobCreateManyInput {
       ? (envelope.blast_policy as Prisma.InputJsonValue)
       : Prisma.JsonNull,
     state: "pending",
-    subState: freePass ? "eligible" : "awaiting_window",
-    availableAt: now,
+    subState: freePass || at <= now ? "eligible" : "awaiting_window",
+    availableAt: at,
     depositedAt: now,
   };
 }

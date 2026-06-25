@@ -35,6 +35,7 @@ async function buildSnapshot(
 ): Promise<CampaignSnapshot> {
   const account = await tx.account.findUnique({ where: { id: accountId } });
   const cooldownDurationMs = account?.cooldownDurationMs ?? 43_200_000;
+  const timezone = account?.timezone ?? "America/Sao_Paulo";
 
   // eligible target groups (active state, membership ∈ {active,curated}, enabled).
   const groups: GroupId[] = c.groups
@@ -91,7 +92,9 @@ async function buildSnapshot(
       window,
       week_days: c.daysOfWeek,
       interval_sec: Math.round(c.intervalMs / 1000),
+      interval_ms: c.intervalMs,
     },
+    timezone,
     convertAffiliate: c.convertAffiliate,
     cooldownDurationMs,
   } satisfies CampaignSnapshot;

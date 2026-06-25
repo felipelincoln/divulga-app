@@ -87,7 +87,11 @@ export interface CampaignSnapshot {
     window: { start: string; end: string };
     week_days: number[];
     interval_sec: number;
+    /** precise inter-round spacing (ms) — drives the round cursor (cadence). */
+    interval_ms: number;
   };
+  /** account IANA timezone — window/days are evaluated in THIS tz (cadence). */
+  timezone: string;
   /** convert to the account's affiliate link (only with the account's keys). */
   convertAffiliate: boolean;
   /** cooldown cycle duration in ms (account-wide dedup cooldown). */

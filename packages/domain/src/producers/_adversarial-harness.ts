@@ -76,6 +76,7 @@ export async function criarCampanha(
     coupon: null,
     preview: { title: true, description: true, image: "original", backgroundColor: "#ffffff" },
     previewMode: "card",
+    timezone: "America/Sao_Paulo",
     convertAffiliate: false,
     cooldownDurationMs: 43_200_000, // 12h
     ...over,

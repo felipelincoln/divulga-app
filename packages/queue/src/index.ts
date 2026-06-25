@@ -11,7 +11,7 @@
 
 export const PACKAGE_NAME = "@divulga/queue";
 
-export { createQueue, intervalReleased } from "./queue.js";
+export { createQueue, roundDue } from "./queue.js";
 export type {
   Queue,
   DepositResult,
