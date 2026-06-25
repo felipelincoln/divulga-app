@@ -1,8 +1,8 @@
 // @divulga/db — PrismaClient + helper de RLS por conta_id.
 //
 // RLS (Row-Level Security) é habilitado nas tabelas de domínio com policy
-// USING (conta_id = current_setting('app.conta_id')::uuid). Toda query
-// operacional precisa rodar dentro de uma transação que setou `app.conta_id`
+// USING (conta_id = current_setting('app.account_id')::uuid). Toda query
+// operacional precisa rodar dentro de uma transação que setou `app.account_id`
 // via `SET LOCAL` — é o que `withConta` faz.
 //
 // Single-workspace agora (sem auth): conta_id = CONTA_PADRAO (env). Mas o eixo
@@ -36,7 +36,7 @@ export const DEFAULT_ACCOUNT: string =
   process.env.DEFAULT_ACCOUNT ?? "00000000-0000-0000-0000-000000000001";
 
 /**
- * Executa `fn` dentro de uma transação que aplica `SET LOCAL app.conta_id`,
+ * Executa `fn` dentro de uma transação que aplica `SET LOCAL app.account_id`,
  * ativando as policies de RLS para a conta dada. Use SEMPRE que tocar tabelas
  * de domínio sob RLS.
  *
@@ -57,7 +57,7 @@ export async function withAccount<T>(
     async (tx) => {
       // set_config(name, value, is_local=true) == SET LOCAL, mas parametrizável
       // com segurança (evita injeção no nome/valor do setting).
-      await tx.$executeRaw`SELECT set_config('app.conta_id', ${accountId}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.account_id', ${accountId}, true)`;
       return fn(tx);
     },
     opts,

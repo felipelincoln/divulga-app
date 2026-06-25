@@ -8,7 +8,7 @@
 // Redis fica FORA do caminho da fila.
 //
 // Toda operação roda dentro de withConta(conta_id, tx => ...): a transação seta
-// `SET LOCAL app.conta_id` e as policies de RLS isolam por conta. O hot-path
+// `SET LOCAL app.account_id` e as policies de RLS isolam por conta. O hot-path
 // (reservarProximo) usa raw SQL (FOR UPDATE SKIP LOCKED) — Prisma não expõe isso.
 
 import type { PrismaClient } from "@divulga/db";

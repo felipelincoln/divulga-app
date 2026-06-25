@@ -6,7 +6,7 @@
 // segmento = o id/slug curto do wrapper). Aqui materializamos essa porta sobre
 // `obterOuCriarWrapper` (lógica pura do módulo redirect) + um WrapperStore Prisma.
 //
-// O store roda DENTRO de withConta(contaId) — a RLS exige `app.conta_id` no
+// O store roda DENTRO de withConta(contaId) — a RLS exige `app.account_id` no
 // INSERT (o redirect_wrapper tem policy por conta). buscar/inserir compartilham
 // a mesma tx p/ que o get-or-create seja atômico; o INSERT usa ON CONFLICT
 // (batch_id, grupo_id) DO NOTHING e relê o existente (idempotente sob corrida e

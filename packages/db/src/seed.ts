@@ -4,7 +4,7 @@
 // default (24h) e cooldown default (12h); e 1 template default De/Por. NÃO cria
 // chip real (dev = fake/fake; o chip surge ao parear via QR).
 //
-// Roda dentro de withConta(CONTA_PADRAO): sob FORCE RLS, sem app.conta_id setado
+// Roda dentro de withConta(CONTA_PADRAO): sob FORCE RLS, sem app.account_id setado
 // o WITH CHECK rejeitaria os INSERTs. Idempotente: upsert/find por chave.
 
 import { randomBytes } from "node:crypto";

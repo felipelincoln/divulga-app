@@ -1,7 +1,7 @@
 // REDIRECTOR — adapters Prisma das portas do domínio (sob RLS withConta).
 //
 // Cada adapter abre sua transação por chamada (stateless). A RLS exige
-// `app.conta_id` setado, mas o redirector é PÚBLICO: o clicante não traz conta.
+// `app.account_id` setado, mas o redirector é PÚBLICO: o clicante não traz conta.
 // A conta vem dos próprios registros — resolvemos o wrapper/link primeiro num
 // contexto que enxergue TODAS as contas (não há multi-tenant de leitura aqui:
 // o slug/par é global). Decisão: para a leitura de resolução usamos o prisma
@@ -98,7 +98,7 @@ export function criarRoteador(db: PrismaClient = prisma): Router {
  * clicante não traz conta, e o slug é global. O `Roteador.rotear` abre o
  * `withConta(contaId)` por dentro p/ a reserva + INSERT do clique sob RLS.
  * // WIRE-PROD: confirmar que a policy de convite_link_grupo/grupo_invite_cache
- * permite o `SELECT ... FOR UPDATE` sob app.conta_id=contaId (a reserva otimista
+ * permite o `SELECT ... FOR UPDATE` sob app.account_id=contaId (a reserva otimista
  * depende do row-lock funcionar sob RLS).
  */
 export async function resolverContaDoLink(
