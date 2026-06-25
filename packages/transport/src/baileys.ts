@@ -50,6 +50,7 @@ import type {
   TransportConfig,
   AuthStore,
   QrEvent,
+  PairingCodeEvent,
   OpenEvent,
   LoggedOutEvent,
   GroupsEvent,
@@ -504,6 +505,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   readonly kind = "baileys" as const;
 
   private readonly qrHooks = new Set<Hook<QrEvent>>();
+  private readonly pairingCodeHooks = new Set<Hook<PairingCodeEvent>>();
   private readonly openHooks = new Set<Hook<OpenEvent>>();
   private readonly loggedOutHooks = new Set<Hook<LoggedOutEvent>>();
   private readonly groupsHooks = new Set<Hook<GroupsEvent>>();
@@ -515,6 +517,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
 
   private sock: WASocket | null = null;
   private saveAuth: (() => Promise<void>) | null = null;
+  /** Guards requestPairingCode to AT MOST once per socket (reset on openSocket). */
+  private pairingCodeRequested = false;
 
   /** Socket state: only `send` when open. */
   private open = false;
@@ -539,6 +543,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   // ── Hook registration ──────────────────────────────────────────────────────
   onQr(cb: Hook<QrEvent>): Unsubscribe {
     return register(this.qrHooks, cb);
+  }
+  onPairingCode(cb: Hook<PairingCodeEvent>): Unsubscribe {
+    return register(this.pairingCodeHooks, cb);
   }
   onOpen(cb: Hook<OpenEvent>): Unsubscribe {
     return register(this.openHooks, cb);
@@ -575,6 +582,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
 
     const { state, save } = await buildAuthState(this.deps.authStore);
     this.saveAuth = save;
+    this.pairingCodeRequested = false; // fresh socket → may request a new pairing code
     const version = await resolveWAVersion();
 
     // ── ANTI-BAN CONFIG, fixed per chip and immutable across reconnects. ─────
@@ -600,7 +608,38 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       void save();
     });
 
+    // PAIRING CODE (alternative to the QR). On a FRESH/unregistered socket with a
+    // known phone, request the 8-char code ONCE — Baileys requires this on the
+    // not-yet-registered socket, right after makeWASocket. The QR still fires from
+    // connection.update (both options reach the front). Best-effort: on error we
+    // only warn — NEVER crash the socket (the QR remains the fallback).
+    void this.maybeRequestPairingCode(sock);
+
     this.mountHandlers(sock);
+  }
+
+  /**
+   * Requests the pairing code ONCE on a fresh socket, if a phone is configured and
+   * the socket isn't already registered. Emits onPairingCode on success. Best-effort:
+   * any failure (no phone, already registered, WhatsApp refusal) just warns — the QR
+   * stays the fallback and the socket is never crashed.
+   */
+  private async maybeRequestPairingCode(sock: WASocket): Promise<void> {
+    const phone = this.deps.config.pairingPhone;
+    if (!phone) return; // no known number → QR only
+    if (this.pairingCodeRequested) return; // at most once per socket
+    if (sock.authState.creds.registered) return; // already paired → no code
+    this.pairingCodeRequested = true;
+    try {
+      const code = await sock.requestPairingCode(phone);
+      this.emit(this.pairingCodeHooks, { code } satisfies PairingCodeEvent);
+    } catch (err) {
+      // QR remains the fallback — do NOT crash the socket.
+      console.warn(
+        `[baileys] requestPairingCode failed for chip ${this.deps.chip_id}:`,
+        err,
+      );
+    }
   }
 
   private teardownSocket(): void {

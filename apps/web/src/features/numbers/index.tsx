@@ -102,9 +102,14 @@ function SessionBadge({ chip }: { chip: Chip }) {
 // events: `qr` { qr } | `open` { phone } | `logged_out` { … }.
 //
 // The names/payloads are the CONTRACT from @divulga/contracts (transport.ts):
-//   qrEventSchema       = { qr: string }     → raw string for rendering the QR
-//   openEventSchema     = { phone: string }  → session opened
-//   loggedOutEvent      = { klass, … }       → terminal (request a fresh QR)
+//   qrEventSchema           = { qr: string }    → raw string for rendering the QR
+//   pairingCodeEventSchema  = { code: string }  → 8-char code typed on the phone
+//   openEventSchema         = { phone: string } → session opened
+//   loggedOutEvent          = { klass, … }      → terminal (request a fresh QR)
+//
+// The QR and the pairing code arrive on the SAME channel and are INDEPENDENT (the
+// backend offers both). `pairingCode` is tracked SEPARATELY from `phase` so it
+// stays visible no matter the order the two events land. (mirrors the QR handling)
 // ─────────────────────────────────────────────────────────────────────────────
 type SessionStreamState =
   | { phase: 'connecting' }
@@ -113,16 +118,32 @@ type SessionStreamState =
   | { phase: 'logged_out'; reason?: string }
   | { phase: 'error' }
 
-function useChipSessionStream(chipId: string | null): SessionStreamState {
+// Formats the raw 8-char code as `ABCD-EFGH` for readability.
+function formatPairingCode(code: string): string {
+  const c = code.replace(/\s|-/g, '')
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c
+}
+
+interface ChipSessionStream {
+  state: SessionStreamState
+  /** 8-char pairing code, when offered (independent of `state.phase`). */
+  pairingCode: string | null
+}
+
+function useChipSessionStream(chipId: string | null): ChipSessionStream {
   const [state, setState] = useState<SessionStreamState>({
     phase: 'connecting',
   })
+  // Pairing code is independent of the phase: it can arrive before/after the QR
+  // and must persist while the QR is shown. Cleared on `open`/`logged_out`.
+  const [pairingCode, setPairingCode] = useState<string | null>(null)
   // keeps the last state across renders without reopening the stream.
   const esRef = useRef<EventSource | null>(null)
 
   useEffect(() => {
     if (!chipId) return
     setState({ phase: 'connecting' })
+    setPairingCode(null)
 
     // RELATIVE path: the Vite proxy forwards to the API (avoids CORS).
     const es = new EventSource(`/stream/chips/${chipId}/session`)
@@ -137,6 +158,17 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
       }
     })
 
+    es.addEventListener('pairing_code', (ev) => {
+      try {
+        const { code } = JSON.parse((ev as MessageEvent).data) as {
+          code: string
+        }
+        setPairingCode(code)
+      } catch {
+        /* malformed payload: ignore */
+      }
+    })
+
     es.addEventListener('open', (ev) => {
       // NOTE: `open` here is the DOMAIN EVENT (session opened), named by the
       // backend — not to be confused with EventSource.onopen (transport handshake).
@@ -148,6 +180,7 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
       } catch {
         setState({ phase: 'open', phone: null })
       }
+      setPairingCode(null) // paired → the code is moot
     })
 
     es.addEventListener('logged_out', (ev) => {
@@ -159,6 +192,7 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
       } catch {
         setState({ phase: 'logged_out' })
       }
+      setPairingCode(null)
     })
 
     // transport error (network/proxy). The browser reconnects on its own; we
@@ -175,7 +209,7 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
     }
   }, [chipId])
 
-  return state
+  return { state, pairingCode }
 }
 
 // QR content in the Dialog — reacts to the stream state. Shared by the "Connect
@@ -187,7 +221,7 @@ function QrContent({
   chipId: string | null
   onOpen: () => void
 }) {
-  const session = useChipSessionStream(chipId)
+  const { state: session, pairingCode } = useChipSessionStream(chipId)
 
   // when the session opens, notify the parent (invalidates list + closes after).
   useEffect(() => {
@@ -239,6 +273,20 @@ function QrContent({
             ? 'Reconectando ao servidor…'
             : 'Aguardando QR Code…'}
       </div>
+
+      {/* ── ALTERNATIVE: pairing by CODE (shown alongside the QR when offered) ── */}
+      {pairingCode ? (
+        <div className='mt-2 w-full max-w-xs space-y-2 border-t pt-4 text-center'>
+          <p className='text-sm font-medium'>Ou conecte com código</p>
+          <p className='font-mono text-2xl font-semibold tracking-widest tabular-nums'>
+            {formatPairingCode(pairingCode)}
+          </p>
+          <p className='text-xs text-muted-foreground'>
+            No WhatsApp do celular: Aparelhos conectados → Conectar um aparelho →
+            Conectar com número de telefone → digite o código.
+          </p>
+        </div>
+      ) : null}
     </div>
   )
 }

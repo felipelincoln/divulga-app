@@ -26,6 +26,13 @@ import { postSchema, type Post, type PostPreview } from "./post.js";
 export const qrEventSchema = z.object({ qr: z.string() });
 export type QrEvent = z.infer<typeof qrEventSchema>;
 
+// onPairingCode — 8-char code the user types on the phone (WhatsApp → Aparelhos
+// conectados → Conectar um aparelho → Conectar com número de telefone). Emitted
+// ALONGSIDE the QR when the phone is known: the front offers both options. Comes
+// from sock.requestPairingCode(phone), requested once on the fresh/unregistered socket.
+export const pairingCodeEventSchema = z.object({ code: z.string() });
+export type PairingCodeEvent = z.infer<typeof pairingCodeEventSchema>;
+
 // onOpen(phone) — session opened; phone of the connected number.
 export const openEventSchema = z.object({ phone: z.string() });
 export type OpenEvent = z.infer<typeof openEventSchema>;
@@ -152,6 +159,13 @@ export type SendErrorResult = z.infer<typeof sendErrorResultSchema>;
 export const transportConfigSchema = z.object({
   jitter_min_ms: z.number().int().nonnegative(),
   jitter_max_ms: z.number().int().nonnegative(),
+  /**
+   * E.164 DIGITS ONLY (no `+`, no spaces) — the number this chip belongs to.
+   * When present AND the socket is fresh/unregistered, the transport requests a
+   * pairing code (sock.requestPairingCode) and emits onPairingCode alongside the
+   * QR. Absent → only the QR is offered (back-compat).
+   */
+  pairingPhone: z.string().optional(),
 });
 export type TransportConfig = z.infer<typeof transportConfigSchema>;
 
@@ -183,6 +197,13 @@ export interface Transport {
   // ── Session / discovery hooks ─────────────────────────────────────────────
   /** Raw QR for the front to render. */
   onQr(cb: (e: QrEvent) => void): Unsubscribe;
+  /**
+   * 8-char pairing code (alternative to the QR). Fires ONLY when the chip's phone
+   * is known (config.pairingPhone) and the socket is fresh/unregistered; the QR
+   * still fires too — the front shows both. Best-effort: if WhatsApp refuses the
+   * code, the QR remains the fallback.
+   */
+  onPairingCode(cb: (e: PairingCodeEvent) => void): Unsubscribe;
   /** Session opened — phone of the number. */
   onOpen(cb: (e: OpenEvent) => void): Unsubscribe;
   /** Terminal disconnect — discard creds, request a fresh QR. */

@@ -64,6 +64,7 @@ import type {
   GroupsEvent,
   InboundEvent,
   ReceiptsEvent,
+  PairingCodeEvent,
   SendContent,
   Transport,
   GroupReaderTransport,
@@ -148,7 +149,7 @@ export interface SsePublisher {
   /** A chip's session transition (/stream/chips/:id/session + /stream/chips). */
   session(
     chipId: string,
-    event: "qr" | "open" | "logged_out" | "parked",
+    event: "qr" | "pairing_code" | "open" | "logged_out" | "parked",
     data: unknown,
   ): void;
   /** Live balance debit (/stream/chips). */
@@ -636,10 +637,21 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   //    lease, does NOT open (anti split-brain). // before, epochByLane was ALWAYS empty.
   const leaseGuard = async (): Promise<boolean> => lanes.length === 0 || epochByLane.size > 0;
 
+  // PAIRING CODE: the chip's phone (when known) enables the code-pairing path
+  // alongside the QR. Digits only (E.164, no `+`/spaces) — Baileys' requirement.
+  // Absent/unknown phone → undefined → only the QR is offered. Read once at boot.
+  const knownPhone = (await prisma.chip.findUnique({
+    where: { id: chipId },
+    select: { phone: true },
+  }))?.phone;
+  const pairingPhone = knownPhone
+    ? knownPhone.replace(/\D/g, "") || undefined
+    : undefined;
+
   // REAL-ONLY: the transport is ALWAYS the real Baileys (no toggle, no fake).
   const transport = createTransport({
     authStore: createAuthStore(chipId, keys),
-    config: { jitter_min_ms: 1000, jitter_max_ms: 5000 },
+    config: { jitter_min_ms: 1000, jitter_max_ms: 5000, pairingPhone },
     leaseGuard,
     // brand bridge: the transport uses the manual ChipId from contracts; the
     // domain/queue use the Zod flavor. Same string at runtime.
@@ -651,6 +663,14 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   // content.preview.hero (memoized by url/mode/bg for the same product's fan-out).
   // The transport stays dumb (just relays the ready Buffer).
   wireThumbnailResolution(transport, chipId);
+
+  // PAIRING CODE — alternative to the QR (does NOT change session state, so it's
+  // wired HERE directly on the transport, alongside publishQr's source). Fires only
+  // when the phone is known and the socket is fresh; publishes to the SAME session
+  // channel so the front shows both QR and code. (mirrors the QR wiring)
+  const unsubPairingCode = transport.onPairingCode((e: PairingCodeEvent) =>
+    pub.session(chipId, "pairing_code", { code: e.code }),
+  );
 
   // RECEIPTS (§3) — onReceipts is per-chip (labeled transport). A receipt does NOT
   // change session state, so it's wired HERE directly on the transport (outside
@@ -957,6 +977,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       acChip.abort();
       heartbeat.stop();
       session.stop();
+      unsubPairingCode();
       unsubReceipts();
       unsubInbound();
       try {
