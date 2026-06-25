@@ -57,7 +57,7 @@ describe("resolveSecureIp", () => {
   it("rejects if ANY of the host's IPs is private (anti round-robin rebinding)", async () => {
     await expect(
       resolveSecureIp("mixed.shopee.com.br", async () => ["1.2.3.4", "10.0.0.5"]),
-    ).rejects.toThrow(/IP privado/);
+    ).rejects.toThrow(/private IP/);
   });
 
   it("accepts a 100% public host", async () => {
@@ -103,7 +103,7 @@ describe("fetchSecureThumbnail — full flow", () => {
     };
     await expect(
       fetchSecureThumbnail("https://shopee.com.br/img.jpg", { dns: async () => ["10.0.0.9"], fetch }),
-    ).rejects.toThrow(/IP privado/);
+    ).rejects.toThrow(/private IP/);
     expect(fetched).toBe(false);
   });
 

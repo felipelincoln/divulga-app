@@ -100,6 +100,6 @@ describe("secureShortlinkResolver", () => {
   it("refuses when the host resolves to a private IP (anti-SSRF)", async () => {
     const privateDns = async () => ["169.254.169.254"]; // metadata
     const r = secureShortlinkResolver(privateDns, imageFetcher({ fetchImpl: (async () => response(200, "")) as unknown as typeof fetch }));
-    await expect(r("https://s.shopee.com.br/AbCdEf")).rejects.toThrow(/privado/);
+    await expect(r("https://s.shopee.com.br/AbCdEf")).rejects.toThrow(/private/);
   });
 });

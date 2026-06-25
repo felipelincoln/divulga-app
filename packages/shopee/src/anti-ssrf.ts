@@ -163,7 +163,7 @@ export async function resolveSecureIp(host: string, dns: DnsResolver): Promise<s
   // rebinding: it's not enough for just the 1st IP to be public).
   for (const ip of ips) {
     if (isPrivateIp(ip)) {
-      throw new ShopeeError("ssrf_blocked", `host ${host} resolve p/ IP privado ${ip}`);
+      throw new ShopeeError("ssrf_blocked", `host ${host} resolve to private IP ${ip}`);
     }
   }
   return ips[0]!;
