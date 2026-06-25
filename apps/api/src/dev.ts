@@ -61,7 +61,7 @@ export async function main(): Promise<void> {
 
   const app = await createServer({ bus, logger: true });
   await app.listen({ port, host });
-  app.log.info(`[${APP_NAME}] ouvindo em http://${host}:${port} (api + loops)`);
+  app.log.info(`[${APP_NAME}] listening on http://${host}:${port} (api + loops)`);
 
   const orq = await startOrchestration({
     signal: ac.signal,

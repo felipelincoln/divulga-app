@@ -34,8 +34,8 @@ function hashPseudonym(sal: string, value: string | undefined): string | null {
 }
 
 export interface ServerOpts {
-  segredoToken?: string;
-  salHash?: string;
+  tokenSecret?: string;
+  hashSalt?: string;
   waitPage?: string;
   produtoDeps?: Partial<ProductClickDeps>;
   /** Invite router (cache-only). Override for tests; default = real. */
@@ -45,11 +45,11 @@ export interface ServerOpts {
 export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: true, disableRequestLogging: false });
 
-  const segredoToken = opts.segredoToken ?? requireEnv("REDIRECT_TOKEN_SECRET");
-  const salHash = opts.salHash ?? process.env.REDIRECT_HASH_SALT ?? segredoToken;
+  const tokenSecret = opts.tokenSecret ?? requireEnv("REDIRECT_TOKEN_SECRET");
+  const hashSalt = opts.hashSalt ?? process.env.REDIRECT_HASH_SALT ?? tokenSecret;
   const waitPage =
     opts.waitPage ??
-    process.env.REDIRECT_PAGINA_ESPERA ??
+    process.env.REDIRECT_WAIT_PAGE ??
     "https://divulga.app/espera";
 
   const produtoDeps: ProductClickDeps = {
@@ -71,8 +71,8 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
       const { slug } = req.params;
       const r = await registerProductClick(produtoDeps, {
         slug,
-        uaHash: hashPseudonym(salHash, req.headers["user-agent"]),
-        ipHash: hashPseudonym(salHash, req.ip),
+        uaHash: hashPseudonym(hashSalt, req.headers["user-agent"]),
+        ipHash: hashPseudonym(hashSalt, req.ip),
       });
 
       if (r.type === "not_found") {

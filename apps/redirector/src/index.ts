@@ -19,13 +19,13 @@ const HOST = process.env.REDIRECTOR_HOST ?? "0.0.0.0";
 async function main(): Promise<void> {
   const app = await createServer();
   await app.listen({ port: PORT, host: HOST });
-  app.log.info(`[${APP_NAME}] ouvindo em ${HOST}:${PORT}`);
+  app.log.info(`[${APP_NAME}] listening on ${HOST}:${PORT}`);
 }
 
 // Only starts the server when executed directly (not when imported in a test).
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error(`[${APP_NAME}] falhou ao subir:`, err);
+    console.error(`[${APP_NAME}] failed to start:`, err);
     process.exit(1);
   });
 }

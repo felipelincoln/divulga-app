@@ -16,7 +16,7 @@ export async function main(): Promise<void> {
   const host = process.env.HOST ?? "0.0.0.0";
   const app = await createServer({ logger: true });
   await app.listen({ port, host });
-  app.log.info(`[${APP_NAME}] ouvindo em http://${host}:${port}`);
+  app.log.info(`[${APP_NAME}] listening on http://${host}:${port}`);
 }
 
 // ESM: detects direct execution (not import). Binds the port only in that case.
