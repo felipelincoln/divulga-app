@@ -20,11 +20,11 @@ import {
 
 import { appRouter } from "./app.js";
 import {
-  criarDepsDominio,
+  createDomainDeps,
   makeCreateContext,
-  type DepsDominio,
+  type DomainDeps,
 } from "./context.js";
-import { registrarSse, type SseBus } from "./sse.js";
+import { registerSse, type SseBus } from "./sse.js";
 
 // BigInt → string na serialização JSON. O adapter Fastify-tRPC usa JSON.stringify
 // nativo (sem superjson transformer) e BigInt LANÇA "Do not know how to serialize
@@ -38,24 +38,24 @@ if (!("toJSON" in BigInt.prototype)) {
   };
 }
 
-export interface CriarServerOpts {
+export interface CreateServerOpts {
   /** Override das deps de domínio (smoke test injeta fakes). */
-  deps?: Partial<DepsDominio>;
+  deps?: Partial<DomainDeps>;
   /** Barramento SSE (default: o do processo). */
   bus?: SseBus;
   /** Logger do Fastify (default: off em teste). */
   logger?: boolean;
   /** conta_id padrão (default: CONTA_PADRAO). */
-  contaId?: string;
+  accountId?: string;
 }
 
 /**
  * Monta o Fastify com tRPC + SSE, SEM subir a porta. Devolve a instância pronta
  * p/ `.listen()` (index.ts) ou `.inject()` / caller (testes).
  */
-export async function createServer(opts: CriarServerOpts = {}): Promise<FastifyInstance> {
-  const deps = criarDepsDominio(opts.deps);
-  const createContext = makeCreateContext(deps, opts.contaId);
+export async function createServer(opts: CreateServerOpts = {}): Promise<FastifyInstance> {
+  const deps = createDomainDeps(opts.deps);
+  const createContext = makeCreateContext(deps, opts.accountId);
 
   const app = Fastify({
     logger: opts.logger ?? false,
@@ -78,7 +78,7 @@ export async function createServer(opts: CriarServerOpts = {}): Promise<FastifyI
   });
 
   // Rotas SSE (realtime).
-  registrarSse(app, { bus: opts.bus });
+  registerSse(app, { bus: opts.bus });
 
   // Healthcheck simples (liveness do processo).
   app.get("/health", () => ({ ok: true }));

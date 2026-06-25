@@ -20,11 +20,11 @@ export async function main(): Promise<void> {
 }
 
 // ESM: detecta execução direta (não importação). Sobe a porta só nesse caso.
-const executadoDireto =
+const runDirectly =
   process.argv[1] !== undefined &&
   import.meta.url === `file://${process.argv[1]}`;
 
-if (executadoDireto) {
+if (runDirectly) {
   main().catch((err) => {
     console.error(`[${APP_NAME}] falha ao subir:`, err);
     process.exit(1);

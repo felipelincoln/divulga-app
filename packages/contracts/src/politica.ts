@@ -19,15 +19,15 @@ export type RateKey = z.infer<typeof rateKeySchema>;
 // Janela ativa — horas/dia em que o pedido pode ser liberado (HH:MM, fuso da
 // conta). Fora da janela, a fila SEGURA (nunca descarta).
 // ───────────────────────────────────────────────────────────────────────────
-const horaMinuto = z
+const hourMinute = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "esperado HH:MM (24h)");
 
-export const janelaSchema = z.object({
-  inicio: horaMinuto,
-  fim: horaMinuto,
+export const windowSchema = z.object({
+  start: hourMinute,
+  end: hourMinute,
 });
-export type Janela = z.infer<typeof janelaSchema>;
+export type Window = z.infer<typeof windowSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // Política de disparo (janela + dias + intervalo) — OPCIONAL no pedido.
@@ -37,9 +37,9 @@ export type Janela = z.infer<typeof janelaSchema>;
 //   dias_semana: 0=domingo .. 6=sábado
 //   intervalo_seg: espaçamento entre liberações da mesma rate_key (campanha)
 // ───────────────────────────────────────────────────────────────────────────
-export const politicaDisparoSchema = z.object({
-  janela: janelaSchema,
-  dias_semana: z.array(z.number().int().min(0).max(6)),
-  intervalo_seg: z.number().int().nonnegative(),
+export const blastPolicySchema = z.object({
+  window: windowSchema,
+  week_days: z.array(z.number().int().min(0).max(6)),
+  interval_sec: z.number().int().nonnegative(),
 });
-export type PoliticaDisparo = z.infer<typeof politicaDisparoSchema>;
+export type BlastPolicy = z.infer<typeof blastPolicySchema>;

@@ -10,21 +10,21 @@
 //  - LeitorConviteTransporte: port p/ ler invite code/membros via chip admin
 //    (fake nos testes).
 
-export { ConviteLinkStore } from "./crud.js";
-export type { ConviteLinkStoreDeps } from "./crud.js";
+export { InviteLinkStore } from "./crud.js";
+export type { InviteLinkStoreDeps } from "./crud.js";
 
-export { Roteador } from "./roteador.js";
-export type { RoteadorDeps } from "./roteador.js";
+export { Router } from "./roteador.js";
+export type { RouterDeps } from "./roteador.js";
 
 export {
-  LIMITE_MEMBROS_PADRAO,
-  urlConvite,
+  DEFAULT_MEMBER_LIMIT,
+  inviteUrl,
 } from "./tipos.js";
 export type {
-  ConviteCriterio,
-  ConviteLinkId,
-  ConviteLinkView,
-  CriarConviteLinkInput,
-  DesfechoRoteamento,
-  LeitorConviteTransporte,
+  InviteCriterion,
+  InviteLinkId,
+  InviteLinkView,
+  CreateInviteLinkInput,
+  RoutingOutcome,
+  InviteTransportReader,
 } from "./tipos.js";

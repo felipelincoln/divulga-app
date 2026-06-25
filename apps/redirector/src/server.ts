@@ -9,10 +9,10 @@ import { createHash } from "node:crypto";
 
 import Fastify, { type FastifyInstance } from "fastify";
 import {
-  registrarCliqueProduto,
-  type CliqueProdutoDeps,
+  registerProductClick,
+  type ProductClickDeps,
 } from "@divulga/domain/redirect";
-import type { Roteador } from "@divulga/domain";
+import type { Router } from "@divulga/domain";
 
 import {
   cliqueAdapter,
@@ -21,25 +21,25 @@ import {
   wrapperAdapter,
 } from "./adapters.js";
 
-function exigirEnv(nome: string): string {
-  const v = process.env[nome];
-  if (!v) throw new Error(`env ${nome} obrigatória para o redirector`);
+function exigirEnv(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`env ${name} obrigatória para o redirector`);
   return v;
 }
 
 /** Hash pseudônimo estável (com sal de servidor) — nunca o valor cru. */
-function hashPseudonimo(sal: string, valor: string | undefined): string | null {
-  if (!valor) return null;
-  return createHash("sha256").update(`${sal} ${valor}`, "utf8").digest("hex").slice(0, 32);
+function hashPseudonym(sal: string, value: string | undefined): string | null {
+  if (!value) return null;
+  return createHash("sha256").update(`${sal} ${value}`, "utf8").digest("hex").slice(0, 32);
 }
 
 export interface ServerOpts {
   segredoToken?: string;
   salHash?: string;
-  paginaEspera?: string;
-  produtoDeps?: Partial<CliqueProdutoDeps>;
+  waitPage?: string;
+  produtoDeps?: Partial<ProductClickDeps>;
   /** Roteador-de-convite (cache-only). Override p/ testes; default = real. */
-  roteador?: Roteador;
+  router?: Router;
 }
 
 export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstance> {
@@ -47,18 +47,18 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
 
   const segredoToken = opts.segredoToken ?? exigirEnv("REDIRECT_TOKEN_SECRET");
   const salHash = opts.salHash ?? process.env.REDIRECT_HASH_SALT ?? segredoToken;
-  const paginaEspera =
-    opts.paginaEspera ??
+  const waitPage =
+    opts.waitPage ??
     process.env.REDIRECT_PAGINA_ESPERA ??
     "https://divulga.app/espera";
 
-  const produtoDeps: CliqueProdutoDeps = {
+  const produtoDeps: ProductClickDeps = {
     wrappers: wrapperAdapter(),
-    cliques: cliqueAdapter(),
+    clicks: cliqueAdapter(),
     ...opts.produtoDeps,
   };
 
-  const roteador = opts.roteador ?? criarRoteador();
+  const router = opts.router ?? criarRoteador();
 
   // Liveness — alto RPS, sem I/O.
   app.get("/health", async () => ({ ok: true }));
@@ -69,14 +69,14 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
     "/r/:slug",
     async (req, reply) => {
       const { slug } = req.params;
-      const r = await registrarCliqueProduto(produtoDeps, {
+      const r = await registerProductClick(produtoDeps, {
         slug,
-        uaHash: hashPseudonimo(salHash, req.headers["user-agent"]),
-        ipHash: hashPseudonimo(salHash, req.ip),
+        uaHash: hashPseudonym(salHash, req.headers["user-agent"]),
+        ipHash: hashPseudonym(salHash, req.ip),
       });
 
-      if (r.tipo === "nao_encontrado") {
-        return reply.code(404).send({ erro: "nao_encontrado" });
+      if (r.type === "nao_encontrado") {
+        return reply.code(404).send({ error: "nao_encontrado" });
       }
       // 302 = found/redirect temporário (link de tracking não deve ser cacheado).
       return reply.header("cache-control", "no-store").redirect(r.location, 302);
@@ -90,29 +90,29 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
   // scheduler C14a no worker). A conta é resolvida com prisma cru ANTES (o
   // clicante não traz conta); o Roteador abre o withConta(contaId) por dentro.
   const conviteHandler = async (
-    req: { params: { convite_link: string; origem?: string } },
+    req: { params: { convite_link: string; source?: string } },
     reply: import("fastify").FastifyReply,
   ) => {
-    const { convite_link, origem } = req.params;
+    const { convite_link, source } = req.params;
 
     const link = await resolverContaDoLink(convite_link);
     if (!link) {
-      return reply.code(404).send({ erro: "nao_encontrado" });
+      return reply.code(404).send({ error: "nao_encontrado" });
     }
 
-    const r = await roteador.rotear(link.contaId, convite_link, origem ?? null);
+    const r = await router.route(link.accountId, convite_link, source ?? null);
 
-    switch (r.tipo) {
+    switch (r.type) {
       case "roteado":
         return reply.header("cache-control", "no-store").redirect(r.url, 302);
       case "sem_grupo":
-        return reply.header("cache-control", "no-store").redirect(paginaEspera, 302);
+        return reply.header("cache-control", "no-store").redirect(waitPage, 302);
       case "link_invalido":
-        return reply.code(404).send({ erro: "nao_encontrado" });
+        return reply.code(404).send({ error: "nao_encontrado" });
     }
   };
 
-  app.get<{ Params: { convite_link: string; origem: string } }>(
+  app.get<{ Params: { convite_link: string; source: string } }>(
     "/c/:convite_link/:origem",
     conviteHandler,
   );

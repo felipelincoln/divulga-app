@@ -17,59 +17,59 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
-import { onNotificacao } from "@divulga/domain";
-import type { NotificacaoEvento } from "@divulga/domain";
+import { onNotification } from "@divulga/domain";
+import type { NotificationEvent } from "@divulga/domain";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Barramento interno: tópico string → conjunto de conexões SSE abertas.
 // Fontes de runtime publicam aqui; cada conexão é um assinante de UM tópico.
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface SseConexao {
-  topico: string;
-  enviar: (evento: string, dados: unknown) => void;
+interface SseConnection {
+  topic: string;
+  send: (event: string, data: unknown) => void;
 }
 
 export class SseBus {
-  private readonly conexoes = new Map<string, Set<SseConexao>>();
+  private readonly connections = new Map<string, Set<SseConnection>>();
   // Último evento por tópico, p/ REPLAY ao novo assinante: quem abre o dialog
   // DEPOIS do evento (ex.: o QR atual, o estado de sessão) já vê o estado
   // corrente sem esperar a próxima emissão. Como o cache guarda o ÚLTIMO evento,
   // após o chip parear (`open`) ele substitui o `qr` — nunca replica QR velho.
   // (// WIRE-PROD: no split com Redis, o último-valor vem de um cache compartilhado.)
-  private readonly ultimo = new Map<string, { evento: string; dados: unknown }>();
+  private readonly last = new Map<string, { event: string; data: unknown }>();
 
-  assinar(c: SseConexao): () => void {
-    let set = this.conexoes.get(c.topico);
+  subscribe(c: SseConnection): () => void {
+    let set = this.connections.get(c.topic);
     if (!set) {
       set = new Set();
-      this.conexoes.set(c.topico, set);
+      this.connections.set(c.topic, set);
     }
     set.add(c);
     // Replay do último evento conhecido do tópico ao recém-chegado.
-    const last = this.ultimo.get(c.topico);
+    const last = this.last.get(c.topic);
     if (last) {
       try {
-        c.enviar(last.evento, last.dados);
+        c.send(last.event, last.data);
       } catch {
         // conexão quebrada não derruba a assinatura.
       }
     }
     return () => {
-      const s = this.conexoes.get(c.topico);
+      const s = this.connections.get(c.topic);
       s?.delete(c);
-      if (s && s.size === 0) this.conexoes.delete(c.topico);
+      if (s && s.size === 0) this.connections.delete(c.topic);
     };
   }
 
   /** Publica um evento a todos os assinantes de um tópico (WIRE-RUNTIME chama isto). */
-  publicar(topico: string, evento: string, dados: unknown): void {
-    this.ultimo.set(topico, { evento, dados }); // cache p/ replay no próximo assinante
-    const set = this.conexoes.get(topico);
+  publish(topic: string, event: string, data: unknown): void {
+    this.last.set(topic, { event, data }); // cache p/ replay no próximo assinante
+    const set = this.connections.get(topic);
     if (!set) return;
     for (const c of set) {
       try {
-        c.enviar(evento, dados);
+        c.send(event, data);
       } catch {
         // conexão quebrada não derruba as demais.
       }
@@ -77,8 +77,8 @@ export class SseBus {
   }
 
   /** Nº de assinantes de um tópico (observabilidade/teste). */
-  contar(topico: string): number {
-    return this.conexoes.get(topico)?.size ?? 0;
+  count(topic: string): number {
+    return this.connections.get(topic)?.size ?? 0;
   }
 }
 
@@ -86,23 +86,23 @@ export class SseBus {
 export const sseBus = new SseBus();
 
 // Tópicos canônicos (uma função por preocupação evita strings soltas).
-export const Topicos = {
+export const Topics = {
   chipSession: (chipId: string) => `chip:${chipId}:session`,
-  chipsTodos: () => `chips:all`,
-  disparo: (disparoId: string) => `disparo:${disparoId}`,
-  notificacoes: () => `notificacoes`,
+  chipsAll: () => `chips:all`,
+  blast: (blastId: string) => `disparo:${blastId}`,
+  notifications: () => `notificacoes`,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: prepara a `reply` Fastify p/ SSE e devolve um `enviar` + heartbeat.
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface CanalSse {
-  enviar: (evento: string, dados: unknown) => void;
-  encerrar: () => void;
+interface SseChannel {
+  send: (event: string, data: unknown) => void;
+  close: () => void;
 }
 
-function abrirCanalSse(req: FastifyRequest, reply: FastifyReply): CanalSse {
+function openSseChannel(req: FastifyRequest, reply: FastifyReply): SseChannel {
   reply.raw.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache, no-transform",
@@ -112,9 +112,9 @@ function abrirCanalSse(req: FastifyRequest, reply: FastifyReply): CanalSse {
   // comentário inicial força o flush do header em alguns proxies.
   reply.raw.write(":ok\n\n");
 
-  const enviar = (evento: string, dados: unknown): void => {
-    reply.raw.write(`event: ${evento}\n`);
-    reply.raw.write(`data: ${JSON.stringify(dados)}\n\n`);
+  const send = (event: string, data: unknown): void => {
+    reply.raw.write(`event: ${event}\n`);
+    reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
   // Heartbeat: comentário a cada 25s segura a conexão viva (proxies/timeouts).
@@ -128,10 +128,10 @@ function abrirCanalSse(req: FastifyRequest, reply: FastifyReply): CanalSse {
   // Não segura o event loop só por causa do heartbeat.
   heartbeat.unref?.();
 
-  let encerrado = false;
-  const encerrar = (): void => {
-    if (encerrado) return;
-    encerrado = true;
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
     clearInterval(heartbeat);
     try {
       reply.raw.end();
@@ -140,28 +140,28 @@ function abrirCanalSse(req: FastifyRequest, reply: FastifyReply): CanalSse {
     }
   };
 
-  req.raw.on("close", encerrar);
-  return { enviar, encerrar };
+  req.raw.on("close", close);
+  return { send, close };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Registro das rotas SSE no Fastify.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface RegistrarSseOpts {
+export interface RegisterSseOpts {
   bus?: SseBus;
 }
 
-export function registrarSse(app: FastifyInstance, opts: RegistrarSseOpts = {}): void {
+export function registerSse(app: FastifyInstance, opts: RegisterSseOpts = {}): void {
   const bus = opts.bus ?? sseBus;
 
   // ── /stream/notificacoes — JÁ FUNCIONAL (hub do domínio) ──────────────────
   app.get("/stream/notificacoes", (req, reply) => {
-    const canal = abrirCanalSse(req, reply);
+    const channel = openSseChannel(req, reply);
     // Liga DIRETO ao hub de notificações do domínio: toda emissão (criada /
     // coalescida / resolvida / lida) chega aqui em tempo real.
-    const off = onNotificacao((e: NotificacaoEvento) => {
-      canal.enviar(e.kind, e);
+    const off = onNotification((e: NotificationEvent) => {
+      channel.send(e.kind, e);
     });
     req.raw.on("close", off);
   });
@@ -172,10 +172,10 @@ export function registrarSse(app: FastifyInstance, opts: RegistrarSseOpts = {}):
   //   Topicos.chipSession(id), "qr"|"open"|"logged_out"|"estacionado", payload).
   // O canal já entrega ao cliente assim que algo for publicado.
   app.get<{ Params: { id: string } }>("/stream/chips/:id/session", (req, reply) => {
-    const canal = abrirCanalSse(req, reply);
-    const off = bus.assinar({
-      topico: Topicos.chipSession(req.params.id),
-      enviar: canal.enviar,
+    const channel = openSseChannel(req, reply);
+    const off = bus.subscribe({
+      topic: Topics.chipSession(req.params.id),
+      send: channel.send,
     });
     req.raw.on("close", off);
   });
@@ -184,10 +184,10 @@ export function registrarSse(app: FastifyInstance, opts: RegistrarSseOpts = {}):
   // WIRE-RUNTIME: a orquestração publica débito de saldo / mudança de sessão em
   // Topicos.chipsTodos() ("saldo" | "sessao").
   app.get("/stream/chips", (req, reply) => {
-    const canal = abrirCanalSse(req, reply);
-    const off = bus.assinar({
-      topico: Topicos.chipsTodos(),
-      enviar: canal.enviar,
+    const channel = openSseChannel(req, reply);
+    const off = bus.subscribe({
+      topic: Topics.chipsAll(),
+      send: channel.send,
     });
     req.raw.on("close", off);
   });
@@ -196,10 +196,10 @@ export function registrarSse(app: FastifyInstance, opts: RegistrarSseOpts = {}):
   // WIRE-RUNTIME: o feedback terminal da fila publica em Topicos.disparo(id)
   // ("grupo" {grupo_id,status} | "progresso" {n,m} | "fim").
   app.get<{ Params: { id: string } }>("/stream/disparos/:id", (req, reply) => {
-    const canal = abrirCanalSse(req, reply);
-    const off = bus.assinar({
-      topico: Topicos.disparo(req.params.id),
-      enviar: canal.enviar,
+    const channel = openSseChannel(req, reply);
+    const off = bus.subscribe({
+      topic: Topics.blast(req.params.id),
+      send: channel.send,
     });
     req.raw.on("close", off);
   });

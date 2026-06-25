@@ -17,37 +17,37 @@
 // index próprio do módulo.
 
 export {
-  emitir,
-  resolver,
-  listar,
-  contarNaoLidas,
-  marcarLida,
-  marcarTodasLidas,
-  dedupKeyPadrao,
+  emit,
+  resolve,
+  list,
+  countUnread,
+  markRead,
+  markAllRead,
+  defaultDedupKey,
 } from "./notificacoes.js";
 export type {
-  NotificacoesDeps,
-  EmitirEntrada,
-  EmitirResultado,
-  ResolverEntrada,
-  ListarEntrada,
-  ListarResultado,
-  NotificacaoView,
+  NotificationsDeps,
+  EmitInput,
+  EmitResult,
+  ResolveInput,
+  ListInput,
+  ListResult,
+  NotificationView,
 } from "./notificacoes.js";
 
-export { CATALOGO } from "./tipos.js";
-export type { SpecTipo, Tipo, EntidadeTipo } from "./tipos.js";
+export { CATALOG } from "./tipos.js";
+export type { TypeSpec, Type, EntityType } from "./tipos.js";
 
-export { hub, onNotificacao, NotificacaoHub } from "./hook.js";
+export { hub, onNotification, NotificationHub } from "./hook.js";
 export type {
-  NotificacaoCallback,
-  NotificacaoEvento,
-  NotificacaoEventoKind,
+  NotificationCallback,
+  NotificationEvent,
+  NotificationEventKind,
 } from "./hook.js";
 
 export { NOTIF_NOOP } from "./port.js";
 export type {
-  NotificacoesPort,
-  NotificarEntrada,
-  ResolverNotificacaoEntrada,
+  NotificationsPort,
+  NotifyInput,
+  ResolveNotificationInput,
 } from "./port.js";

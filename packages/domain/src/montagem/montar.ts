@@ -14,22 +14,22 @@
 
 import type { Post } from "@divulga/contracts";
 
-import { aplicarCupom } from "./cupom.js";
-import { formatarPreco } from "./formato.js";
+import { applyCoupon } from "./cupom.js";
+import { formatPrice } from "./formato.js";
 import { parseTemplate } from "./template-parse.js";
-import { renderTemplate, type Ambiente } from "./template-render.js";
-import { resolverVariaveis } from "./variaveis.js";
+import { renderTemplate, type Environment } from "./template-render.js";
+import { resolveVariables } from "./variaveis.js";
 import {
-  ProdutoInvalidoError,
-  type MontagemEntrada,
-  type MontagemResultado,
+  InvalidProductError,
+  type AssemblyInput,
+  type AssemblyResult,
   type PreviewConfig,
-  type ProdutoCanonico,
+  type CanonicalProduct,
 } from "./tipos.js";
 
 // Tags do sistema (montagem-do-post.md §Template). $variáveis do usuário entram
 // por cima destas no ambiente (mas não podem mascarar uma tag do sistema).
-const TAGS_SISTEMA = new Set([
+const SYSTEM_TAGS = new Set([
   "nome_produto",
   "preco",
   "preco_com_cupom",
@@ -43,104 +43,104 @@ const TAGS_SISTEMA = new Set([
  * Degradado NÃO é inválido — é o card genérico (imagem genérica + link), que a
  * resolução já decidiu; a montagem o aceita e só omite o que falta (via blocos).
  */
-function validarProduto(p: ProdutoCanonico, link: string): void {
+function validateProduct(p: CanonicalProduct, link: string): void {
   if (!link || link.trim() === "") {
-    throw new ProdutoInvalidoError("link ausente (a montagem não renderiza link vazio)");
+    throw new InvalidProductError("link ausente (a montagem não renderiza link vazio)");
   }
   // par canônico tem de existir (identidade do produto).
   if (p.shopId === undefined || p.shopId === null || p.itemId === undefined || p.itemId === null) {
-    throw new ProdutoInvalidoError("produto sem par canônico (shop × item)");
+    throw new InvalidProductError("produto sem par canônico (shop × item)");
   }
 }
 
 /** Monta a prévia do card a partir dos controles + valores resolvidos. */
-function montarPrevia(
+function buildPreview(
   cfg: PreviewConfig,
-  produto: ProdutoCanonico,
-  precoExibido: string | undefined,
+  product: CanonicalProduct,
+  displayedPrice: string | undefined,
 ): Post["previa"] | undefined {
   // Sem imagem do produto → SEM card (texto + link cru; o WhatsApp desdobra o
   // link sozinho). O card só existe com uma imagem que o ancore.
-  if (!produto.imagemSegura) return undefined;
+  if (!product.safeImage) return undefined;
 
-  const previa: { titulo?: string; descricao?: string; imagem?: string } = {};
+  const preview: { title?: string; description?: string; image?: string } = {};
 
-  if (cfg.titulo && produto.nome) previa.titulo = produto.nome;
-  if (cfg.descricao && precoExibido) previa.descricao = precoExibido;
+  if (cfg.title && product.name) preview.title = product.name;
+  if (cfg.description && displayedPrice) preview.description = displayedPrice;
 
   // imagem: original = a fonte segura tal qual; paisagem = quadro 1200×630.
   // A montagem só REFERENCIA a composição (ref opaca); a renderização real do
   // quadro/cor de fundo é da camada de imagem (não re-comprime aqui).
-  previa.imagem =
-    cfg.imagem === "paisagem"
-      ? `${produto.imagemSegura}#paisagem-1200x630;bg=${cfg.corFundo}`
-      : produto.imagemSegura;
+  preview.image =
+    cfg.image === "paisagem"
+      ? `${product.safeImage}#paisagem-1200x630;bg=${cfg.backgroundColor}`
+      : product.safeImage;
 
-  return previa;
+  return preview;
 }
 
 /** A função pública da frente de montagem. */
-export function montarPost(
-  entrada: MontagemEntrada,
-  agora: Date = new Date(),
-): MontagemResultado {
-  const { produto, link, template, variaveis, cupom, preview, modo, idPedido } = entrada;
+export function buildPost(
+  entrada: AssemblyInput,
+  now: Date = new Date(),
+): AssemblyResult {
+  const { product, link, template, variables, coupon, preview, mode, jobId } = entrada;
 
   // (0) ramo degradado: produto inválido → bloqueia.
-  validarProduto(produto, link);
+  validateProduct(product, link);
 
   // (1) parse + validação do template (rejeita mal-formado).
-  const ast = parseTemplate(template.corpo);
+  const ast = parseTemplate(template.body);
 
   // (2) cupom aplicado (ou não) + preços.
-  const cupomAplic = aplicarCupom(produto, cupom, agora);
-  const temPreco = produto.preco !== null && produto.preco > 0;
-  const precoFmt = temPreco ? formatarPreco(produto.preco!) : "";
-  const precoComCupomFmt = cupomAplic.aplicavel ? formatarPreco(cupomAplic.precoComCupom) : "";
+  const appliedCoupon = applyCoupon(product, coupon, now);
+  const hasPrice = product.price !== null && product.price > 0;
+  const priceFmt = hasPrice ? formatPrice(product.price!) : "";
+  const priceWithCouponFmt = appliedCoupon.applicable ? formatPrice(appliedCoupon.priceWithCoupon) : "";
 
   // $variáveis sorteadas deterministicamente por id_pedido.
-  const vars = resolverVariaveis(variaveis, idPedido);
+  const vars = resolveVariables(variables, jobId);
 
   // (2b) ambiente de resolução — tags do sistema primeiro, $variáveis por cima
   // (sem mascarar as do sistema). Tudo é TEXTO LITERAL.
-  const sistema: Record<string, string> = {
-    nome_produto: produto.nome ?? "",
-    preco: precoFmt,
-    preco_com_cupom: precoComCupomFmt,
-    cupom: cupomAplic.aplicavel ? cupomAplic.codigo : "",
+  const system: Record<string, string> = {
+    product_name: product.name ?? "",
+    price: priceFmt,
+    price_with_coupon: priceWithCouponFmt,
+    coupon: appliedCoupon.applicable ? appliedCoupon.code : "",
     // sem endpoint de link-de-cupom separado: o link do produto serve aos dois;
     // o bloco {{cupom}} governa quando aparece. (campo reservado p/ futuro.)
-    link_cupom: cupomAplic.aplicavel ? link : "",
-    link_produto: link,
+    coupon_link: appliedCoupon.applicable ? link : "",
+    product_link: link,
   };
 
-  const amb: Ambiente = (slug) => {
-    if (TAGS_SISTEMA.has(slug)) return sistema[slug];
+  const env: Environment = (slug) => {
+    if (SYSTEM_TAGS.has(slug)) return system[slug];
     return vars.get(slug); // $variável do usuário; undefined = desconhecida → vazio
   };
 
   // (3) render do corpo (blocos condicionais resolvidos).
-  const texto = renderTemplate(ast, amb);
+  const text = renderTemplate(ast, env);
 
   // (4) prévia do card (só no modo card; em mídia a imagem é mídia real).
-  const precoExibido = cupomAplic.aplicavel ? precoComCupomFmt : precoFmt || undefined;
+  const displayedPrice = appliedCoupon.applicable ? priceWithCouponFmt : priceFmt || undefined;
 
   let post: Post;
-  if (modo === "midia") {
+  if (mode === "midia") {
     post = {
-      tipo: "midia",
-      texto,
-      ...(produto.imagemSegura
-        ? { midia: { tipo: "imagem" as const, ref: produto.imagemSegura, caption: texto } }
+      type: "midia",
+      text,
+      ...(product.safeImage
+        ? { media: { type: "imagem" as const, ref: product.safeImage, caption: text } }
         : {}),
     };
   } else {
-    const previa = montarPrevia(preview, produto, precoExibido);
+    const preview = buildPreview(preview, product, displayedPrice);
     post = {
-      tipo: "card",
-      texto,
+      type: "card",
+      text,
       // sem imagem → sem card: `previa` ausente, o WhatsApp desdobra o link cru.
-      ...(previa ? { previa } : {}),
+      ...(preview ? { preview } : {}),
     };
   }
 

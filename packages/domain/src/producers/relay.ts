@@ -16,14 +16,14 @@
 // pedido foi cancelado, depositar retorna `tombstoned` e NÃO ressuscita; o relay
 // ainda marca a linha entregue (trabalho concluído).
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
-import type { Fila } from "@divulga/queue";
-import type { Pedido } from "@divulga/contracts";
+import type { Queue } from "@divulga/queue";
+import type { Job } from "@divulga/contracts";
 
 export interface RelayDeps {
   db: PrismaClient;
-  fila: Fila;
+  queue: Queue;
   now?: () => Date;
 }
 
@@ -36,75 +36,75 @@ interface OutboxClaim {
  * Drena até `lote` linhas da outbox de UMA conta (sob RLS). Retorna quantas
  * foram entregues à fila nesta volta. Idempotente: re-rodar é seguro.
  */
-export async function drenarOutbox(
+export async function drainOutbox(
   deps: RelayDeps,
-  contaId: string,
-  lote = 100,
+  accountId: string,
+  batch = 100,
 ): Promise<number> {
   // 1. Claim com SKIP LOCKED (permite N workers sem colidir na mesma linha).
-  const linhas = await withConta(
-    contaId,
+  const rows = await withAccount(
+    accountId,
     (tx) => tx.$queryRaw<OutboxClaim[]>`
       SELECT id, payload FROM outbox
-      WHERE conta_id = ${contaId} AND entregue_a_fila = false
+      WHERE conta_id = ${accountId} AND entregue_a_fila = false
       ORDER BY criado_em ASC
       FOR UPDATE SKIP LOCKED
-      LIMIT ${lote}
+      LIMIT ${batch}
     `,
     deps.db,
   );
 
-  let entregues = 0;
-  for (const linha of linhas) {
+  let delivered = 0;
+  for (const row of rows) {
     // 2. DEPOSITA primeiro (idempotente; depositado | duplicado | tombstoned —
     //    todos "entregue com sucesso" do ponto de vista do relay).
-    await deps.fila.depositar(linha.payload as Pedido);
+    await deps.queue.deposit(row.payload as Job);
 
     // 3. SÓ DEPOIS marca a outbox entregue.
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       (tx) =>
         tx.outbox.update({
-          where: { id: linha.id },
-          data: { entregueAFila: true },
+          where: { id: row.id },
+          data: { deliveredToQueue: true },
         }),
       deps.db,
     );
-    entregues++;
+    delivered++;
   }
 
-  return entregues;
+  return delivered;
 }
 
 /**
  * Loop periódico do relay (rede de segurança; uma borda LISTEN/NOTIFY na outbox
  * daria latência baixa). Retorna a função de parada.
  */
-export function iniciarRelay(
+export function startRelay(
   deps: RelayDeps,
   opts: {
-    intervaloMs: number;
-    contas: () => Promise<string[]>;
-    lote?: number;
-    onErro?: (e: unknown) => void;
+    intervalMs: number;
+    accounts: () => Promise<string[]>;
+    batch?: number;
+    onError?: (e: unknown) => void;
   },
 ): () => void {
-  let parado = false;
+  let stopped = false;
   const tick = async () => {
-    if (parado) return;
+    if (stopped) return;
     try {
-      const contas = await opts.contas();
-      for (const contaId of contas) {
-        if (parado) break;
-        await drenarOutbox(deps, contaId, opts.lote ?? 100);
+      const accounts = await opts.accounts();
+      for (const accountId of accounts) {
+        if (stopped) break;
+        await drainOutbox(deps, accountId, opts.batch ?? 100);
       }
     } catch (e) {
-      opts.onErro?.(e);
+      opts.onError?.(e);
     }
   };
-  const handle = setInterval(() => void tick(), opts.intervaloMs);
+  const handle = setInterval(() => void tick(), opts.intervalMs);
   return () => {
-    parado = true;
+    stopped = true;
     clearInterval(handle);
   };
 }

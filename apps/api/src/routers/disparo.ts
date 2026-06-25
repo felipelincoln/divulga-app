@@ -22,37 +22,37 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import {
-  reverter as reverterDominio,
-  DisparoInvalidoError,
+  revert as revertDomain,
+  InvalidBlastError,
 } from "@divulga/domain";
 
-import { router, publicProcedure, efeitoExternoProcedure } from "../trpc.js";
-import { acionarDisparoRapido, depsPadrao, depsReverter } from "../acionar.js";
+import { router, publicProcedure, externalEffectProcedure } from "../trpc.js";
+import { triggerQuickBlast, defaultDeps, revertDeps } from "../acionar.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
 const cursorInput = z.object({
   cursor: z.string().optional(),
-  limite: z.number().int().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
 });
 
-const midiaInput = z.object({
-  tipo: z.enum(["imagem", "video", "documento"]),
+const mediaInput = z.object({
+  type: z.enum(["imagem", "video", "documento"]),
   ref: z.string().min(1),
   mimetype: z.string().optional(),
   caption: z.string().optional(),
 });
 
-const criarDisparoInput = z
+const createBlastInput = z
   .object({
-    mensagem: z.string(),
-    gruposIds: z.array(z.string().uuid()).min(1),
-    midia: midiaInput.optional(),
+    message: z.string(),
+    groupIds: z.array(z.string().uuid()).min(1),
+    media: mediaInput.optional(),
   })
   // espelha a validação do domínio (mensagem não-vazia OU mídia) já na borda.
-  .refine((d) => d.mensagem.trim().length > 0 || d.midia !== undefined, {
+  .refine((d) => d.message.trim().length > 0 || d.media !== undefined, {
     message: "mensagem vazia e sem mídia",
     path: ["mensagem"],
   });
@@ -60,11 +60,11 @@ const criarDisparoInput = z
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /** PedidoEstado → status por-grupo do contrato (03-api §2). */
-function statusPorGrupo(
-  estado: "pendente" | "cancelado" | "entregue" | "nao_entregue",
+function statusPerGroup(
+  state: "pendente" | "cancelado" | "entregue" | "nao_entregue",
 ): "entregue" | "nao_entregue" | "aguardando_cobertura" {
-  if (estado === "entregue") return "entregue";
-  if (estado === "nao_entregue" || estado === "cancelado") return "nao_entregue";
+  if (state === "entregue") return "entregue";
+  if (state === "nao_entregue" || state === "cancelado") return "nao_entregue";
   // pendente → grupo ainda em espera = não-entregável-ainda (disparo-rapido.md).
   return "aguardando_cobertura";
 }
@@ -73,32 +73,32 @@ function statusPorGrupo(
 // Router
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const disparoRouter = router({
+export const blastRouter = router({
   // ── CREATE (disparo rápido; Idempotency-Key = disparo_id) ───────────────────
   // 202 { disparoId, totalGrupos, aceitos }. Validação no submit: msg não-vazia
   // (ou mídia) + ≥1 grupo; DisparoInvalidoError → BAD_REQUEST (nenhum pedido nasce).
-  create: efeitoExternoProcedure
-    .input(criarDisparoInput)
+  create: externalEffectProcedure
+    .input(createBlastInput)
     .mutation(async ({ ctx, input }) => {
-      const deps = depsPadrao(ctx.shopee);
+      const deps = defaultDeps(ctx.shopee);
       try {
-        const { aceitos } = await acionarDisparoRapido(
+        const { accepted } = await triggerQuickBlast(
           {
-            contaId: ctx.contaId as never,
-            disparoId: ctx.idempotencyKey as never,
-            mensagem: input.mensagem,
-            grupos: input.gruposIds as never,
-            ...(input.midia ? { midia: input.midia } : {}),
+            accountId: ctx.accountId as never,
+            blastId: ctx.idempotencyKey as never,
+            message: input.message,
+            groups: input.groupIds as never,
+            ...(input.media ? { media: input.media } : {}),
           },
           deps,
         );
         return {
-          disparoId: ctx.idempotencyKey,
-          totalGrupos: input.gruposIds.length,
-          aceitos,
+          blastId: ctx.idempotencyKey,
+          totalGroups: input.groupIds.length,
+          accepted,
         };
       } catch (err) {
-        if (err instanceof DisparoInvalidoError) {
+        if (err instanceof InvalidBlastError) {
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
         throw err;
@@ -109,32 +109,32 @@ export const disparoRouter = router({
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.disparo.findMany({
-            where: { contaId: ctx.contaId },
-            orderBy: [{ criadoEm: "desc" }, { disparoId: "desc" }],
-            take: limite + 1,
+          tx.blast.findMany({
+            where: { accountId: ctx.accountId },
+            orderBy: [{ createdAt: "desc" }, { blastId: "desc" }],
+            take: limit + 1,
             ...(input?.cursor
-              ? { cursor: { disparoId: input.cursor }, skip: 1 }
+              ? { cursor: { blastId: input.cursor }, skip: 1 }
               : {}),
-            include: { _count: { select: { grupos: true } } },
+            include: { _count: { select: { groups: true } } },
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = (temMais ? rows.slice(0, limite) : rows).map((d) => ({
-        disparoId: d.disparoId,
-        mensagem: d.mensagem,
-        estado: d.statusAgregado,
-        totalGrupos: d._count.grupos,
-        criadoEm: d.criadoEm,
+      const hasMore = rows.length > limit;
+      const items = (hasMore ? rows.slice(0, limit) : rows).map((d) => ({
+        blastId: d.blastId,
+        message: d.message,
+        state: d.aggregateStatus,
+        totalGroups: d._count.groups,
+        createdAt: d.createdAt,
       }));
       return {
         items,
-        nextCursor: temMais ? items[items.length - 1]!.disparoId : undefined,
+        nextCursor: hasMore ? items[items.length - 1]!.blastId : undefined,
       };
     }),
 
@@ -142,13 +142,13 @@ export const disparoRouter = router({
   // 03-api §2: { disparoId, mensagem, estado, progresso:{n,m}, porGrupo[] }.
   // n = pedidos terminais (entregue|nao_entregue|cancelado); m = total de grupos.
   get: publicProcedure
-    .input(z.object({ disparoId: z.string() }))
+    .input(z.object({ blastId: z.string() }))
     .query(async ({ ctx, input }) => {
-      const d = await withConta(
-        ctx.contaId,
+      const d = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.disparo.findUnique({
-            where: { disparoId: input.disparoId },
+          tx.blast.findUnique({
+            where: { blastId: input.blastId },
           }),
         ctx.db,
       );
@@ -156,30 +156,30 @@ export const disparoRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "disparo não encontrado" });
 
       // batch_id = disparo_id: os pedidos carregam o status por grupo.
-      const pedidos = await withConta(
-        ctx.contaId,
+      const jobs = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.pedido.findMany({
-            where: { contaId: ctx.contaId, batchId: input.disparoId },
-            select: { grupoId: true, estado: true, terminalMotivo: true },
+          tx.job.findMany({
+            where: { accountId: ctx.accountId, batchId: input.blastId },
+            select: { groupId: true, state: true, terminalReason: true },
           }),
         ctx.db,
       );
 
-      const porGrupo = pedidos.map((p) => ({
-        grupoId: p.grupoId,
-        status: statusPorGrupo(p.estado),
-        ...(p.terminalMotivo ? { motivo: p.terminalMotivo } : {}),
+      const byGroup = jobs.map((p) => ({
+        groupId: p.groupId,
+        status: statusPerGroup(p.state),
+        ...(p.terminalReason ? { reason: p.terminalReason } : {}),
       }));
-      const m = porGrupo.length;
-      const n = pedidos.filter((p) => p.estado !== "pendente").length;
+      const m = byGroup.length;
+      const n = jobs.filter((p) => p.state !== "pendente").length;
 
       return {
-        disparoId: d.disparoId,
-        mensagem: d.mensagem,
-        estado: d.statusAgregado,
-        progresso: { n, m },
-        porGrupo,
+        blastId: d.blastId,
+        message: d.message,
+        state: d.aggregateStatus,
+        progress: { n, m },
+        byGroup,
       };
     }),
 
@@ -187,11 +187,11 @@ export const disparoRouter = router({
   // Mesmo contrato de campanhas.reverter. Forçar NÃO se aplica ao disparo rápido.
   // Hooks vivos (fila.cancelar + transportePorChip) vêm da orquestração via
   // `runtimeControlesDaConta` (all-in-one): cancela pendentes E revoga enviados.
-  reverter: efeitoExternoProcedure
-    .input(z.object({ disparoId: z.string() }))
+  revert: externalEffectProcedure
+    .input(z.object({ blastId: z.string() }))
     .mutation(async ({ ctx, input }) => {
       // batch_id = disparo_id.
-      const r = await reverterDominio(depsReverter(ctx), ctx.contaId, input.disparoId);
+      const r = await revertDomain(revertDeps(ctx), ctx.accountId, input.blastId);
       return r;
     }),
 });

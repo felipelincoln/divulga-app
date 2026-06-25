@@ -7,35 +7,35 @@
 // `marcar` é idempotente via upsert no PK composto [chip_id, message_id] —
 // reenvio com o mesmo messageId determinístico é no-op.
 
-import { withConta, type PrismaClient } from "@divulga/db";
+import { withAccount, type PrismaClient } from "@divulga/db";
 import type { ChipId, MessageId } from "@divulga/contracts";
 
 import type { OutboundStore } from "./echo-guard.js";
 
 export interface PrismaOutboundStoreDeps {
   db: PrismaClient;
-  contaId: string;
+  accountId: string;
 }
 
 export function prismaEchoStore(deps: PrismaOutboundStoreDeps): OutboundStore {
-  const { db, contaId } = deps;
+  const { db, accountId } = deps;
   return {
-    async marcar(chipId: ChipId, messageId: MessageId): Promise<void> {
-      await withConta(
-        contaId,
+    async mark(chipId: ChipId, messageId: MessageId): Promise<void> {
+      await withAccount(
+        accountId,
         (tx) =>
           tx.chipOutboundDurable.upsert({
             where: { chipId_messageId: { chipId, messageId } },
             // Já existe (reenvio com mesmo id determinístico) → no-op.
             update: {},
-            create: { chipId, contaId, messageId },
+            create: { chipId, accountId, messageId },
           }),
         db,
       );
     },
-    async existe(chipId: ChipId, messageId: MessageId): Promise<boolean> {
-      const found = await withConta(
-        contaId,
+    async exists(chipId: ChipId, messageId: MessageId): Promise<boolean> {
+      const found = await withAccount(
+        accountId,
         (tx) =>
           tx.chipOutboundDurable.findUnique({
             where: { chipId_messageId: { chipId, messageId } },

@@ -14,8 +14,8 @@
 // geração de link — separação física de capacidades" + §Garantias "teste falha
 // se a central chamar generateShortLink".)
 
-import type { ThumbnailSegura } from "./anti-ssrf.js";
-import type { DesfechoResolucao, ParCanonico, SubIds } from "./types.js";
+import type { SecureThumbnail } from "./anti-ssrf.js";
+import type { ResolutionOutcome, CanonicalPair, SubIds } from "./types.js";
 
 /**
  * Uma conversion do relatório Shopee (conversionReport / validatedReport),
@@ -26,46 +26,46 @@ import type { DesfechoResolucao, ParCanonico, SubIds } from "./types.js";
  * Estruturalmente idêntico ao `ConversionShopee` que `reconciliarComissao`
  * consome (metricas) — fechamento limpo sem acoplar domínio↔shopee por tipo.
  */
-export interface ConversionShopee {
+export interface ShopeeConversion {
   readonly conversionId: string;
   readonly utmContent: string;
-  readonly receitaAoVivo: number;
-  readonly receitaValidada?: number | null;
+  readonly liveRevenue: number;
+  readonly validatedRevenue?: number | null;
 }
 
 /** Modo da puxada de relatório: ao-vivo (projeção) ou validado (confirmado). */
-export type ModoRelatorioComissao = "ao_vivo" | "validado";
+export type CommissionReportMode = "ao_vivo" | "validado";
 
 /**
  * Cliente da CHAVE CENTRAL — só-leitura. Resolve/valida produto e busca a
  * thumbnail segura. NÃO tem `gerarLinkAfiliado`: a separação é física, não
  * convencional. O flag `geraLink` é SEMPRE `false` aqui (assertível em runtime).
  */
-export interface ClienteCentral {
+export interface CentralClient {
   /** Discriminador físico: a central NUNCA gera link. */
-  readonly geraLink: false;
+  readonly generatesLink: false;
 
   /**
    * Resolve um link cru → produto canônico OU um dos 3 desfechos. É essa
    * resolução que VALIDA o link (resolveu → válido; inválido_definitivo →
    * recusado; falha_transitoria → a campanha reagenda).
    */
-  resolver(linkCru: string, contaId: string): Promise<DesfechoResolucao>;
+  resolve(rawLink: string, accountId: string): Promise<ResolutionOutcome>;
 
   /**
    * Busca a thumbnail do produto via chave central, com defesa anti-SSRF
    * completa. Independe do auto-unfurl da Shopee e das chaves da conta.
    */
-  buscarThumbnail(imagemUrl: string): Promise<ThumbnailSegura>;
+  fetchThumbnail(imageUrl: string): Promise<SecureThumbnail>;
 }
 
 /**
  * Cliente das CHAVES DA CONTA — o ÚNICO portador da capacidade de gerar link de
  * afiliado. Existe só quando a conta cadastrou chaves Shopee próprias.
  */
-export interface ClienteConta {
+export interface AccountClient {
   /** Discriminador físico: só este gera link. */
-  readonly geraLink: true;
+  readonly generatesLink: true;
 
   /**
    * Converte o produto em link de afiliado SOB a conta (`generateShortLink`),
@@ -74,7 +74,7 @@ export interface ClienteConta {
    * chaves da conta falharam (→ a campanha pausa e notifica, nunca cai pra
    * genérico em silêncio).
    */
-  gerarLinkAfiliado(produto: ParCanonico, subIds: SubIds): Promise<string>;
+  generateAffiliateLink(product: CanonicalPair, subIds: SubIds): Promise<string>;
 
   /**
    * Puxa o relatório de comissão DA CONTA (`conversionReport` ao-vivo /
@@ -82,11 +82,11 @@ export interface ClienteConta {
    * chaves da conta. Devolve a lista normalizada que `reconciliarComissao`
    * consome. Janela ≤ 90d (integracao-shopee §Comissão).
    */
-  puxarRelatorioComissao(p: {
-    readonly desde: Date;
-    readonly ate: Date;
-    readonly modo: ModoRelatorioComissao;
-  }): Promise<readonly ConversionShopee[]>;
+  pullCommissionReport(p: {
+    readonly since: Date;
+    readonly until: Date;
+    readonly mode: CommissionReportMode;
+  }): Promise<readonly ShopeeConversion[]>;
 }
 
 /**
@@ -96,7 +96,7 @@ export interface ClienteConta {
  */
 export interface ShopeeClient {
   readonly kind: "real";
-  readonly central: ClienteCentral;
+  readonly central: CentralClient;
   /** Só quando a conta tem chaves Shopee próprias (estado `ativa`). */
-  readonly conta?: ClienteConta;
+  readonly account?: AccountClient;
 }

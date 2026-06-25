@@ -14,10 +14,10 @@
 // numa corrida, o 2º writer não duplica e enxerga o link/produto do 1º.
 
 import type { Prisma, PrismaClient } from "@divulga/db";
-import { prisma as prismaSingleton, withConta } from "@divulga/db";
+import { prisma as prismaSingleton, withAccount } from "@divulga/db";
 
-import type { ProdutoCanonico } from "./types.js";
-import { hashLinkCru } from "./hash.js";
+import type { CanonicalProduct } from "./types.js";
+import { hashRawLink } from "./hash.js";
 
 // ────────────────────────────────────────────────────────────────────────────
 // produto_canonico — CROSS-CONTA (sem RLS)
@@ -31,50 +31,50 @@ import { hashLinkCru } from "./hash.js";
  *
  * NÃO roda sob withConta (a tabela não tem conta_id / RLS). Usa o client direto.
  */
-export async function getOrCreateProdutoCanonico(
-  prod: ProdutoCanonico,
+export async function getOrCreateCanonicalProduct(
+  prod: CanonicalProduct,
   client: PrismaClient = prismaSingleton,
 ): Promise<{ id: string }> {
-  const existente = await client.produtoCanonico.findUnique({
+  const existing = await client.canonicalProduct.findUnique({
     where: { shopId_itemId: { shopId: prod.shopId, itemId: prod.itemId } },
     select: { id: true },
   });
-  if (existente) {
+  if (existing) {
     // Atualiza o dado fresco (degradado→resolvido, preço novo) sem mexer no id.
-    await client.produtoCanonico.update({
-      where: { id: existente.id },
-      data: dadosProduto(prod),
+    await client.canonicalProduct.update({
+      where: { id: existing.id },
+      data: productData(prod),
     });
-    return existente;
+    return existing;
   }
   try {
-    const criado = await client.produtoCanonico.create({
-      data: { shopId: prod.shopId, itemId: prod.itemId, ...dadosProduto(prod) },
+    const created = await client.canonicalProduct.create({
+      data: { shopId: prod.shopId, itemId: prod.itemId, ...productData(prod) },
       select: { id: true },
     });
-    return criado;
+    return created;
   } catch (e) {
     // corrida: outro writer criou entre o findUnique e o create → re-lê.
-    if (ehConflitoUnico(e)) {
-      const agora = await client.produtoCanonico.findUnique({
+    if (isUniqueConflict(e)) {
+      const now = await client.canonicalProduct.findUnique({
         where: { shopId_itemId: { shopId: prod.shopId, itemId: prod.itemId } },
         select: { id: true },
       });
-      if (agora) return agora;
+      if (now) return now;
     }
     throw e;
   }
 }
 
-function dadosProduto(prod: ProdutoCanonico) {
+function productData(prod: CanonicalProduct) {
   return {
-    nome: prod.nome,
-    precoMin: prod.precoMin ?? null,
-    imagemUrl: prod.imagemUrl,
-    comissaoRate: prod.comissaoRate ?? null,
+    name: prod.name,
+    priceMin: prod.priceMin ?? null,
+    imageUrl: prod.imageUrl,
+    commissionRate: prod.commissionRate ?? null,
     shopName: prod.shopName,
-    degradado: prod.degradado,
-    resolvidoEm: new Date(),
+    degraded: prod.degraded,
+    resolvedAt: new Date(),
   };
 }
 
@@ -82,31 +82,31 @@ function dadosProduto(prod: ProdutoCanonico) {
 // resolucao_cache — por (conta × link_cru_hash), sob RLS
 // ────────────────────────────────────────────────────────────────────────────
 
-export type ResolucaoDesfechoDb = "resolvido" | "invalido_definitivo" | "falha_transitoria";
+export type ResolutionOutcomeDb = "resolvido" | "invalido_definitivo" | "falha_transitoria";
 
-export interface RegistroResolucao {
-  desfecho: ResolucaoDesfechoDb;
-  produtoCanonicoId?: string | null;
-  tentativas?: number;
-  proximaTentativaEm?: Date | null;
+export interface ResolutionRecord {
+  outcome: ResolutionOutcomeDb;
+  canonicalProductId?: string | null;
+  attempts?: number;
+  nextAttemptAt?: Date | null;
 }
 
 /** Lê o cache de resolução por (conta, link). `null` se não resolvido ainda. */
-export async function lerResolucao(
-  contaId: string,
-  linkCru: string,
+export async function readResolution(
+  accountId: string,
+  rawLink: string,
   client: PrismaClient = prismaSingleton,
-): Promise<{ desfecho: ResolucaoDesfechoDb; produtoCanonicoId: string | null; tentativas: number } | null> {
-  const hash = hashLinkCru(linkCru);
-  return withConta(
-    contaId,
+): Promise<{ outcome: ResolutionOutcomeDb; canonicalProductId: string | null; attempts: number } | null> {
+  const hash = hashRawLink(rawLink);
+  return withAccount(
+    accountId,
     async (tx) => {
-      const r = await tx.resolucaoCache.findUnique({
-        where: { contaId_linkCruHash: { contaId, linkCruHash: hash } },
-        select: { desfecho: true, produtoCanonicoId: true, tentativas: true },
+      const r = await tx.resolutionCache.findUnique({
+        where: { accountId_rawLinkHash: { accountId, rawLinkHash: hash } },
+        select: { outcome: true, canonicalProductId: true, attempts: true },
       });
       return r as
-        | { desfecho: ResolucaoDesfechoDb; produtoCanonicoId: string | null; tentativas: number }
+        | { outcome: ResolutionOutcomeDb; canonicalProductId: string | null; attempts: number }
         | null;
     },
     client,
@@ -114,31 +114,31 @@ export async function lerResolucao(
 }
 
 /** Upsert do cache de resolução por (conta, link). */
-export async function gravarResolucao(
-  contaId: string,
-  linkCru: string,
-  reg: RegistroResolucao,
+export async function saveResolution(
+  accountId: string,
+  rawLink: string,
+  rec: ResolutionRecord,
   client: PrismaClient = prismaSingleton,
 ): Promise<void> {
-  const hash = hashLinkCru(linkCru);
-  await withConta(
-    contaId,
+  const hash = hashRawLink(rawLink);
+  await withAccount(
+    accountId,
     async (tx) => {
-      await tx.resolucaoCache.upsert({
-        where: { contaId_linkCruHash: { contaId, linkCruHash: hash } },
+      await tx.resolutionCache.upsert({
+        where: { accountId_rawLinkHash: { accountId, rawLinkHash: hash } },
         create: {
-          contaId,
-          linkCruHash: hash,
-          desfecho: reg.desfecho,
-          produtoCanonicoId: reg.produtoCanonicoId ?? null,
-          tentativas: reg.tentativas ?? 0,
-          proximaTentativaEm: reg.proximaTentativaEm ?? null,
+          accountId,
+          rawLinkHash: hash,
+          outcome: rec.outcome,
+          canonicalProductId: rec.canonicalProductId ?? null,
+          attempts: rec.attempts ?? 0,
+          nextAttemptAt: rec.nextAttemptAt ?? null,
         },
         update: {
-          desfecho: reg.desfecho,
-          produtoCanonicoId: reg.produtoCanonicoId ?? null,
-          tentativas: reg.tentativas ?? 0,
-          proximaTentativaEm: reg.proximaTentativaEm ?? null,
+          outcome: rec.outcome,
+          canonicalProductId: rec.canonicalProductId ?? null,
+          attempts: rec.attempts ?? 0,
+          nextAttemptAt: rec.nextAttemptAt ?? null,
         },
       });
     },
@@ -150,11 +150,11 @@ export async function gravarResolucao(
 // link_afiliado_cache — get-or-create por (conta × produto × campanha × grupo)
 // ────────────────────────────────────────────────────────────────────────────
 
-export interface ChaveLinkAfiliado {
-  contaId: string;
-  produtoCanonicoId: string;
-  campanhaId: string;
-  grupoId: string;
+export interface AffiliateLinkKey {
+  accountId: string;
+  canonicalProductId: string;
+  campaignId: string;
+  groupId: string;
 }
 
 /**
@@ -163,50 +163,50 @@ export interface ChaveLinkAfiliado {
  * ON CONFLICT DO NOTHING + re-leitura) E nunca devolve o link de outra campanha
  * (subId1=campanha está na chave). (integracao-shopee §subId/§Garantias.)
  */
-export async function getOrCreateLinkAfiliado(
-  chave: ChaveLinkAfiliado,
-  gerar: () => Promise<string>,
+export async function getOrCreateAffiliateLink(
+  key: AffiliateLinkKey,
+  generate: () => Promise<string>,
   client: PrismaClient = prismaSingleton,
-): Promise<{ shortLink: string; criadoAgora: boolean }> {
+): Promise<{ shortLink: string; createdNow: boolean }> {
   const where = {
-    contaId_produtoCanonicoId_campanhaId_grupoId: { ...chave },
+    accountId_canonicalProductId_campaignId_groupId: { ...key },
   };
 
   // HIT?
-  const hit = await withConta(
-    chave.contaId,
-    (tx) => tx.linkAfiliadoCache.findUnique({ where, select: { shortLink: true } }),
+  const hit = await withAccount(
+    key.accountId,
+    (tx) => tx.affiliateLinkCache.findUnique({ where, select: { shortLink: true } }),
     client,
   );
-  if (hit) return { shortLink: hit.shortLink, criadoAgora: false };
+  if (hit) return { shortLink: hit.shortLink, createdNow: false };
 
   // MISS → gera FORA da transação (chamada de rede), depois insere idempotente.
-  const shortLink = await gerar();
+  const shortLink = await generate();
 
   try {
-    return await withConta(
-      chave.contaId,
+    return await withAccount(
+      key.accountId,
       async (tx) => {
-        const criado = await tx.linkAfiliadoCache.create({
-          data: { ...chave, shortLink },
+        const created = await tx.affiliateLinkCache.create({
+          data: { ...key, shortLink },
           select: { shortLink: true },
         });
-        return { shortLink: criado.shortLink, criadoAgora: true };
+        return { shortLink: created.shortLink, createdNow: true };
       },
       client,
     );
   } catch (e) {
-    if (ehConflitoUnico(e)) {
+    if (isUniqueConflict(e)) {
       // corrida: outro writer inseriu primeiro → reusa o link DELE (e descarta
       // o que acabamos de gerar). A re-leitura roda numa transação NOVA — a
       // anterior foi abortada pelo conflito (Postgres 25P02). Determinístico:
       // a PK (conta,produto,campanha,grupo) garante que o vencedor existe.
-      const agora = await withConta(
-        chave.contaId,
-        (tx) => tx.linkAfiliadoCache.findUnique({ where, select: { shortLink: true } }),
+      const now = await withAccount(
+        key.accountId,
+        (tx) => tx.affiliateLinkCache.findUnique({ where, select: { shortLink: true } }),
         client,
       );
-      if (agora) return { shortLink: agora.shortLink, criadoAgora: false };
+      if (now) return { shortLink: now.shortLink, createdNow: false };
     }
     throw e;
   }
@@ -221,19 +221,19 @@ export async function getOrCreateLinkAfiliado(
  * sobrescreve (um subId2 nunca é reusado p/ outro grupo). Idempotente: regravar
  * o MESMO (subid2→grupo) é no-op.
  */
-export async function registrarSubidMapa(
-  contaId: string,
+export async function registerSubidMap(
+  accountId: string,
   subid2: string,
-  grupoId: string,
+  groupId: string,
   client: PrismaClient = prismaSingleton,
 ): Promise<void> {
-  await withConta(
-    contaId,
+  await withAccount(
+    accountId,
     async (tx) => {
       // ON CONFLICT DO NOTHING: nunca sobrescreve o grupo de um subId2 existente.
-      await tx.subidMapa.upsert({
-        where: { contaId_subid2: { contaId, subid2 } },
-        create: { contaId, subid2, grupoId },
+      await tx.subidMap.upsert({
+        where: { accountId_subid2: { accountId, subid2 } },
+        create: { accountId, subid2, groupId },
         update: {}, // append-only: não toca o grupo existente
       });
     },
@@ -249,18 +249,18 @@ export async function registrarSubidMapa(
  * nunca sobrescreve o campanha de um subId1 existente (relatórios atrasados até
  * 90d resolvem à campanha original).
  */
-export async function registrarSubidCampanhaMapa(
-  contaId: string,
+export async function registerSubidCampaignMap(
+  accountId: string,
   subid1: string,
-  campanhaId: string,
+  campaignId: string,
   client: PrismaClient = prismaSingleton,
 ): Promise<void> {
-  await withConta(
-    contaId,
+  await withAccount(
+    accountId,
     async (tx) => {
-      await tx.subidCampanhaMapa.upsert({
-        where: { contaId_subid1: { contaId, subid1 } },
-        create: { contaId, subid1, campanhaId },
+      await tx.subidCampaignMap.upsert({
+        where: { accountId_subid1: { accountId, subid1 } },
+        create: { accountId, subid1, campaignId },
         update: {}, // append-only: não toca a campanha existente.
       });
     },
@@ -269,38 +269,38 @@ export async function registrarSubidCampanhaMapa(
 }
 
 /** Lê o campanha_id de um subId1 (pra reconciliar o relatório de comissão). */
-export async function lerSubidCampanhaMapa(
-  contaId: string,
+export async function readSubidCampaignMap(
+  accountId: string,
   subid1: string,
   client: PrismaClient = prismaSingleton,
 ): Promise<string | null> {
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const r = await tx.subidCampanhaMapa.findUnique({
-        where: { contaId_subid1: { contaId, subid1 } },
-        select: { campanhaId: true },
+      const r = await tx.subidCampaignMap.findUnique({
+        where: { accountId_subid1: { accountId, subid1 } },
+        select: { campaignId: true },
       });
-      return r?.campanhaId ?? null;
+      return r?.campaignId ?? null;
     },
     client,
   );
 }
 
 /** Lê o grupo de um subId2 (pra reconciliar o relatório de comissão). */
-export async function lerSubidMapa(
-  contaId: string,
+export async function readSubidMap(
+  accountId: string,
   subid2: string,
   client: PrismaClient = prismaSingleton,
 ): Promise<string | null> {
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const r = await tx.subidMapa.findUnique({
-        where: { contaId_subid2: { contaId, subid2 } },
-        select: { grupoId: true },
+      const r = await tx.subidMap.findUnique({
+        where: { accountId_subid2: { accountId, subid2 } },
+        select: { groupId: true },
       });
-      return r?.grupoId ?? null;
+      return r?.groupId ?? null;
     },
     client,
   );
@@ -311,7 +311,7 @@ export async function lerSubidMapa(
 // ────────────────────────────────────────────────────────────────────────────
 
 /** `true` se o erro é violação de unique constraint do Prisma (P2002). */
-export function ehConflitoUnico(e: unknown): e is Prisma.PrismaClientKnownRequestError {
+export function isUniqueConflict(e: unknown): e is Prisma.PrismaClientKnownRequestError {
   return (
     typeof e === "object" &&
     e !== null &&

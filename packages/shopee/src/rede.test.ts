@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ENDPOINT_BR } from "./graphql.js";
-import { fetcherImagem, resolvedorEncurtadoSeguro, transporteFetch } from "./rede.js";
+import { imageFetcher, secureShortlinkResolver, transportFetch } from "./rede.js";
 
 function resposta(status: number, body: string, headers: Record<string, string> = {}): Response {
   return new Response(body, { status, headers });
@@ -17,7 +17,7 @@ describe("transporteFetch", () => {
     const fetchImpl = vi.fn(async () =>
       resposta(200, JSON.stringify({ data: { productOfferV2: { nodes: [] } } })),
     );
-    const t = transporteFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const t = transportFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
 
     const payload = JSON.stringify({ query: "{ping}" });
     const headers = { Authorization: "SHA256 Credential=X, Timestamp=1, Signature=abc", "Content-Type": "application/json" };
@@ -35,7 +35,7 @@ describe("transporteFetch", () => {
 
   it("corpo não-JSON (5xx HTML) → json={} e status preservado", async () => {
     const fetchImpl = vi.fn(async () => resposta(503, "<html>oops</html>"));
-    const t = transporteFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const t = transportFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await t(ENDPOINT_BR, {}, "{}");
     expect(r.status).toBe(503);
     expect(r.json).toEqual({});
@@ -45,7 +45,7 @@ describe("transporteFetch", () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error("ECONNRESET");
     });
-    const t = transporteFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const t = transportFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
     await expect(t(ENDPOINT_BR, {}, "{}")).rejects.toThrow("ECONNRESET");
   });
 });
@@ -55,7 +55,7 @@ describe("fetcherImagem (um hop)", () => {
     const fetchImpl = vi.fn(async () =>
       resposta(302, "", { location: "https://shopee.com.br/product/1/2" }),
     );
-    const f = fetcherImagem({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const f = imageFetcher({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await f("https://s.shopee.com.br/abc", "1.2.3.4", 5000);
     expect(r.status).toBe(302);
     expect(r.location).toBe("https://shopee.com.br/product/1/2");
@@ -66,7 +66,7 @@ describe("fetcherImagem (um hop)", () => {
     const fetchImpl = vi.fn(async () =>
       resposta(200, "JPEGBYTES", { "content-type": "image/jpeg" }),
     );
-    const f = fetcherImagem({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const f = imageFetcher({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await f("https://cf.shopee.com.br/x.jpg", "1.2.3.4", 5000);
     expect(r.status).toBe(200);
     expect(r.contentType).toBe("image/jpeg");
@@ -84,22 +84,22 @@ describe("resolvedorEncurtadoSeguro", () => {
       }
       return resposta(200, "");
     });
-    const r = resolvedorEncurtadoSeguro(
+    const r = secureShortlinkResolver(
       dnsPublico,
-      fetcherImagem({ fetchImpl: fetchImpl as unknown as typeof fetch }),
+      imageFetcher({ fetchImpl: fetchImpl as unknown as typeof fetch }),
     );
-    const par = await r("https://s.shopee.com.br/AbCdEf");
-    expect(par).toEqual({ shopId: 789n, itemId: 1011n });
+    const pair = await r("https://s.shopee.com.br/AbCdEf");
+    expect(pair).toEqual({ shopId: 789n, itemId: 1011n });
   });
 
   it("recusa host fora da allowlist (anti-SSRF)", async () => {
-    const r = resolvedorEncurtadoSeguro(dnsPublico, fetcherImagem({ fetchImpl: (async () => resposta(200, "")) as unknown as typeof fetch }));
+    const r = secureShortlinkResolver(dnsPublico, imageFetcher({ fetchImpl: (async () => resposta(200, "")) as unknown as typeof fetch }));
     await expect(r("https://evil.example.com/x")).rejects.toThrow(/allowlist/);
   });
 
   it("recusa quando o host resolve pra IP privado (anti-SSRF)", async () => {
     const dnsPrivado = async () => ["169.254.169.254"]; // metadata
-    const r = resolvedorEncurtadoSeguro(dnsPrivado, fetcherImagem({ fetchImpl: (async () => resposta(200, "")) as unknown as typeof fetch }));
+    const r = secureShortlinkResolver(dnsPrivado, imageFetcher({ fetchImpl: (async () => resposta(200, "")) as unknown as typeof fetch }));
     await expect(r("https://s.shopee.com.br/AbCdEf")).rejects.toThrow(/privado/);
   });
 });

@@ -40,7 +40,7 @@ export const createCallerFactory = t.createCallerFactory;
  * garantida no domínio (acao_forcar único, lote_reverter único, disparo_id =
  * idempotency-key) — aqui só impomos a presença da chave na borda.
  */
-const exigeIdempotencyKey = middleware(({ ctx, next }) => {
+const requireIdempotencyKey = middleware(({ ctx, next }) => {
   const key = ctx.idempotencyKey;
   if (!key) {
     throw new TRPCError({
@@ -52,4 +52,4 @@ const exigeIdempotencyKey = middleware(({ ctx, next }) => {
 });
 
 /** Procedure p/ as 3 mutations de efeito externo (Idempotency-Key garantido). */
-export const efeitoExternoProcedure = publicProcedure.use(exigeIdempotencyKey);
+export const externalEffectProcedure = publicProcedure.use(requireIdempotencyKey);

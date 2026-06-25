@@ -7,120 +7,120 @@
 //   - o worker (ingestão onInbound)  → por `grupoEntradaJid`.
 // Os dois reusam a MESMA montagem (`montarSnapshot`) — sem divergência.
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import type { PrismaClient, Prisma } from "@divulga/db";
-import type { ContaId, GrupoId } from "@divulga/queue";
+import type { AccountId, GroupId } from "@divulga/queue";
 
-import type { Cupom, VariavelLib } from "../montagem/tipos.js";
-import type { CampanhaSnapshot } from "./tipos.js";
+import type { Coupon, VariableLib } from "../montagem/tipos.js";
+import type { CampaignSnapshot } from "./tipos.js";
 
 /** Linha de campanha já com os includes que a montagem precisa. */
-type CampanhaComInclude = Prisma.CampanhaGetPayload<{
-  include: { template: true; cupom: true; grupos: { include: { grupo: true } } };
+type CampaignWithInclude = Prisma.CampanhaGetPayload<{
+  include: { template: true; coupon: true; groups: { include: { group: true } } };
 }>;
 
 const SNAPSHOT_INCLUDE = {
   template: true,
-  cupom: true,
-  grupos: { include: { grupo: true } },
+  coupon: true,
+  groups: { include: { group: true } },
 } satisfies Prisma.CampanhaInclude;
 
 /**
  * Monta o `CampanhaSnapshot` a partir da linha de campanha (com includes) e da
  * conta. Pura LEITURA — sem efeitos. Compartilhada pelos dois carregadores.
  */
-async function montarSnapshot(
+async function buildSnapshot(
   tx: Prisma.TransactionClient,
-  contaId: string,
-  c: CampanhaComInclude,
-): Promise<CampanhaSnapshot> {
-  const conta = await tx.conta.findUnique({ where: { id: contaId } });
-  const cooldownDuracaoMs =
-    c.cooldownDuracaoOverrideMs ?? conta?.cooldownDuracaoMs ?? 43_200_000;
+  accountId: string,
+  c: CampaignWithInclude,
+): Promise<CampaignSnapshot> {
+  const account = await tx.account.findUnique({ where: { id: accountId } });
+  const cooldownDurationMs =
+    c.cooldownDurationOverrideMs ?? account?.cooldownDurationMs ?? 43_200_000;
 
   // grupos-alvo elegíveis (estado ativo, membership ∈ {ativo,curado}, habilitado).
-  const grupos: GrupoId[] = c.grupos
+  const groups: GroupId[] = c.groups
     .filter(
       (cg) =>
-        cg.grupo.estado === "ativo" &&
-        cg.grupo.habilitado &&
-        (cg.grupo.membership === "ativo" || cg.grupo.membership === "curado"),
+        cg.group.state === "ativo" &&
+        cg.group.enabled &&
+        (cg.group.membership === "ativo" || cg.group.membership === "curado"),
     )
-    .map((cg) => cg.grupoId as GrupoId);
+    .map((cg) => cg.groupId as GroupId);
 
   // variáveis da conta (slug → valores).
-  const vars = await tx.variavel.findMany({
-    where: { contaId, estado: "ativo" },
-    include: { valores: true },
+  const vars = await tx.variable.findMany({
+    where: { accountId, state: "ativo" },
+    include: { values: true },
   });
-  const variaveis: VariavelLib[] = vars.map((v) => ({
+  const variables: VariableLib[] = vars.map((v) => ({
     slug: v.slug.replace(/^\$/, ""),
-    valores: v.valores.map((vv) => vv.valor),
+    values: v.values.map((vv) => vv.value),
   }));
 
-  const cupom: Cupom | null = c.cupom
+  const coupon: Coupon | null = c.coupon
     ? {
-        tipo: c.cupom.tipo,
-        valor: Number(c.cupom.valor),
-        tetoDesconto: c.cupom.tetoDesconto ? Number(c.cupom.tetoDesconto) : null,
-        codigo: c.cupom.codigo,
-        shopIdRestricao: c.cupom.shopIdRestricao,
-        minimoCompra: c.cupom.minimoCompra ? Number(c.cupom.minimoCompra) : null,
-        validadeInicio: c.cupom.validadeInicio,
-        validadeFim: c.cupom.validadeFim,
-        ativo: c.cupom.status === "ativo",
+        type: c.coupon.type,
+        value: Number(c.coupon.value),
+        discountCap: c.coupon.discountCap ? Number(c.coupon.discountCap) : null,
+        code: c.coupon.code,
+        shopIdRestriction: c.coupon.shopIdRestriction,
+        minPurchase: c.coupon.minPurchase ? Number(c.coupon.minPurchase) : null,
+        validFrom: c.coupon.validFrom,
+        validUntil: c.coupon.validUntil,
+        active: c.coupon.status === "ativo",
       }
     : null;
 
-  const janela = c.janela as { inicio: string; fim: string } | null;
+  const window = c.window as { start: string; end: string } | null;
 
   return {
-    campanhaId: c.id,
-    contaId: contaId as ContaId,
-    grupos,
+    campaignId: c.id,
+    accountId: accountId as AccountId,
+    groups,
     template: {
-      corpo: c.template?.corpo ?? "$link_produto",
+      body: c.template?.body ?? "$link_produto",
       version: c.template?.version ?? 1,
     },
-    variaveis,
-    cupom,
+    variables,
+    coupon,
     preview: {
-      titulo: c.previewTitulo,
-      descricao: c.previewDescricao,
-      imagem: c.previewImagem,
-      corFundo: c.previewCorFundo,
+      title: c.previewTitle,
+      description: c.previewDescription,
+      image: c.previewImage,
+      backgroundColor: c.previewBackgroundColor,
     },
-    previewModo: c.previewModo,
-    politica:
-      janela && c.intervaloMs != null
+    previewMode: c.previewMode,
+    policy:
+      window && c.intervalMs != null
         ? {
-            janela,
-            dias_semana: c.diasSemana,
-            intervalo_seg: Math.round(c.intervaloMs / 1000),
+            window,
+            week_days: c.daysOfWeek,
+            interval_sec: Math.round(c.intervalMs / 1000),
           }
         : undefined,
-    converterAfiliado: c.converterAfiliado,
-    cooldownDuracaoMs,
-  } satisfies CampanhaSnapshot;
+    convertAffiliate: c.convertAffiliate,
+    cooldownDurationMs,
+  } satisfies CampaignSnapshot;
 }
 
 /**
  * Carrega o snapshot da campanha do banco por `campanhaId` (rota colagem da api).
  */
-export async function carregarCampanhaSnapshot(
+export async function loadCampaignSnapshot(
   db: PrismaClient,
-  contaId: string,
-  campanhaId: string,
-): Promise<CampanhaSnapshot | null> {
-  return withConta(
-    contaId,
+  accountId: string,
+  campaignId: string,
+): Promise<CampaignSnapshot | null> {
+  return withAccount(
+    accountId,
     async (tx) => {
-      const c = await tx.campanha.findUnique({
-        where: { id: campanhaId },
+      const c = await tx.campaign.findUnique({
+        where: { id: campaignId },
         include: SNAPSHOT_INCLUDE,
       });
       if (!c) return null;
-      return montarSnapshot(tx, contaId, c);
+      return buildSnapshot(tx, accountId, c);
     },
     db,
   );
@@ -134,43 +134,43 @@ export async function carregarCampanhaSnapshot(
  * Empate (>1 ativa) → mais recente (determinístico). Nenhuma → null
  * (`onInbound` devolve `ignorado_sem_campanha`).
  */
-export async function carregarCampanhaPorGrupoEntrada(
+export async function loadCampaignByEntryGroup(
   db: PrismaClient,
-  contaId: string,
-  grupoEntradaJid: string,
-): Promise<CampanhaSnapshot | null> {
-  return withConta(
-    contaId,
+  accountId: string,
+  entryGroupJid: string,
+): Promise<CampaignSnapshot | null> {
+  return withAccount(
+    accountId,
     async (tx) => {
-      const conta = await tx.conta.findUnique({
-        where: { id: contaId },
-        select: { grupoEntradaJid: true },
+      const account = await tx.account.findUnique({
+        where: { id: accountId },
+        select: { entryGroupJid: true },
       });
-      const central = conta?.grupoEntradaJid === grupoEntradaJid;
+      const central = account?.entryGroupJid === entryGroupJid;
 
       // Campanhas ativas com fonte=grupo_entrada (ordenadas mais-recente-primeiro
       // p/ desempate determinístico).
-      const candidatas = await tx.campanha.findMany({
+      const candidates = await tx.campaign.findMany({
         where: {
-          contaId,
+          accountId,
           status: "ativa",
-          estado: "ativo",
-          fonte: "grupo_entrada",
+          state: "ativo",
+          source: "grupo_entrada",
         },
         include: SNAPSHOT_INCLUDE,
-        orderBy: { criadoEm: "desc" },
+        orderBy: { createdAt: "desc" },
       });
 
-      const alvo = candidatas.find((c) => {
+      const target = candidates.find((c) => {
         // modelo central: a conta tem 1 grupo de entrada → qualquer campanha ativa casa.
         if (central) return true;
         // por-campanha: fonteConfig.grupo_entrada_jid casa o jid.
-        const cfg = c.fonteConfig as { grupo_entrada_jid?: string } | null;
-        return cfg?.grupo_entrada_jid === grupoEntradaJid;
+        const cfg = c.sourceConfig as { entry_group_jid?: string } | null;
+        return cfg?.entry_group_jid === entryGroupJid;
       });
-      if (!alvo) return null;
+      if (!target) return null;
 
-      return montarSnapshot(tx, contaId, alvo);
+      return buildSnapshot(tx, accountId, target);
     },
     db,
   );

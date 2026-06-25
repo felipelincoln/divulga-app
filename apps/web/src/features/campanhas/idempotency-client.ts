@@ -8,7 +8,7 @@
 import type { AppRouter } from '@divulga/api'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 
-export function criarClienteComChave(idempotencyKey: string) {
+export function createClientWithKey(idempotencyKey: string) {
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({

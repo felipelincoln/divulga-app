@@ -17,11 +17,11 @@
 
 import type { ChipId } from "@divulga/queue";
 
-export interface CadenciaConfig {
+export interface CadenceConfig {
   /** Horas da janela ativa dos chips no dia (base do piso). 24 = dia inteiro. */
-  janelaAtivaHoras: number;
+  activeWindowHours: number;
   /** Limite efetivo do dia (saldo_diario.limite_efetivo). */
-  limiteEfetivoDia: number;
+  effectiveDayLimit: number;
   /** Jitter mínimo somado em volta do piso (ms). */
   jitterMinMs: number;
   /** Jitter máximo somado em volta do piso (ms). */
@@ -41,19 +41,19 @@ function randInt(min: number, max: number, rng: Rng): number {
  * Piso de cadência (ms) p/ um limite efetivo numa janela. Limite 0 → piso = a
  * janela inteira (sem envios; o gate de saldo trata o chip lotado antes disso).
  */
-export function pisoMs(cfg: { janelaAtivaHoras: number; limiteEfetivoDia: number }): number {
-  const janelaSeg = cfg.janelaAtivaHoras * 3600;
-  if (cfg.limiteEfetivoDia <= 0) return Math.ceil(janelaSeg) * 1000;
-  return Math.ceil(janelaSeg / cfg.limiteEfetivoDia) * 1000;
+export function floorMs(cfg: { activeWindowHours: number; effectiveDayLimit: number }): number {
+  const windowSec = cfg.activeWindowHours * 3600;
+  if (cfg.effectiveDayLimit <= 0) return Math.ceil(windowSec) * 1000;
+  return Math.ceil(windowSec / cfg.effectiveDayLimit) * 1000;
 }
 
 /**
  * Estado de cadência por chip (in-memory do runner). `proximo[chip]` é o epoch-ms
  * a partir do qual o chip pode enviar de novo.
  */
-export class Cadencia {
-  private readonly proximo = new Map<string, number>();
-  private readonly configs = new Map<string, CadenciaConfig>();
+export class Cadence {
+  private readonly next = new Map<string, number>();
+  private readonly configs = new Map<string, CadenceConfig>();
   private readonly rng: Rng;
 
   constructor(rng: Rng = Math.random) {
@@ -61,14 +61,14 @@ export class Cadencia {
   }
 
   /** Recomputa quando o limite muda (passo da rampa, reset diário). */
-  configurar(chipId: ChipId, cfg: CadenciaConfig): void {
+  configure(chipId: ChipId, cfg: CadenceConfig): void {
     this.configs.set(chipId, cfg);
   }
 
-  pisoMs(chipId: ChipId): number {
+  floorMs(chipId: ChipId): number {
     const cfg = this.configs.get(chipId);
     if (!cfg) return 0;
-    return pisoMs(cfg);
+    return floorMs(cfg);
   }
 
   /**
@@ -81,19 +81,19 @@ export class Cadencia {
    * GATE DE SALDO (limite_efetivo), não pelo espaçamento. A segurança do rate é
    * ajustada pelo intervalo `chip.jitterMin/MaxMs` (ex.: 10–30s em produção).
    */
-  registrarEnvio(chipId: ChipId, now: Date): void {
+  registerSend(chipId: ChipId, now: Date): void {
     const cfg = this.configs.get(chipId);
-    const intervalo = cfg ? randInt(cfg.jitterMinMs, cfg.jitterMaxMs, this.rng) : 0;
-    this.proximo.set(chipId, now.getTime() + intervalo);
+    const interval = cfg ? randInt(cfg.jitterMinMs, cfg.jitterMaxMs, this.rng) : 0;
+    this.next.set(chipId, now.getTime() + interval);
   }
 
   /** Epoch-ms do próximo envio permitido (0 = pode enviar já). */
-  proximoEnvioPermitidoEm(chipId: ChipId): number {
-    return this.proximo.get(chipId) ?? 0;
+  nextSendAllowedAt(chipId: ChipId): number {
+    return this.next.get(chipId) ?? 0;
   }
 
   /** Quanto falta (ms) p/ o próximo envio; <=0 = já liberado. */
-  esperaMs(chipId: ChipId, now: Date): number {
-    return this.proximoEnvioPermitidoEm(chipId) - now.getTime();
+  waitMs(chipId: ChipId, now: Date): number {
+    return this.nextSendAllowedAt(chipId) - now.getTime();
   }
 }

@@ -18,40 +18,40 @@ import type { Post } from "@divulga/contracts";
 // só COMPÕE o quadro do card sobre ela (não re-comprime/re-valida).
 // `degradado` = item fora do programa → card genérico (decidido na resolução).
 // ───────────────────────────────────────────────────────────────────────────
-export interface ProdutoCanonico {
+export interface CanonicalProduct {
   /** par canônico (shop × item) — identidade do produto. */
   readonly shopId: bigint | number;
   readonly itemId: bigint | number;
-  readonly nome: string | null;
+  readonly name: string | null;
   /** preço base em reais; null = sem preço (não calcula desconto). */
-  readonly preco: number | null;
+  readonly price: number | null;
   /** ref/URL opaca da imagem segura já normalizada; null = sem card. */
-  readonly imagemSegura: string | null;
+  readonly safeImage: string | null;
   /** item fora do programa → card cai pro genérico (resolução decide). */
-  readonly degradado: boolean;
+  readonly degraded: boolean;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
 // CUPOM (biblioteca manual; entra só se aplicável). Campos = data-model §6.
 // `validade` é o par início/fim (null = sem limite daquele lado).
 // ───────────────────────────────────────────────────────────────────────────
-export type CupomTipo = "fixo_reais" | "percentual";
+export type CouponType = "fixo_reais" | "percentual";
 
-export interface Cupom {
-  readonly tipo: CupomTipo;
+export interface Coupon {
+  readonly type: CouponType;
   /** R$ no fixo; pontos percentuais (0–100) no percentual. */
-  readonly valor: number;
+  readonly value: number;
   /** teto de desconto em R$ — OBRIGATÓRIO no percentual. */
-  readonly tetoDesconto: number | null;
-  readonly codigo: string;
+  readonly discountCap: number | null;
+  readonly code: string;
   /** restrição de loja: só aplica se casar com o shopId do produto. */
-  readonly shopIdRestricao: bigint | number | null;
+  readonly shopIdRestriction: bigint | number | null;
   /** mínimo de compra em R$ — preço deve alcançar. */
-  readonly minimoCompra: number | null;
-  readonly validadeInicio: Date | null;
-  readonly validadeFim: Date | null;
+  readonly minPurchase: number | null;
+  readonly validFrom: Date | null;
+  readonly validUntil: Date | null;
   /** status manual (ativo/inativo) — inativo não entra. */
-  readonly ativo: boolean;
+  readonly active: boolean;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -60,33 +60,33 @@ export interface Cupom {
 // Lista vazia → resolve vazio (o sorteio nunca falha).
 // O `slug` é sem o `$` (ex. "saudacao"); o template usa `$saudacao`.
 // ───────────────────────────────────────────────────────────────────────────
-export interface VariavelLib {
+export interface VariableLib {
   readonly slug: string;
-  readonly valores: readonly string[];
+  readonly values: readonly string[];
 }
 
 // ───────────────────────────────────────────────────────────────────────────
 // CONTROLES DE PRÉVIA do card (config da campanha). campanha.md / data-model §3.
 // Defaults: título on · descrição on · imagem original · fundo #ffffff.
 // ───────────────────────────────────────────────────────────────────────────
-export type PreviaImagem = "original" | "paisagem";
+export type PreviewImage = "original" | "paisagem";
 
 export interface PreviewConfig {
   /** card mostra o nome do produto. */
-  readonly titulo: boolean;
+  readonly title: boolean;
   /** card mostra o preço. */
-  readonly descricao: boolean;
+  readonly description: boolean;
   /** original (proporção nativa) ou paisagem (quadro 1200×630 → card grande). */
-  readonly imagem: PreviaImagem;
+  readonly image: PreviewImage;
   /** cor de fundo do quadro paisagem, hex #rrggbb (só usada em paisagem). */
-  readonly corFundo: string;
+  readonly backgroundColor: string;
 }
 
 export const PREVIEW_DEFAULT: PreviewConfig = {
-  titulo: true,
-  descricao: true,
-  imagem: "original",
-  corFundo: "#ffffff",
+  title: true,
+  description: true,
+  image: "original",
+  backgroundColor: "#ffffff",
 };
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -97,45 +97,45 @@ export const PREVIEW_DEFAULT: PreviewConfig = {
 //   - `modo`      : card (preview de link) vs mídia (arquivo de imagem).
 // ───────────────────────────────────────────────────────────────────────────
 export interface TemplateRef {
-  readonly corpo: string;
+  readonly body: string;
   readonly version: number;
 }
 
-export type ModoPost = "card" | "midia";
+export type PostMode = "card" | "midia";
 
-export interface MontagemEntrada {
-  readonly idPedido: string;
-  readonly produto: ProdutoCanonico;
+export interface AssemblyInput {
+  readonly jobId: string;
+  readonly product: CanonicalProduct;
   /** link de produto JÁ resolvido (genérico ou afiliado) — só é inserido. */
   readonly link: string;
   readonly template: TemplateRef;
-  readonly variaveis: readonly VariavelLib[];
-  readonly cupom?: Cupom | null;
+  readonly variables: readonly VariableLib[];
+  readonly coupon?: Coupon | null;
   readonly preview: PreviewConfig;
-  readonly modo: ModoPost;
+  readonly mode: PostMode;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
 // SAÍDA — o Post de contracts + o template_version que viaja no pedido.
 // ───────────────────────────────────────────────────────────────────────────
-export interface MontagemResultado {
+export interface AssemblyResult {
   readonly post: Post;
   readonly templateVersion: number;
 }
 
 // Ramo degradado: produto inválido → a montagem RECUSA montar (bloqueia, não
 // renderiza link vazio). Lançada por `montarPost`.
-export class ProdutoInvalidoError extends Error {
-  constructor(motivo: string) {
-    super(`montagem recusada: ${motivo}`);
+export class InvalidProductError extends Error {
+  constructor(reason: string) {
+    super(`montagem recusada: ${reason}`);
     this.name = "ProdutoInvalidoError";
   }
 }
 
 // Template mal-formado (bloco não-balanceado). Lançada pelo parser.
-export class TemplateMalFormadoError extends Error {
-  constructor(motivo: string) {
-    super(`template mal-formado: ${motivo}`);
+export class MalformedTemplateError extends Error {
+  constructor(reason: string) {
+    super(`template mal-formado: ${reason}`);
     this.name = "TemplateMalFormadoError";
   }
 }

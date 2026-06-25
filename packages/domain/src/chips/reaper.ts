@@ -14,18 +14,18 @@
 // Também varre leases de raia órfãos (delega à fila) p/ o atribuidor reagir.
 
 import type { PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
-import type { ContaId, Fila, GrupoId } from "@divulga/queue";
+import { withAccount } from "@divulga/db";
+import type { AccountId, Queue, GroupId } from "@divulga/queue";
 
-import { NOTIF_NOOP, type NotificacoesPort } from "../notificacoes/port.js";
-import { diaNoFuso } from "./saldo.js";
-import { varrerCobertura } from "./cobertura.js";
+import { NOTIF_NOOP, type NotificationsPort } from "../notificacoes/port.js";
+import { dayInTz } from "./saldo.js";
+import { sweepCoverage } from "./cobertura.js";
 
 export interface ReaperDeps {
   db: PrismaClient;
-  fila: Fila;
+  queue: Queue;
   /** Fuso da conta p/ derivar o dia do saldo no estorno. */
-  fusoConta: string;
+  accountTz: string;
   /**
    * Porta de notificações (efeito colateral aditivo). Default = no-op. Emite
    * `despacho_incerto` (aviso) no ramo PÓS-ENVIO — número caiu após chamar send,
@@ -33,100 +33,100 @@ export interface ReaperDeps {
    * Também emite `grupo_descoberto` quando o varredor de cobertura marca um pedido
    * de campanha `aguardando_cobertura` (grupo sem chip curado).
    */
-  notif?: NotificacoesPort;
+  notif?: NotificationsPort;
   now?: () => Date;
 }
 
-export interface ReaperResultado {
+export interface ReaperResult {
   /** Raias liberadas por lease órfão (o atribuidor pode reagir). */
-  raiasLivres: GrupoId[];
+  freeLanes: GroupId[];
   /** Pedidos não-despachados reabertos p/ failover. */
-  reabertosFailover: string[];
+  reopenedFailover: string[];
   /** Pedidos despachados pré-envio estornados (débito devolvido) + reabertos. */
-  estornados: string[];
+  reverted: string[];
   /** Pedidos pós-envio fechados conservador como entregue (despacho_incerto). */
-  fechadosIncerto: string[];
+  closedUncertain: string[];
   /** Grupos recém-marcados aguardando_cobertura (grupo_descoberto emitido). */
-  semCobertura: GrupoId[];
+  noCoverage: GroupId[];
 }
 
-interface ExpiradoRow {
-  id_pedido: string;
-  grupo_id: string;
+interface ExpiredRow {
+  job_id: string;
+  group_id: string;
 }
 
-interface DespachoMini {
+interface DispatchMini {
   chipId: string;
-  sendChamado: boolean;
+  sendCalled: boolean;
 }
 
 export class Reaper {
   private readonly db: PrismaClient;
-  private readonly fila: Fila;
-  private readonly fusoConta: string;
-  private readonly notif: NotificacoesPort;
+  private readonly queue: Queue;
+  private readonly accountTz: string;
+  private readonly notif: NotificationsPort;
   private readonly now: () => Date;
 
   constructor(deps: ReaperDeps) {
     this.db = deps.db;
-    this.fila = deps.fila;
-    this.fusoConta = deps.fusoConta;
+    this.queue = deps.queue;
+    this.accountTz = deps.accountTz;
     this.notif = deps.notif ?? NOTIF_NOOP;
     this.now = deps.now ?? (() => new Date());
   }
 
-  async tick(contaId: string): Promise<ReaperResultado> {
+  async tick(accountId: string): Promise<ReaperResult> {
     const now = this.now();
-    const dia = diaNoFuso(now, this.fusoConta);
+    const day = dayInTz(now, this.accountTz);
 
     // A. Leases de raia órfãos → libera a raia (a fila já a torna adquirível).
-    const raiasLivres = await this.fila.reapStaleLeases(contaId as ContaId);
+    const freeLanes = await this.queue.reapStaleLeases(accountId as AccountId);
 
-    const reabertosFailover: string[] = [];
-    const estornados: string[] = [];
-    const fechadosIncerto: string[] = [];
+    const reopenedFailover: string[] = [];
+    const reverted: string[] = [];
+    const closedUncertain: string[] = [];
     // Grupos dos pedidos fechados-incerto, p/ notificar PÓS-COMMIT (entidade=grupo).
-    const incertoGrupos: string[] = [];
+    const uncertainGroups: string[] = [];
 
     // B. Pedidos com lease de PEDIDO expirado, ramificando por despacho.
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       async (tx) => {
-        const expirados = await tx.$queryRaw<ExpiradoRow[]>`
+        const expired = await tx.$queryRaw<ExpiredRow[]>`
           SELECT id_pedido, grupo_id FROM pedido
-          WHERE conta_id = ${contaId}
+          WHERE conta_id = ${accountId}
             AND estado = 'pendente' AND sub_estado = 'em_lease'
             AND disponivel_em IS NOT NULL AND disponivel_em < ${now}
           FOR UPDATE SKIP LOCKED
         `;
 
-        for (const p of expirados) {
-          const d = (await tx.despacho.findUnique({
-            where: { idPedido: p.id_pedido },
-            select: { chipId: true, sendChamado: true },
-          })) as DespachoMini | null;
+        for (const p of expired) {
+          const d = (await tx.dispatch.findUnique({
+            where: { jobId: p.job_id },
+            select: { chipId: true, sendCalled: true },
+          })) as DispatchMini | null;
 
           if (!d) {
             // NÃO-DESPACHADO: número caiu antes de despachar → livre p/ failover.
             await tx.$executeRaw`
               UPDATE pedido SET sub_estado = 'elegivel', disponivel_em = NULL,
                 terminal_motivo = NULL, atualizado_em = ${now}
-              WHERE id_pedido = ${p.id_pedido}
+              WHERE id_pedido = ${p.job_id}
             `;
-            reabertosFailover.push(p.id_pedido);
-          } else if (!d.sendChamado) {
+            reopenedFailover.push(p.job_id);
+          } else if (!d.sendCalled) {
             // DESPACHADO, PRÉ-ENVIO: wire não tocado → estorna + limpa + reabre.
             await tx.$executeRaw`
               UPDATE saldo_diario SET consumido = consumido - 1, atualizado_em = ${now}
-              WHERE chip_id = ${d.chipId} AND dia = ${dia}::date AND consumido > 0
+              WHERE chip_id = ${d.chipId} AND dia = ${day}::date AND consumido > 0
             `;
-            await tx.$executeRaw`DELETE FROM despacho WHERE id_pedido = ${p.id_pedido}`;
+            await tx.$executeRaw`DELETE FROM despacho WHERE id_pedido = ${p.job_id}`;
             await tx.$executeRaw`
               UPDATE pedido SET sub_estado = 'elegivel', disponivel_em = NULL,
                 terminal_motivo = NULL, atualizado_em = ${now}
-              WHERE id_pedido = ${p.id_pedido}
+              WHERE id_pedido = ${p.job_id}
             `;
-            estornados.push(p.id_pedido);
+            reverted.push(p.job_id);
           } else {
             // DESPACHADO, PÓS-ENVIO (send_chamado, sem ack): despacho_incerto →
             // fecha ENTREGUE conservador. NUNCA reabre p/ outro número. Tombstone
@@ -135,18 +135,18 @@ export class Reaper {
               UPDATE pedido SET estado = 'entregue', sub_estado = NULL,
                 terminal_motivo = 'despacho_incerto', disponivel_em = NULL,
                 atualizado_em = ${now}
-              WHERE id_pedido = ${p.id_pedido} AND estado = 'pendente'
+              WHERE id_pedido = ${p.job_id} AND estado = 'pendente'
             `;
-            await tx.pedidoTombstone.create({
+            await tx.jobTombstone.create({
               data: {
-                idPedido: p.id_pedido,
-                contaId,
-                estadoFinal: "entregue",
-                terminalizadoEm: now,
+                jobId: p.job_id,
+                accountId,
+                finalState: "entregue",
+                terminalizedAt: now,
               },
             });
-            fechadosIncerto.push(p.id_pedido);
-            incertoGrupos.push(p.grupo_id);
+            closedUncertain.push(p.job_id);
+            uncertainGroups.push(p.group_id);
           }
         }
       },
@@ -156,29 +156,29 @@ export class Reaper {
     // NOTIFICAÇÃO PÓS-COMMIT (efeito colateral aditivo): cada pedido fechado como
     // despacho_incerto avisa o usuário (aviso informativo, anti-duplicata já
     // aplicada; coalesce por grupo na janela do catálogo). Best-effort.
-    for (const grupoId of incertoGrupos) {
-      await this.notif.emitir({ tipo: "despacho_incerto", entidadeRef: grupoId });
+    for (const groupId of uncertainGroups) {
+      await this.notif.emit({ type: "despacho_incerto", entityRef: groupId });
     }
 
     // C. VARREDOR DE COBERTURA — pedidos de campanha `elegivel` em grupos sem chip
     //    curado viram `aguardando_cobertura` (destrava o gate de grupo_descoberto)
     //    e o link-status fecha sem travar em ⌛. PÓS-COMMIT emite a notificação por
     //    grupo recém-descoberto (o emitir() reconfere o gate — agora true). Best-effort.
-    const descobertos = await varrerCobertura(
+    const discovered = await sweepCoverage(
       { db: this.db, now: this.now },
-      contaId,
+      accountId,
     );
-    const gruposDescobertos = [...new Set(descobertos.map((d) => d.grupoId))];
-    for (const grupoId of gruposDescobertos) {
-      await this.notif.emitir({ tipo: "grupo_descoberto", entidadeRef: grupoId });
+    const discoveredGroups = [...new Set(discovered.map((d) => d.groupId))];
+    for (const groupId of discoveredGroups) {
+      await this.notif.emit({ type: "grupo_descoberto", entityRef: groupId });
     }
 
     return {
-      raiasLivres,
-      reabertosFailover,
-      estornados,
-      fechadosIncerto,
-      semCobertura: gruposDescobertos as GrupoId[],
+      freeLanes,
+      reopenedFailover,
+      reverted,
+      closedUncertain,
+      noCoverage: discoveredGroups as GroupId[],
     };
   }
 }

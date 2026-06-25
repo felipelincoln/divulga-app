@@ -11,22 +11,22 @@
 //  - send_chamado set ANTES do send (barreira pré/pós-envio);
 //  - piso de cadência respeitado (loop dirigido por relógio, sem busy-wait).
 
-export { derivarMessageId } from "./message-id.js";
-export { Cadencia, pisoMs } from "./cadencia.js";
-export type { CadenciaConfig, Rng } from "./cadencia.js";
-export { DespachoStore } from "./despacho.js";
-export type { DespachoRow, DespachoStoreDeps } from "./despacho.js";
-export { diaNoFuso, garantirSaldoDia, saldoRestante } from "./saldo.js";
-export { curvaAquecimento, diasDecorridos, DIAS_RAMPA } from "./rampa.js";
+export { deriveMessageId } from "./message-id.js";
+export { Cadence, floorMs } from "./cadencia.js";
+export type { CadenceConfig, Rng } from "./cadencia.js";
+export { DispatchStore } from "./despacho.js";
+export type { DispatchRow, DispatchStoreDeps } from "./despacho.js";
+export { dayInTz, ensureDayBalance, remainingBalance } from "./saldo.js";
+export { warmupCurve, daysElapsed, RAMP_DAYS } from "./rampa.js";
 export { Reaper } from "./reaper.js";
-export type { ReaperDeps, ReaperResultado } from "./reaper.js";
-export { varrerCobertura } from "./cobertura.js";
-export type { CoberturaDeps, DescobertoRow } from "./cobertura.js";
-export { Atribuidor, planejar } from "./atribuidor.js";
-export type { AtribuidorDeps, AtribuicaoGrupoResultado } from "./atribuidor.js";
-export { SessaoChip } from "./sessao.js";
-export type { SessaoChipDeps } from "./sessao.js";
+export type { ReaperDeps, ReaperResult } from "./reaper.js";
+export { sweepCoverage } from "./cobertura.js";
+export type { CoverageDeps, DiscoveredRow } from "./cobertura.js";
+export { Assigner, plan } from "./atribuidor.js";
+export type { AssignerDeps, GroupAssignmentResult } from "./atribuidor.js";
+export { ChipSession } from "./sessao.js";
+export type { ChipSessionDeps } from "./sessao.js";
 export { ChipRunner } from "./runner.js";
 export type { ChipRunnerDeps, ChipSnapshot } from "./runner.js";
-export { HeartbeatRaia } from "./heartbeat.js";
+export { LaneHeartbeat } from "./heartbeat.js";
 export type { HeartbeatDeps } from "./heartbeat.js";

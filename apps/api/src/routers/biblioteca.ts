@@ -15,19 +15,19 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withConta, Prisma } from "@divulga/db";
+import { withAccount, Prisma } from "@divulga/db";
 import {
-  validarTemplate as validarTemplateDominio,
-  montarPost,
+  validateTemplate as validateTemplateDomain,
+  buildPost,
   PREVIEW_DEFAULT,
-  ProdutoInvalidoError,
-  TemplateMalFormadoError,
+  InvalidProductError,
+  MalformedTemplateError,
 } from "@divulga/domain";
 import type {
-  Cupom as CupomMontagem,
+  Coupon as CouponAssembly,
   PreviewConfig,
-  ProdutoCanonico,
-  VariavelLib,
+  CanonicalProduct,
+  VariableLib,
 } from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
@@ -38,13 +38,13 @@ import { router, publicProcedure } from "../trpc.js";
 
 const cursorInput = z.object({
   cursor: z.string().uuid().optional(),
-  limite: z.number().int().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
 });
 
-const statusInativoAtivo = z.enum(["ativo", "inativo"]);
+const statusInactiveActive = z.enum(["ativo", "inativo"]);
 
 // Tags do sistema (espelha montarPost.TAGS_SISTEMA / 03-api §6 /templates/tags).
-const TAGS_SISTEMA = [
+const SYSTEM_TAGS = [
   "nome_produto",
   "preco",
   "preco_com_cupom",
@@ -57,23 +57,23 @@ const TAGS_SISTEMA = [
 // CUPONS (03-api §5) — CRUD + enable/disable. Percentual EXIGE teto_desconto.
 // ═════════════════════════════════════════════════════════════════════════════
 
-const cupomBase = z.object({
-  codigo: z.string().min(1),
-  tipo: z.enum(["fixo_reais", "percentual"]),
-  valor: z.number().positive(),
-  tetoDesconto: z.number().positive().nullish(),
-  shopIdRestricao: z.union([z.string(), z.number()]).nullish(),
-  minimoCompra: z.number().positive().nullish(),
-  validadeInicio: z.string().datetime().nullish(),
-  validadeFim: z.string().datetime().nullish(),
+const couponBase = z.object({
+  code: z.string().min(1),
+  type: z.enum(["fixo_reais", "percentual"]),
+  value: z.number().positive(),
+  discountCap: z.number().positive().nullish(),
+  shopIdRestriction: z.union([z.string(), z.number()]).nullish(),
+  minPurchase: z.number().positive().nullish(),
+  validFrom: z.string().datetime().nullish(),
+  validUntil: z.string().datetime().nullish(),
 });
 
 // Regra de domínio (montagem-do-post.md §Cupom): percentual sem teto é inválido.
-const exigeTetoNoPercentual = (
-  c: { tipo: string; tetoDesconto?: number | null },
+const requireCapOnPercent = (
+  c: { type: string; discountCap?: number | null },
   ctx: z.RefinementCtx,
 ) => {
-  if (c.tipo === "percentual" && (c.tetoDesconto === undefined || c.tetoDesconto === null)) {
+  if (c.type === "percentual" && (c.discountCap === undefined || c.discountCap === null)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: "cupom percentual exige teto_desconto",
@@ -82,14 +82,14 @@ const exigeTetoNoPercentual = (
   }
 };
 
-const criarCupomInput = cupomBase.superRefine(exigeTetoNoPercentual);
+const createCouponInput = couponBase.superRefine(requireCapOnPercent);
 
-const editarCupomInput = cupomBase
+const editCouponInput = couponBase
   .partial()
   .extend({ id: z.string().uuid() })
   .superRefine((c, ctx) => {
     // só valida o par tipo/teto quando AMBOS chegam no patch (edição parcial).
-    if (c.tipo !== undefined) exigeTetoNoPercentual(c as never, ctx);
+    if (c.type !== undefined) requireCapOnPercent(c as never, ctx);
   });
 
 /** Converte BigInt-string/number opaco do front → BigInt do Prisma. */
@@ -113,39 +113,39 @@ function toDateOpt(v: string | null | undefined): Date | null | undefined {
   return new Date(v);
 }
 
-const cuponsRouter = router({
+const couponsRouter = router({
   // ── LISTA ──────────────────────────────────────────────────────────────────
   list: publicProcedure
-    .input(cursorInput.extend({ status: statusInativoAtivo.optional() }).optional())
+    .input(cursorInput.extend({ status: statusInactiveActive.optional() }).optional())
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.cupom.findMany({
+          tx.coupon.findMany({
             where: {
-              contaId: ctx.contaId,
-              estado: { not: "arquivado" },
+              accountId: ctx.accountId,
+              state: { not: "arquivado" },
               ...(input?.status ? { status: input.status } : {}),
             },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = temMais ? rows.slice(0, limite) : rows;
-      return { items, nextCursor: temMais ? items[items.length - 1]!.id : undefined };
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
+      return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
     }),
 
   // ── DETALHE ──────────────────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const c = await withConta(
-        ctx.contaId,
-        (tx) => tx.cupom.findUnique({ where: { id: input.id } }),
+      const c = await withAccount(
+        ctx.accountId,
+        (tx) => tx.coupon.findUnique({ where: { id: input.id } }),
         ctx.db,
       );
       if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "cupom não encontrado" });
@@ -153,21 +153,21 @@ const cuponsRouter = router({
     }),
 
   // ── CRIA ─────────────────────────────────────────────────────────────────────
-  create: publicProcedure.input(criarCupomInput).mutation(async ({ ctx, input }) => {
-    return withConta(
-      ctx.contaId,
+  create: publicProcedure.input(createCouponInput).mutation(async ({ ctx, input }) => {
+    return withAccount(
+      ctx.accountId,
       (tx) =>
-        tx.cupom.create({
+        tx.coupon.create({
           data: {
-            contaId: ctx.contaId,
-            codigo: input.codigo,
-            tipo: input.tipo,
-            valor: new Prisma.Decimal(input.valor),
-            tetoDesconto: toDecimalOpt(input.tetoDesconto) ?? null,
-            shopIdRestricao: toBigIntOpt(input.shopIdRestricao) ?? null,
-            minimoCompra: toDecimalOpt(input.minimoCompra) ?? null,
-            validadeInicio: toDateOpt(input.validadeInicio) ?? null,
-            validadeFim: toDateOpt(input.validadeFim) ?? null,
+            accountId: ctx.accountId,
+            code: input.code,
+            type: input.type,
+            value: new Prisma.Decimal(input.value),
+            discountCap: toDecimalOpt(input.discountCap) ?? null,
+            shopIdRestriction: toBigIntOpt(input.shopIdRestriction) ?? null,
+            minPurchase: toDecimalOpt(input.minPurchase) ?? null,
+            validFrom: toDateOpt(input.validFrom) ?? null,
+            validUntil: toDateOpt(input.validUntil) ?? null,
           },
         }),
       ctx.db,
@@ -175,24 +175,24 @@ const cuponsRouter = router({
   }),
 
   // ── EDITA ────────────────────────────────────────────────────────────────────
-  update: publicProcedure.input(editarCupomInput).mutation(async ({ ctx, input }) => {
+  update: publicProcedure.input(editCouponInput).mutation(async ({ ctx, input }) => {
     const { id, ...rest } = input;
-    return withConta(
-      ctx.contaId,
+    return withAccount(
+      ctx.accountId,
       (tx) =>
-        tx.cupom.update({
+        tx.coupon.update({
           where: { id },
           data: {
-            ...(rest.codigo !== undefined && { codigo: rest.codigo }),
-            ...(rest.tipo !== undefined && { tipo: rest.tipo }),
-            ...(rest.valor !== undefined && { valor: new Prisma.Decimal(rest.valor) }),
-            ...(rest.tetoDesconto !== undefined && { tetoDesconto: toDecimalOpt(rest.tetoDesconto) }),
-            ...(rest.shopIdRestricao !== undefined && {
-              shopIdRestricao: toBigIntOpt(rest.shopIdRestricao),
+            ...(rest.code !== undefined && { code: rest.code }),
+            ...(rest.type !== undefined && { type: rest.type }),
+            ...(rest.value !== undefined && { value: new Prisma.Decimal(rest.value) }),
+            ...(rest.discountCap !== undefined && { discountCap: toDecimalOpt(rest.discountCap) }),
+            ...(rest.shopIdRestriction !== undefined && {
+              shopIdRestriction: toBigIntOpt(rest.shopIdRestriction),
             }),
-            ...(rest.minimoCompra !== undefined && { minimoCompra: toDecimalOpt(rest.minimoCompra) }),
-            ...(rest.validadeInicio !== undefined && { validadeInicio: toDateOpt(rest.validadeInicio) }),
-            ...(rest.validadeFim !== undefined && { validadeFim: toDateOpt(rest.validadeFim) }),
+            ...(rest.minPurchase !== undefined && { minPurchase: toDecimalOpt(rest.minPurchase) }),
+            ...(rest.validFrom !== undefined && { validFrom: toDateOpt(rest.validFrom) }),
+            ...(rest.validUntil !== undefined && { validUntil: toDateOpt(rest.validUntil) }),
           },
         }),
       ctx.db,
@@ -203,12 +203,12 @@ const cuponsRouter = router({
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.cupom.update({
+          tx.coupon.update({
             where: { id: input.id },
-            data: { estado: "arquivado", arquivadoEm: new Date() },
+            data: { state: "arquivado", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -218,12 +218,12 @@ const cuponsRouter = router({
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.cupom.update({
+          tx.coupon.update({
             where: { id: input.id },
-            data: { status: "ativo", estado: "ativo", desabilitadoEm: null },
+            data: { status: "ativo", state: "ativo", disabledAt: null },
           }),
         ctx.db,
       );
@@ -232,12 +232,12 @@ const cuponsRouter = router({
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.cupom.update({
+          tx.coupon.update({
             where: { id: input.id },
-            data: { status: "inativo", estado: "desabilitado", desabilitadoEm: new Date() },
+            data: { status: "inativo", state: "desabilitado", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -248,69 +248,69 @@ const cuponsRouter = router({
 // TEMPLATES (03-api §6) — CRUD + enable/disable + validar + preview + tags.
 // ═════════════════════════════════════════════════════════════════════════════
 
-const criarTemplateInput = z.object({
-  nome: z.string().min(1),
-  corpo: z.string(),
+const createTemplateInput = z.object({
+  name: z.string().min(1),
+  body: z.string(),
 });
 
-const editarTemplateInput = z.object({
+const editTemplateInput = z.object({
   id: z.string().uuid(),
-  nome: z.string().min(1).optional(),
-  corpo: z.string().optional(),
+  name: z.string().min(1).optional(),
+  body: z.string().optional(),
 });
 
 // Produto/cupom de exemplo p/ a prévia (03-api §6 /templates/preview).
-const produtoExemploInput = z
+const sampleProductInput = z
   .object({
     shopId: z.union([z.string(), z.number()]).optional(),
     itemId: z.union([z.string(), z.number()]).optional(),
-    nome: z.string().nullish(),
-    preco: z.number().nullish(),
-    imagemSegura: z.string().nullish(),
-    degradado: z.boolean().optional(),
+    name: z.string().nullish(),
+    price: z.number().nullish(),
+    safeImage: z.string().nullish(),
+    degraded: z.boolean().optional(),
   })
   .optional();
 
-const cupomExemploInput = z
+const sampleCouponInput = z
   .object({
-    tipo: z.enum(["fixo_reais", "percentual"]),
-    valor: z.number(),
-    tetoDesconto: z.number().nullish(),
-    codigo: z.string(),
-    shopIdRestricao: z.union([z.string(), z.number()]).nullish(),
-    minimoCompra: z.number().nullish(),
-    validadeInicio: z.string().datetime().nullish(),
-    validadeFim: z.string().datetime().nullish(),
-    ativo: z.boolean().optional(),
+    type: z.enum(["fixo_reais", "percentual"]),
+    value: z.number(),
+    discountCap: z.number().nullish(),
+    code: z.string(),
+    shopIdRestriction: z.union([z.string(), z.number()]).nullish(),
+    minPurchase: z.number().nullish(),
+    validFrom: z.string().datetime().nullish(),
+    validUntil: z.string().datetime().nullish(),
+    active: z.boolean().optional(),
   })
   .nullish();
 
 const previewTemplateInput = z.object({
-  corpo: z.string(),
-  produtoExemplo: produtoExemploInput,
-  cupomExemplo: cupomExemploInput,
+  body: z.string(),
+  sampleProduct: sampleProductInput,
+  sampleCoupon: sampleCouponInput,
   preview: z
     .object({
-      titulo: z.boolean().optional(),
-      descricao: z.boolean().optional(),
-      imagem: z.enum(["original", "paisagem"]).optional(),
-      corFundo: z
+      title: z.boolean().optional(),
+      description: z.boolean().optional(),
+      image: z.enum(["original", "paisagem"]).optional(),
+      backgroundColor: z
         .string()
         .regex(/^#[0-9a-fA-F]{6}$/)
         .optional(),
     })
     .optional(),
-  modo: z.enum(["card", "midia"]).optional(),
+  mode: z.enum(["card", "midia"]).optional(),
 });
 
 // Produto-exemplo default (card "como vai ficar no WhatsApp" sem dados do user).
-const PRODUTO_EXEMPLO_DEFAULT: ProdutoCanonico = {
+const DEFAULT_SAMPLE_PRODUCT: CanonicalProduct = {
   shopId: 123456,
   itemId: 987654,
-  nome: "Fone Bluetooth XYZ",
-  preco: 99.9,
-  imagemSegura: "https://exemplo/imagem-produto.jpg",
-  degradado: false,
+  name: "Fone Bluetooth XYZ",
+  price: 99.9,
+  safeImage: "https://exemplo/imagem-produto.jpg",
+  degraded: false,
 };
 
 const templatesRouter = router({
@@ -318,29 +318,29 @@ const templatesRouter = router({
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
           tx.template.findMany({
-            where: { contaId: ctx.contaId, estado: { not: "arquivado" } },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+            where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = temMais ? rows.slice(0, limite) : rows;
-      return { items, nextCursor: temMais ? items[items.length - 1]!.id : undefined };
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
+      return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
     }),
 
   // ── DETALHE ──────────────────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const t = await withConta(
-        ctx.contaId,
+      const t = await withAccount(
+        ctx.accountId,
         (tx) => tx.template.findUnique({ where: { id: input.id } }),
         ctx.db,
       );
@@ -349,40 +349,40 @@ const templatesRouter = router({
     }),
 
   // ── CRIA (só grava se o corpo for válido — bloco balanceado) ────────────────
-  create: publicProcedure.input(criarTemplateInput).mutation(async ({ ctx, input }) => {
-    const v = validarTemplateDominio(input.corpo);
-    if (!v.valido) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `template inválido: ${v.motivo}` });
+  create: publicProcedure.input(createTemplateInput).mutation(async ({ ctx, input }) => {
+    const v = validateTemplateDomain(input.body);
+    if (!v.valid) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `template inválido: ${v.reason}` });
     }
-    return withConta(
-      ctx.contaId,
+    return withAccount(
+      ctx.accountId,
       (tx) =>
         tx.template.create({
-          data: { contaId: ctx.contaId, nome: input.nome, corpo: input.corpo, validado: true },
+          data: { accountId: ctx.accountId, name: input.name, body: input.body, validated: true },
         }),
       ctx.db,
     );
   }),
 
   // ── EDITA (revalida + sobe version quando o corpo muda) ─────────────────────
-  update: publicProcedure.input(editarTemplateInput).mutation(async ({ ctx, input }) => {
-    const corpoMuda = input.corpo !== undefined;
-    if (corpoMuda) {
-      const v = validarTemplateDominio(input.corpo!);
-      if (!v.valido) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: `template inválido: ${v.motivo}` });
+  update: publicProcedure.input(editTemplateInput).mutation(async ({ ctx, input }) => {
+    const bodyChanges = input.body !== undefined;
+    if (bodyChanges) {
+      const v = validateTemplateDomain(input.body!);
+      if (!v.valid) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `template inválido: ${v.reason}` });
       }
     }
-    return withConta(
-      ctx.contaId,
+    return withAccount(
+      ctx.accountId,
       (tx) =>
         tx.template.update({
           where: { id: input.id },
           data: {
-            ...(input.nome !== undefined && { nome: input.nome }),
-            ...(corpoMuda && {
-              corpo: input.corpo!,
-              validado: true,
+            ...(input.name !== undefined && { name: input.name }),
+            ...(bodyChanges && {
+              body: input.body!,
+              validated: true,
               version: { increment: 1 },
             }),
           },
@@ -395,12 +395,12 @@ const templatesRouter = router({
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
           tx.template.update({
             where: { id: input.id },
-            data: { estado: "arquivado", arquivadoEm: new Date() },
+            data: { state: "arquivado", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -410,12 +410,12 @@ const templatesRouter = router({
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
           tx.template.update({
             where: { id: input.id },
-            data: { estado: "ativo", desabilitadoEm: null },
+            data: { state: "ativo", disabledAt: null },
           }),
         ctx.db,
       );
@@ -424,12 +424,12 @@ const templatesRouter = router({
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
           tx.template.update({
             where: { id: input.id },
-            data: { estado: "desabilitado", desabilitadoEm: new Date() },
+            data: { state: "desabilitado", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -438,12 +438,12 @@ const templatesRouter = router({
   // ── VALIDAR (POST /templates/validar) ───────────────────────────────────────
   // 03-api §6: { corpo } → { ok, erros:[{linha,msg}] }. Usa validarTemplate do
   // domínio (parser de blocos). Não grava nada — é o gate do editor.
-  validar: publicProcedure
-    .input(z.object({ corpo: z.string() }))
+  validate: publicProcedure
+    .input(z.object({ body: z.string() }))
     .mutation(({ input }) => {
-      const v = validarTemplateDominio(input.corpo);
-      if (v.valido) return { ok: true as const, erros: [] as Array<{ linha: number; msg: string }> };
-      return { ok: false as const, erros: [{ linha: 1, msg: v.motivo }] };
+      const v = validateTemplateDomain(input.body);
+      if (v.valid) return { ok: true as const, errors: [] as Array<{ row: number; msg: string }> };
+      return { ok: false as const, errors: [{ row: 1, msg: v.reason }] };
     }),
 
   // ── PREVIEW (POST /templates/preview) ───────────────────────────────────────
@@ -454,71 +454,71 @@ const templatesRouter = router({
     .mutation(async ({ ctx, input }) => {
       // variáveis do user resolvidas reais (autocomplete do editor casa com a
       // prévia: $slug do template puxa um valor sorteado de verdade).
-      const variaveisRaw = await withConta(
-        ctx.contaId,
+      const variablesRaw = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.variavel.findMany({
-            where: { contaId: ctx.contaId, estado: "ativo" },
-            include: { valores: true },
+          tx.variable.findMany({
+            where: { accountId: ctx.accountId, state: "ativo" },
+            include: { values: true },
           }),
         ctx.db,
       );
-      const variaveis: VariavelLib[] = variaveisRaw.map((v) => ({
+      const variables: VariableLib[] = variablesRaw.map((v) => ({
         slug: v.slug.replace(/^\$/, ""),
-        valores: v.valores.map((x) => x.valor),
+        values: v.values.map((x) => x.value),
       }));
 
-      const pe = input.produtoExemplo;
-      const produto: ProdutoCanonico = pe
+      const pe = input.sampleProduct;
+      const product: CanonicalProduct = pe
         ? {
-            shopId: pe.shopId !== undefined ? BigInt(pe.shopId) : PRODUTO_EXEMPLO_DEFAULT.shopId,
-            itemId: pe.itemId !== undefined ? BigInt(pe.itemId) : PRODUTO_EXEMPLO_DEFAULT.itemId,
-            nome: pe.nome ?? PRODUTO_EXEMPLO_DEFAULT.nome,
-            preco: pe.preco ?? PRODUTO_EXEMPLO_DEFAULT.preco,
-            imagemSegura: pe.imagemSegura ?? PRODUTO_EXEMPLO_DEFAULT.imagemSegura,
-            degradado: pe.degradado ?? false,
+            shopId: pe.shopId !== undefined ? BigInt(pe.shopId) : DEFAULT_SAMPLE_PRODUCT.shopId,
+            itemId: pe.itemId !== undefined ? BigInt(pe.itemId) : DEFAULT_SAMPLE_PRODUCT.itemId,
+            name: pe.name ?? DEFAULT_SAMPLE_PRODUCT.name,
+            price: pe.price ?? DEFAULT_SAMPLE_PRODUCT.price,
+            safeImage: pe.safeImage ?? DEFAULT_SAMPLE_PRODUCT.safeImage,
+            degraded: pe.degraded ?? false,
           }
-        : PRODUTO_EXEMPLO_DEFAULT;
+        : DEFAULT_SAMPLE_PRODUCT;
 
-      const ce = input.cupomExemplo;
-      const cupom: CupomMontagem | null = ce
+      const ce = input.sampleCoupon;
+      const coupon: CouponAssembly | null = ce
         ? {
-            tipo: ce.tipo,
-            valor: ce.valor,
-            tetoDesconto: ce.tetoDesconto ?? null,
-            codigo: ce.codigo,
-            shopIdRestricao:
-              ce.shopIdRestricao === undefined || ce.shopIdRestricao === null
+            type: ce.type,
+            value: ce.value,
+            discountCap: ce.discountCap ?? null,
+            code: ce.code,
+            shopIdRestriction:
+              ce.shopIdRestriction === undefined || ce.shopIdRestriction === null
                 ? null
-                : BigInt(ce.shopIdRestricao),
-            minimoCompra: ce.minimoCompra ?? null,
-            validadeInicio: ce.validadeInicio ? new Date(ce.validadeInicio) : null,
-            validadeFim: ce.validadeFim ? new Date(ce.validadeFim) : null,
-            ativo: ce.ativo ?? true,
+                : BigInt(ce.shopIdRestriction),
+            minPurchase: ce.minPurchase ?? null,
+            validFrom: ce.validFrom ? new Date(ce.validFrom) : null,
+            validUntil: ce.validUntil ? new Date(ce.validUntil) : null,
+            active: ce.active ?? true,
           }
         : null;
 
       const preview: PreviewConfig = {
-        titulo: input.preview?.titulo ?? PREVIEW_DEFAULT.titulo,
-        descricao: input.preview?.descricao ?? PREVIEW_DEFAULT.descricao,
-        imagem: input.preview?.imagem ?? PREVIEW_DEFAULT.imagem,
-        corFundo: input.preview?.corFundo ?? PREVIEW_DEFAULT.corFundo,
+        title: input.preview?.title ?? PREVIEW_DEFAULT.title,
+        description: input.preview?.description ?? PREVIEW_DEFAULT.description,
+        image: input.preview?.image ?? PREVIEW_DEFAULT.image,
+        backgroundColor: input.preview?.backgroundColor ?? PREVIEW_DEFAULT.backgroundColor,
       };
 
       try {
-        const { post, templateVersion } = montarPost({
-          idPedido: "preview", // semente fixa → prévia estável (sorteio determinístico)
-          produto,
+        const { post, templateVersion } = buildPost({
+          jobId: "preview", // semente fixa → prévia estável (sorteio determinístico)
+          product,
           link: "https://exemplo/produto",
-          template: { corpo: input.corpo, version: 1 },
-          variaveis,
-          cupom,
+          template: { body: input.body, version: 1 },
+          variables,
+          coupon,
           preview,
-          modo: input.modo ?? "card",
+          mode: input.mode ?? "card",
         });
         return { post, templateVersion };
       } catch (err) {
-        if (err instanceof TemplateMalFormadoError || err instanceof ProdutoInvalidoError) {
+        if (err instanceof MalformedTemplateError || err instanceof InvalidProductError) {
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
         throw err;
@@ -528,19 +528,19 @@ const templatesRouter = router({
   // ── TAGS (GET /templates/tags) ──────────────────────────────────────────────
   // Tags do sistema + $variáveis do user → autocomplete do editor.
   tags: publicProcedure.query(async ({ ctx }) => {
-    const vars = await withConta(
-      ctx.contaId,
+    const vars = await withAccount(
+      ctx.accountId,
       (tx) =>
-        tx.variavel.findMany({
-          where: { contaId: ctx.contaId, estado: "ativo" },
+        tx.variable.findMany({
+          where: { accountId: ctx.accountId, state: "ativo" },
           select: { slug: true },
           orderBy: { slug: "asc" },
         }),
       ctx.db,
     );
     return {
-      sistema: TAGS_SISTEMA.map((t) => `$${t}`),
-      variaveis: vars.map((v) => (v.slug.startsWith("$") ? v.slug : `$${v.slug}`)),
+      system: SYSTEM_TAGS.map((t) => `$${t}`),
+      variables: vars.map((v) => (v.slug.startsWith("$") ? v.slug : `$${v.slug}`)),
     };
   }),
 });
@@ -550,54 +550,54 @@ const templatesRouter = router({
 // ═════════════════════════════════════════════════════════════════════════════
 
 /** Normaliza o slug: garante o prefixo `$` (a UI usa $saudacao). */
-function normalizarSlug(slug: string): string {
-  const limpo = slug.trim();
-  return limpo.startsWith("$") ? limpo : `$${limpo}`;
+function normalizeSlug(slug: string): string {
+  const clean = slug.trim();
+  return clean.startsWith("$") ? clean : `$${clean}`;
 }
 
-const criarVariavelInput = z.object({
+const createVariableInput = z.object({
   slug: z.string().min(1),
-  valores: z.array(z.string()).optional(),
+  values: z.array(z.string()).optional(),
 });
 
-const editarVariavelInput = z.object({
+const editVariableInput = z.object({
   id: z.string().uuid(),
   slug: z.string().min(1).optional(),
   // se vier, SUBSTITUI o conjunto de valores (re-sincroniza variavel_valor).
-  valores: z.array(z.string()).optional(),
+  values: z.array(z.string()).optional(),
 });
 
-const variaveisRouter = router({
+const variablesRouter = router({
   // ── LISTA (com valores) ─────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.variavel.findMany({
-            where: { contaId: ctx.contaId, estado: { not: "arquivado" } },
-            include: { valores: true },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+          tx.variable.findMany({
+            where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+            include: { values: true },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = temMais ? rows.slice(0, limite) : rows;
-      return { items, nextCursor: temMais ? items[items.length - 1]!.id : undefined };
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
+      return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
     }),
 
   // ── DETALHE (com valores) ────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const v = await withConta(
-        ctx.contaId,
+      const v = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.variavel.findUnique({ where: { id: input.id }, include: { valores: true } }),
+          tx.variable.findUnique({ where: { id: input.id }, include: { values: true } }),
         ctx.db,
       );
       if (!v) throw new TRPCError({ code: "NOT_FOUND", message: "variável não encontrada" });
@@ -605,44 +605,44 @@ const variaveisRouter = router({
     }),
 
   // ── CRIA (slug único por conta + valores iniciais) ──────────────────────────
-  create: publicProcedure.input(criarVariavelInput).mutation(async ({ ctx, input }) => {
-    const slug = normalizarSlug(input.slug);
-    return withConta(
-      ctx.contaId,
+  create: publicProcedure.input(createVariableInput).mutation(async ({ ctx, input }) => {
+    const slug = normalizeSlug(input.slug);
+    return withAccount(
+      ctx.accountId,
       (tx) =>
-        tx.variavel.create({
+        tx.variable.create({
           data: {
-            contaId: ctx.contaId,
+            accountId: ctx.accountId,
             slug,
-            ...(input.valores && input.valores.length > 0
-              ? { valores: { create: input.valores.map((valor) => ({ valor })) } }
+            ...(input.values && input.values.length > 0
+              ? { values: { create: input.values.map((value) => ({ value })) } }
               : {}),
           },
-          include: { valores: true },
+          include: { values: true },
         }),
       ctx.db,
     );
   }),
 
   // ── EDITA (renomeia slug e/ou re-sincroniza o conjunto de valores) ──────────
-  update: publicProcedure.input(editarVariavelInput).mutation(async ({ ctx, input }) => {
-    const { id, slug, valores } = input;
-    return withConta(
-      ctx.contaId,
+  update: publicProcedure.input(editVariableInput).mutation(async ({ ctx, input }) => {
+    const { id, slug, values } = input;
+    return withAccount(
+      ctx.accountId,
       async (tx) => {
         // re-sincroniza valores se vier no input (substitui o set inteiro).
-        if (valores) {
-          await tx.variavelValor.deleteMany({ where: { variavelId: id } });
-          if (valores.length > 0) {
-            await tx.variavelValor.createMany({
-              data: valores.map((valor) => ({ variavelId: id, valor })),
+        if (values) {
+          await tx.variableValue.deleteMany({ where: { variableId: id } });
+          if (values.length > 0) {
+            await tx.variableValue.createMany({
+              data: values.map((value) => ({ variableId: id, value })),
             });
           }
         }
-        return tx.variavel.update({
+        return tx.variable.update({
           where: { id },
-          data: { ...(slug !== undefined && { slug: normalizarSlug(slug) }) },
-          include: { valores: true },
+          data: { ...(slug !== undefined && { slug: normalizeSlug(slug) }) },
+          include: { values: true },
         });
       },
       ctx.db,
@@ -653,12 +653,12 @@ const variaveisRouter = router({
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.variavel.update({
+          tx.variable.update({
             where: { id: input.id },
-            data: { estado: "arquivado", arquivadoEm: new Date() },
+            data: { state: "arquivado", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -668,12 +668,12 @@ const variaveisRouter = router({
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.variavel.update({
+          tx.variable.update({
             where: { id: input.id },
-            data: { estado: "ativo", desabilitadoEm: null },
+            data: { state: "ativo", disabledAt: null },
           }),
         ctx.db,
       );
@@ -682,28 +682,28 @@ const variaveisRouter = router({
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.variavel.update({
+          tx.variable.update({
             where: { id: input.id },
-            data: { estado: "desabilitado", desabilitadoEm: new Date() },
+            data: { state: "desabilitado", disabledAt: new Date() },
           }),
         ctx.db,
       );
     }),
 
   // ── VALORES (variavel_valor) — listar / adicionar / remover ─────────────────
-  valores: router({
+  values: router({
     list: publicProcedure
-      .input(z.object({ variavelId: z.string().uuid() }))
+      .input(z.object({ variableId: z.string().uuid() }))
       .query(async ({ ctx, input }) => {
-        const rows = await withConta(
-          ctx.contaId,
+        const rows = await withAccount(
+          ctx.accountId,
           (tx) =>
-            tx.variavelValor.findMany({
-              where: { variavelId: input.variavelId },
-              orderBy: { criadoEm: "asc" },
+            tx.variableValue.findMany({
+              where: { variableId: input.variableId },
+              orderBy: { createdAt: "asc" },
             }),
           ctx.db,
         );
@@ -711,13 +711,13 @@ const variaveisRouter = router({
       }),
 
     add: publicProcedure
-      .input(z.object({ variavelId: z.string().uuid(), valor: z.string() }))
+      .input(z.object({ variableId: z.string().uuid(), value: z.string() }))
       .mutation(async ({ ctx, input }) => {
-        return withConta(
-          ctx.contaId,
+        return withAccount(
+          ctx.accountId,
           (tx) =>
-            tx.variavelValor.create({
-              data: { variavelId: input.variavelId, valor: input.valor },
+            tx.variableValue.create({
+              data: { variableId: input.variableId, value: input.value },
             }),
           ctx.db,
         );
@@ -726,12 +726,12 @@ const variaveisRouter = router({
     remove: publicProcedure
       .input(z.object({ id: z.string().uuid() }))
       .mutation(async ({ ctx, input }) => {
-        await withConta(
-          ctx.contaId,
-          (tx) => tx.variavelValor.delete({ where: { id: input.id } }),
+        await withAccount(
+          ctx.accountId,
+          (tx) => tx.variableValue.delete({ where: { id: input.id } }),
           ctx.db,
         );
-        return { removido: true, id: input.id };
+        return { removed: true, id: input.id };
       }),
   }),
 });
@@ -740,8 +740,8 @@ const variaveisRouter = router({
 // Router BIBLIOTECA (sub-routers aninhados).
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const bibliotecaRouter = router({
-  cupons: cuponsRouter,
+export const libraryRouter = router({
+  coupons: couponsRouter,
   templates: templatesRouter,
-  variaveis: variaveisRouter,
+  variables: variablesRouter,
 });

@@ -6,6 +6,6 @@
 import { createHash } from "node:crypto";
 
 /** SHA-256 hex do link cru (normalizado: trim). Chave de resolucao_cache. */
-export function hashLinkCru(linkCru: string): string {
-  return createHash("sha256").update(linkCru.trim(), "utf8").digest("hex");
+export function hashRawLink(rawLink: string): string {
+  return createHash("sha256").update(rawLink.trim(), "utf8").digest("hex");
 }

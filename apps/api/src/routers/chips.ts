@@ -11,7 +11,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -26,19 +26,19 @@ const jitterInput = z
     message: "jitter.maxMs deve ser >= minMs",
   });
 
-const criarChipInput = z.object({
+const createChipInput = z.object({
   label: z.string().min(1),
-  limiteDiario: z.number().int().positive().optional(),
+  dailyLimit: z.number().int().positive().optional(),
   jitter: jitterInput.optional(),
-  aquecimentoLigado: z.boolean().optional(),
+  warmupOn: z.boolean().optional(),
 });
 
-const editarChipInput = z.object({
+const editChipInput = z.object({
   id: z.string().uuid(),
   label: z.string().min(1).optional(),
-  limiteDiario: z.number().int().positive().optional(),
+  dailyLimit: z.number().int().positive().optional(),
   jitter: jitterInput.optional(),
-  aquecimentoLigado: z.boolean().optional(),
+  warmupOn: z.boolean().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,12 +48,12 @@ const editarChipInput = z.object({
 export const chipsRouter = router({
   // ── LISTA ──────────────────────────────────────────────────────────────────
   list: publicProcedure.query(async ({ ctx }) => {
-    const rows = await withConta(
-      ctx.contaId,
+    const rows = await withAccount(
+      ctx.accountId,
       (tx) =>
         tx.chip.findMany({
-          where: { contaId: ctx.contaId, estado: { not: "arquivado" } },
-          orderBy: { criadoEm: "desc" },
+          where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+          orderBy: { createdAt: "desc" },
         }),
       ctx.db,
     );
@@ -64,8 +64,8 @@ export const chipsRouter = router({
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const c = await withConta(
-        ctx.contaId,
+      const c = await withAccount(
+        ctx.accountId,
         (tx) => tx.chip.findUnique({ where: { id: input.id } }),
         ctx.db,
       );
@@ -74,25 +74,25 @@ export const chipsRouter = router({
     }),
 
   // ── CRIA SLOT (sem QR ainda) ─────────────────────────────────────────────────
-  create: publicProcedure.input(criarChipInput).mutation(async ({ ctx, input }) => {
-    return withConta(
-      ctx.contaId,
+  create: publicProcedure.input(createChipInput).mutation(async ({ ctx, input }) => {
+    return withAccount(
+      ctx.accountId,
       (tx) =>
         tx.chip.create({
           data: {
-            contaId: ctx.contaId,
+            accountId: ctx.accountId,
             label: input.label,
-            ...(input.limiteDiario !== undefined && {
-              limiteDiario: input.limiteDiario,
-              limiteEfetivoHoje: input.limiteDiario,
+            ...(input.dailyLimit !== undefined && {
+              dailyLimit: input.dailyLimit,
+              effectiveLimitToday: input.dailyLimit,
             }),
             ...(input.jitter && {
               jitterMinMs: input.jitter.minMs,
               jitterMaxMs: input.jitter.maxMs,
             }),
-            ...(input.aquecimentoLigado !== undefined && {
-              aquecimentoLigado: input.aquecimentoLigado,
-              estadoRampa: input.aquecimentoLigado ? "aquecendo" : "aquecido",
+            ...(input.warmupOn !== undefined && {
+              warmupOn: input.warmupOn,
+              rampState: input.warmupOn ? "aquecendo" : "aquecido",
             }),
           },
         }),
@@ -101,23 +101,23 @@ export const chipsRouter = router({
   }),
 
   // ── EDITA CONFIG ─────────────────────────────────────────────────────────────
-  update: publicProcedure.input(editarChipInput).mutation(async ({ ctx, input }) => {
-    return withConta(
-      ctx.contaId,
+  update: publicProcedure.input(editChipInput).mutation(async ({ ctx, input }) => {
+    return withAccount(
+      ctx.accountId,
       (tx) =>
         tx.chip.update({
           where: { id: input.id },
           data: {
             ...(input.label !== undefined && { label: input.label }),
-            ...(input.limiteDiario !== undefined && { limiteDiario: input.limiteDiario }),
+            ...(input.dailyLimit !== undefined && { dailyLimit: input.dailyLimit }),
             ...(input.jitter && {
               jitterMinMs: input.jitter.minMs,
               jitterMaxMs: input.jitter.maxMs,
             }),
             // desligar aquecimento marca o chip como aquecido (orquestracao-chips).
-            ...(input.aquecimentoLigado !== undefined && {
-              aquecimentoLigado: input.aquecimentoLigado,
-              ...(input.aquecimentoLigado ? {} : { estadoRampa: "aquecido" as const }),
+            ...(input.warmupOn !== undefined && {
+              warmupOn: input.warmupOn,
+              ...(input.warmupOn ? {} : { rampState: "aquecido" as const }),
             }),
           },
         }),
@@ -129,12 +129,12 @@ export const chipsRouter = router({
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
           tx.chip.update({
             where: { id: input.id },
-            data: { estado: "ativo", desabilitadoEm: null },
+            data: { state: "ativo", disabledAt: null },
           }),
         ctx.db,
       );
@@ -143,12 +143,12 @@ export const chipsRouter = router({
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
           tx.chip.update({
             where: { id: input.id },
-            data: { estado: "desabilitado", desabilitadoEm: new Date() },
+            data: { state: "desabilitado", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -158,14 +158,14 @@ export const chipsRouter = router({
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         async (tx) => {
           // descarta a credencial cifrada (chip_auth) e arquiva o slot.
           await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
           return tx.chip.update({
             where: { id: input.id },
-            data: { estado: "arquivado", arquivadoEm: new Date(), estadoSessao: "deslogado" },
+            data: { state: "arquivado", archivedAt: new Date(), sessionState: "deslogado" },
           });
         },
         ctx.db,
@@ -180,25 +180,25 @@ export const chipsRouter = router({
   connect: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         async (tx) => {
           // Idempotente: NÃO reinicia uma sessão já aberta. O connect só SINALIZA
           // o supervisor a parear um chip desconectado; clobberar qr_pendente sobre
           // um socket vivo apenas desincroniza o DB (o socket não reinicia).
-          const atual = await tx.chip.findUniqueOrThrow({
+          const current = await tx.chip.findUniqueOrThrow({
             where: { id: input.id },
-            select: { estadoSessao: true },
+            select: { sessionState: true },
           });
-          if (atual.estadoSessao === "aberto") {
-            return { iniciado: false, jaConectado: true, chipId: input.id };
+          if (current.sessionState === "aberto") {
+            return { started: false, alreadyConnected: true, chipId: input.id };
           }
           await tx.chip.update({
             where: { id: input.id },
-            data: { estadoSessao: "qr_pendente" },
+            data: { sessionState: "qr_pendente" },
           });
           // WIRE-RUNTIME: o supervisor sobe o socket e dispara onQr no pareamento.
-          return { iniciado: true, jaConectado: false, chipId: input.id };
+          return { started: true, alreadyConnected: false, chipId: input.id };
         },
         ctx.db,
       );
@@ -208,19 +208,19 @@ export const chipsRouter = router({
   logout: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      await withConta(
-        ctx.contaId,
+      await withAccount(
+        ctx.accountId,
         async (tx) => {
           await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
           await tx.chip.update({
             where: { id: input.id },
-            data: { estadoSessao: "deslogado", telefone: null },
+            data: { sessionState: "deslogado", phone: null },
           });
         },
         ctx.db,
       );
       // WIRE-RUNTIME: transporte.logout() — fecha socket e descarta cred viva.
-      return { deslogado: true, chipId: input.id };
+      return { logged_out: true, chipId: input.id };
     }),
 
   // ── HEALTH (console do operador) ────────────────────────────────────────────
@@ -228,50 +228,50 @@ export const chipsRouter = router({
   // profundidade de fila vêm da orquestração: parte é WIRE-RUNTIME (idade head-of-
   // line); o que está em tabela já é lido.
   health: publicProcedure.query(async ({ ctx }) => {
-    const hoje = new Date();
-    return withConta(
-      ctx.contaId,
+    const today = new Date();
+    return withAccount(
+      ctx.accountId,
       async (tx) => {
         const chips = await tx.chip.findMany({
-          where: { contaId: ctx.contaId, estado: { not: "arquivado" } },
+          where: { accountId: ctx.accountId, state: { not: "arquivado" } },
           include: {
-            saldosDiarios: {
-              where: { dia: new Date(hoje.toISOString().slice(0, 10)) },
+            dailyBalances: {
+              where: { day: new Date(today.toISOString().slice(0, 10)) },
               take: 1,
             },
           },
         });
-        const conta = await tx.conta.findUnique({ where: { id: ctx.contaId } });
-        const profundidade = await tx.pedido.count({
-          where: { contaId: ctx.contaId, estado: "pendente" },
+        const account = await tx.account.findUnique({ where: { id: ctx.accountId } });
+        const depth = await tx.job.count({
+          where: { accountId: ctx.accountId, state: "pendente" },
         });
 
-        const porChip = chips.map((c) => {
-          const saldo = c.saldosDiarios[0];
-          const limiteEfetivo = saldo?.limiteEfetivo ?? c.limiteEfetivoHoje;
-          const consumido = saldo?.consumido ?? 0;
+        const perChip = chips.map((c) => {
+          const balance = c.dailyBalances[0];
+          const effectiveLimit = balance?.effectiveLimit ?? c.effectiveLimitToday;
+          const consumed = balance?.consumed ?? 0;
           return {
             id: c.id,
             label: c.label,
-            saldo: Math.max(limiteEfetivo - consumido, 0),
-            limiteEfetivo,
-            estadoAquecimento: c.estadoRampa,
-            statusSessao: c.estadoSessao,
+            balance: Math.max(effectiveLimit - consumed, 0),
+            effectiveLimit,
+            warmupState: c.rampState,
+            sessionStatus: c.sessionState,
             // WIRE-RUNTIME: contador de reconexões (métrica de runtime do socket).
-            reconexoes: 0,
+            reconnections: 0,
           };
         });
 
         return {
-          porChip,
-          fila: {
-            profundidade,
+          perChip,
+          queue: {
+            depth,
             // WIRE-RUNTIME: idade head-of-line (vem do reaper/orquestração).
-            idadeHeadOfLineSeg: null as number | null,
+            headOfLineAgeSec: null as number | null,
           },
-          cotaConta: {
-            usado: porChip.reduce((s, c) => s + (c.limiteEfetivo - c.saldo), 0),
-            teto: conta?.tetoConta ?? null,
+          accountQuota: {
+            used: perChip.reduce((s, c) => s + (c.effectiveLimit - c.balance), 0),
+            cap: account?.accountCap ?? null,
           },
         };
       },

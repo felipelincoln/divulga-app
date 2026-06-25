@@ -7,26 +7,26 @@
 
 import { randomUUID } from "node:crypto";
 
-import { prisma, withConta } from "@divulga/db";
-import { criarShopeeDoEnv, type ShopeeClient } from "@divulga/shopee";
-import { runtimeControlesDaConta, shopeeDaConta } from "@divulga/workers";
+import { prisma, withAccount } from "@divulga/db";
+import { createShopeeFromEnv, type ShopeeClient } from "@divulga/shopee";
+import { controlsRuntimeForAccount, shopeeForAccount } from "@divulga/workers";
 import {
-  abrirLinkStatus,
-  carregarCampanhaSnapshot as carregarCampanhaSnapshotDb,
-  criarWrapperPort,
-  dispararRapido,
-  forcar,
-  prepararPostsCampanha,
-  processarLink,
-  semearContagemLinkStatus,
-  type CampanhaSnapshot,
-  type DisparoRapidoEntrada,
+  openLinkStatus,
+  loadCampaignSnapshot as loadCampaignSnapshotDb,
+  createWrapperPort,
+  blastQuick,
+  force,
+  prepareCampaignPosts,
+  processLink,
+  seedLinkStatusCount,
+  type CampaignSnapshot,
+  type QuickBlastInput,
   type PipelineDeps,
-  type ProcessarLinkResultado,
-  type ReverterDeps,
+  type ProcessLinkResult,
+  type RevertDeps,
 } from "@divulga/domain";
-import type { Cancelamento } from "@divulga/contracts";
-import type { ContaId } from "@divulga/queue";
+import type { Cancellation } from "@divulga/contracts";
+import type { AccountId } from "@divulga/queue";
 import type { Context } from "./context.js";
 
 /**
@@ -35,11 +35,11 @@ import type { Context } from "./context.js";
  * e duração de cooldown (override da campanha ?? conta). A montagem mora em
  * @divulga/domain (producers/snapshot) — reusada pela ingestão do worker.
  */
-export function carregarCampanhaSnapshot(
-  contaId: string,
-  campanhaId: string,
-): Promise<CampanhaSnapshot | null> {
-  return carregarCampanhaSnapshotDb(prisma, contaId, campanhaId);
+export function loadCampaignSnapshot(
+  accountId: string,
+  campaignId: string,
+): Promise<CampaignSnapshot | null> {
+  return loadCampaignSnapshotDb(prisma, accountId, campaignId);
 }
 
 /**
@@ -47,15 +47,15 @@ export function carregarCampanhaSnapshot(
  * setado → o pipeline degrada p/ link cru (embrulharParaTracking é no-op). MESMA
  * fiação do worker (pipelineDepsDaConta) p/ que colagem/disparo embrulhem igual.
  */
-function wrapperDoEnv() {
+function wrapperFromEnv() {
   const baseUrl = process.env.REDIRECT_BASE_URL;
   if (!baseUrl) return undefined;
-  return criarWrapperPort({ db: prisma, baseUrl });
+  return createWrapperPort({ db: prisma, baseUrl });
 }
 
 /** Deps default dos producers — Shopee REAL (construído do ambiente). */
-export function depsPadrao(shopee: ShopeeClient = criarShopeeDoEnv()): PipelineDeps {
-  return { shopee, db: prisma, wrapper: wrapperDoEnv() };
+export function defaultDeps(shopee: ShopeeClient = createShopeeFromEnv()): PipelineDeps {
+  return { shopee, db: prisma, wrapper: wrapperFromEnv() };
 }
 
 /**
@@ -64,8 +64,8 @@ export function depsPadrao(shopee: ShopeeClient = criarShopeeDoEnv()): PipelineD
  * `deps.shopee.conta` fica exposto → a colagem com `converterAfiliado` gera link
  * real. Sem chaves → fachada só-central (genérico).
  */
-export async function depsPadraoDaConta(contaId: string): Promise<PipelineDeps> {
-  return { shopee: await shopeeDaConta(contaId), db: prisma, wrapper: wrapperDoEnv() };
+export async function defaultDepsForAccount(accountId: string): Promise<PipelineDeps> {
+  return { shopee: await shopeeForAccount(accountId), db: prisma, wrapper: wrapperFromEnv() };
 }
 
 /**
@@ -80,79 +80,79 @@ export async function depsPadraoDaConta(contaId: string): Promise<PipelineDeps> 
  * messageId/key reais (colagem não vem do wire), usamos placeholders sintéticos —
  * a reação no zap é só p/ a fonte=grupo_entrada (a colagem mostra status na UI).
  */
-export async function acionarColagem(
-  contaId: string,
-  campanhaId: string,
-  linkCru: string,
+export async function triggerPaste(
+  accountId: string,
+  campaignId: string,
+  rawLink: string,
   deps?: PipelineDeps,
-): Promise<ProcessarLinkResultado> {
-  const d = deps ?? (await depsPadraoDaConta(contaId));
-  const campanha = await carregarCampanhaSnapshot(contaId, campanhaId);
-  if (!campanha) {
-    throw new Error(`campanha ${campanhaId} não encontrada`);
+): Promise<ProcessLinkResult> {
+  const d = deps ?? (await defaultDepsForAccount(accountId));
+  const campaign = await loadCampaignSnapshot(accountId, campaignId);
+  if (!campaign) {
+    throw new Error(`campanha ${campaignId} não encontrada`);
   }
 
   // A3 — abre a linha de log ⌛ ANTES de processar (colagem não tem msg de wire).
-  const linkStatusId = await abrirLinkStatus(
+  const linkStatusId = await openLinkStatus(
     { db: prisma },
     {
-      contaId,
-      campanhaId,
+      accountId,
+      campaignId,
       messageId: `colagem:${randomUUID()}`,
       key: null,
-      linkCru,
+      rawLink,
     },
   );
 
-  const r = await processarLink(d, { contaId: contaId as ContaId, campanha, linkCru });
+  const r = await processLink(d, { accountId: accountId as AccountId, campaign, rawLink });
 
   // A3 — semeia a contagem esperada (em_andamento) ou fecha já quando nada saiu
   // (❌ link inválido/sem cobertura · ⚠️ tudo em cooldown). O fechamento por
   // entrega real é agregado pelo feedback de campanha no terminal.
-  await semearContagemLinkStatus({ db: prisma }, linkStatusId, contaId, r, r.ciclo ?? null);
+  await seedLinkStatusCount({ db: prisma }, linkStatusId, accountId, r, r.cycle ?? null);
 
   return r;
 }
 
 /** Rota DISPARO RÁPIDO: msg crua + grupos ad-hoc (passagem-livre). */
-export async function acionarDisparoRapido(
-  e: DisparoRapidoEntrada,
+export async function triggerQuickBlast(
+  e: QuickBlastInput,
   deps?: PipelineDeps,
-): Promise<{ aceitos: number }> {
-  const d = deps ?? (await depsPadraoDaConta(e.contaId as string));
-  return dispararRapido(d, e);
+): Promise<{ accepted: number }> {
+  const d = deps ?? (await defaultDepsForAccount(e.accountId as string));
+  return blastQuick(d, e);
 }
 
 // ── CONTROLES §1 — FORÇAR (resolve+monta na borda; delega ao domínio forcar) ──
 
-export interface ForcarLinkEntrada {
-  contaId: string;
-  campanhaId: string;
-  linkCru: string;
+export interface ForceLinkInput {
+  accountId: string;
+  campaignId: string;
+  rawLink: string;
   /** subconjunto de grupos-alvo (ausente = todos os alvos elegíveis). */
-  gruposIds?: readonly string[];
+  groupIds?: readonly string[];
   /** idempotency-key da AÇÃO de forçar (header) — deriva o forcado_seq. */
   idempotencyKey: string;
   /** quem forçou (auditoria). */
-  quem: string;
+  who: string;
 }
 
-export interface ForcarItem {
-  grupoId: string;
-  resultado: "forcado" | "bloqueado";
-  idPedido?: string;
-  jaExistia?: boolean;
-  motivo?: "original_em_voo";
+export interface ForceItem {
+  groupId: string;
+  result: "forcado" | "bloqueado";
+  jobId?: string;
+  alreadyExisted?: boolean;
+  reason?: "original_em_voo";
 }
 
-export type ForcarLinkResultado =
-  | { desfecho: "link_invalido" | "erro_transitorio" }
+export type ForceLinkResult =
+  | { outcome: "link_invalido" | "erro_transitorio" }
   | {
-      desfecho: "resolvido";
-      produtoCanonicoId: string;
-      forcados: number;
-      bloqueados: number;
-      itens: ForcarItem[];
+      outcome: "resolvido";
+      canonicalProductId: string;
+      forced: number;
+      blocked: number;
+      items: ForceItem[];
     };
 
 /**
@@ -166,61 +166,61 @@ export type ForcarLinkResultado =
  * o domínio dedup por acao_forcar). A política de disparo da campanha viaja no
  * pedido forçado (mesmas janelas/intervalo); rate_key = grupo (como a campanha).
  */
-export async function forcarLink(e: ForcarLinkEntrada): Promise<ForcarLinkResultado> {
-  const deps = await depsPadraoDaConta(e.contaId);
-  const campanha = await carregarCampanhaSnapshot(e.contaId, e.campanhaId);
-  if (!campanha) throw new Error(`campanha ${e.campanhaId} não encontrada`);
+export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
+  const deps = await defaultDepsForAccount(e.accountId);
+  const campaign = await loadCampaignSnapshot(e.accountId, e.campaignId);
+  if (!campaign) throw new Error(`campanha ${e.campaignId} não encontrada`);
 
-  const prep = await prepararPostsCampanha(
+  const prep = await prepareCampaignPosts(
     deps,
-    { contaId: e.contaId as ContaId, campanha, linkCru: e.linkCru },
-    e.gruposIds,
+    { accountId: e.accountId as AccountId, campaign, rawLink: e.rawLink },
+    e.groupIds,
   );
-  if (prep.desfecho !== "resolvido") return { desfecho: prep.desfecho };
+  if (prep.outcome !== "resolvido") return { outcome: prep.outcome };
 
-  const politicaDisparo = campanha.politica
+  const blastPolicy = campaign.policy
     ? {
-        janela: campanha.politica.janela,
-        dias_semana: campanha.politica.dias_semana,
-        intervalo_seg: campanha.politica.intervalo_seg,
+        window: campaign.policy.window,
+        week_days: campaign.policy.week_days,
+        interval_sec: campaign.policy.interval_sec,
       }
     : undefined;
 
-  const itens: ForcarItem[] = [];
-  let forcados = 0;
-  let bloqueados = 0;
+  const items: ForceItem[] = [];
+  let forced = 0;
+  let blocked = 0;
 
   for (const p of prep.posts) {
-    const r = await forcar(
+    const r = await force(
       { db: prisma },
       {
-        contaId: e.contaId,
-        campanhaId: e.campanhaId,
-        linkCru: e.linkCru,
-        produtoCanonicoId: prep.produtoCanonicoId,
-        grupoId: p.grupoId,
+        accountId: e.accountId,
+        campaignId: e.campaignId,
+        rawLink: e.rawLink,
+        canonicalProductId: prep.canonicalProductId,
+        groupId: p.groupId,
         // idempotency-key por (clique × grupo): a derivação do forcado_seq tem de
         // ser ÚNICA por grupo (senão dois grupos colidiriam na auditoria por
         // (conta × idempotency_key)). Mantém idempotência do clique inteiro.
-        idempotencyKey: `${e.idempotencyKey}:${p.grupoId}`,
-        quem: e.quem,
+        idempotencyKey: `${e.idempotencyKey}:${p.groupId}`,
+        who: e.who,
         post: p.post,
         templateVersion: p.templateVersion,
         rateKey: p.rateKey,
-        ...(politicaDisparo ? { politicaDisparo } : {}),
-        cooldownDuracaoMs: campanha.cooldownDuracaoMs,
+        ...(blastPolicy ? { blastPolicy } : {}),
+        cooldownDurationMs: campaign.cooldownDurationMs,
       },
     );
-    if (r.resultado === "forcado") {
-      forcados++;
-      itens.push({ grupoId: p.grupoId, resultado: "forcado", idPedido: r.idPedido, jaExistia: r.jaExistia });
+    if (r.result === "forcado") {
+      forced++;
+      items.push({ groupId: p.groupId, result: "forcado", jobId: r.jobId, alreadyExisted: r.alreadyExisted });
     } else {
-      bloqueados++;
-      itens.push({ grupoId: p.grupoId, resultado: "bloqueado", motivo: r.motivo });
+      blocked++;
+      items.push({ groupId: p.groupId, result: "bloqueado", reason: r.reason });
     }
   }
 
-  return { desfecho: "resolvido", produtoCanonicoId: prep.produtoCanonicoId, forcados, bloqueados, itens };
+  return { outcome: "resolvido", canonicalProductId: prep.canonicalProductId, forced, blocked, items };
 }
 
 // ── CONTROLES §2 — REVERTER (hooks vivos via runtime da orquestração) ────────
@@ -236,23 +236,23 @@ export async function forcarLink(e: ForcarLinkEntrada): Promise<ForcarLinkResult
  *
  * `jidDoGrupo` é sempre real (lookup local em Grupo.jid). `notif` vem do ctx.
  */
-export function depsReverter(ctx: Context): ReverterDeps {
-  const rt = runtimeControlesDaConta(ctx.contaId);
+export function revertDeps(ctx: Context): RevertDeps {
+  const rt = controlsRuntimeForAccount(ctx.accountId);
   return {
     db: ctx.db,
-    fila: rt
-      ? rt.fila
+    queue: rt
+      ? rt.queue
       : {
           // SPLIT: sem fila viva neste processo → nada a cancelar (// WIRE-PROD).
-          async cancelar(_contaId: string, _alvo: Cancelamento) {
-            return { cancelados: [], ignorados: [] };
+          async cancel(_contaId: string, _alvo: Cancellation) {
+            return { cancelled: [], ignored: [] };
           },
         },
-    transportePorChip: rt ? rt.transportePorChip : () => null,
-    jidDoGrupo: async (grupoId: string) => {
-      const g = await withConta(
-        ctx.contaId,
-        (tx) => tx.grupo.findUnique({ where: { id: grupoId }, select: { jid: true } }),
+    transportByChip: rt ? rt.transportByChip : () => null,
+    groupJid: async (groupId: string) => {
+      const g = await withAccount(
+        ctx.accountId,
+        (tx) => tx.group.findUnique({ where: { id: groupId }, select: { jid: true } }),
         ctx.db,
       );
       return g?.jid ?? null;

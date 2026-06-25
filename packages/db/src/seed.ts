@@ -9,9 +9,9 @@
 
 import { randomBytes } from "node:crypto";
 
-import { PrismaClient, CONTA_PADRAO, withConta } from "./client.js";
+import { PrismaClient, DEFAULT_ACCOUNT, withAccount } from "./client.js";
 
-const TEMPLATE_DEFAULT_DE_POR = [
+const DEFAULT_FROM_TO_TEMPLATE = [
   "🔥 *$nome_produto*",
   "",
   "{{cupom}}De: ~$preco~",
@@ -21,47 +21,47 @@ const TEMPLATE_DEFAULT_DE_POR = [
 ].join("\n");
 
 export async function seed(prisma: PrismaClient): Promise<void> {
-  await withConta(
-    CONTA_PADRAO,
+  await withAccount(
+    DEFAULT_ACCOUNT,
     async (tx) => {
-      const conta = await tx.conta.upsert({
-        where: { id: CONTA_PADRAO },
+      const account = await tx.account.upsert({
+        where: { id: DEFAULT_ACCOUNT },
         update: {},
         create: {
-          id: CONTA_PADRAO,
-          nome: "Conta padrão",
-          fuso: "America/Sao_Paulo",
+          id: DEFAULT_ACCOUNT,
+          name: "Conta padrão",
+          timezone: "America/Sao_Paulo",
           // 12h em ms — cooldown default por conta.
-          cooldownDuracaoMs: 12 * 60 * 60 * 1000,
+          cooldownDurationMs: 12 * 60 * 60 * 1000,
           // Janela ativa default: o dia inteiro (chips operam 24h).
-          janelaAtivaChips: { hora_ini: 0, hora_fim: 24 },
+          chipsActiveWindow: { hour_start: 0, hour_end: 24 },
           status: "ativa",
           // Salt secreto p/ pseudonimizar identidades de membro (HMAC). Gerado 1×
           // na criação; NÃO no update (não clobrar). Existentes: backfill na migração.
-          metricaSalt: randomBytes(32).toString("hex"),
+          metricSalt: randomBytes(32).toString("hex"),
         },
       });
 
       // Template default (De/Por). Procura por nome dentro da conta; cria se faltar.
-      const existente = await tx.template.findFirst({
-        where: { contaId: conta.id, nome: "Padrão De/Por" },
+      const existing = await tx.template.findFirst({
+        where: { accountId: account.id, name: "Padrão De/Por" },
       });
 
-      if (!existente) {
+      if (!existing) {
         await tx.template.create({
           data: {
-            contaId: conta.id,
-            nome: "Padrão De/Por",
-            corpo: TEMPLATE_DEFAULT_DE_POR,
+            accountId: account.id,
+            name: "Padrão De/Por",
+            body: DEFAULT_FROM_TO_TEMPLATE,
             version: 1,
-            validado: true,
-            estado: "ativo",
+            validated: true,
+            state: "ativo",
           },
         });
       }
 
       // Dev: nada de chip real — o chip nasce ao parear via QR (fake/fake no dev).
-      console.log(`[seed] conta padrão pronta: ${conta.id}`);
+      console.log(`[seed] conta padrão pronta: ${account.id}`);
     },
     prisma,
   );

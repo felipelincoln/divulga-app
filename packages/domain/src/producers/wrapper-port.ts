@@ -13,12 +13,12 @@
 // sob replay — o link já postado é estável).
 
 import {
-  obterOuCriarWrapper,
-  gerarSlugCurto,
+  getOrCreateWrapper,
+  generateShortSlug,
   type WrapperRow,
   type WrapperStore,
 } from "../redirect/wrapper-repo.js";
-import { withConta, type PrismaClient } from "@divulga/db";
+import { withAccount, type PrismaClient } from "@divulga/db";
 import type { WrapperPort } from "./tipos.js";
 
 export interface WrapperPortDeps {
@@ -26,56 +26,56 @@ export interface WrapperPortDeps {
   /** Base pública do redirector (ex. https://r.divulga.app). Sem barra final. */
   baseUrl: string;
   /** Gera o slug curto (PK = identificador público na rota). Default = base62 9-11ch. */
-  gerarSlug?: () => string;
+  generateSlug?: () => string;
 }
 
 /** Store Prisma do redirect_wrapper, escopado a uma conta (sob RLS withConta). */
 function prismaWrapperStore(
   db: PrismaClient,
-  contaId: string,
+  accountId: string,
 ): WrapperStore {
   return {
-    async buscar(batchId, grupoId, produtoCanonicoId) {
-      const w = await withConta(
-        contaId,
+    async find(batchId, groupId, canonicalProductId) {
+      const w = await withAccount(
+        accountId,
         (tx) =>
           tx.redirectWrapper.findUnique({
             where: {
               batchId_grupoId_produtoCanonicoId: {
                 batchId,
-                grupoId,
-                produtoCanonicoId,
+                groupId,
+                canonicalProductId,
               },
             },
             select: {
               id: true,
-              contaId: true,
+              accountId: true,
               batchId: true,
-              grupoId: true,
-              produtoCanonicoId: true,
-              destino: true,
+              groupId: true,
+              canonicalProductId: true,
+              destination: true,
             },
           }),
         db,
       );
       return (w as WrapperRow | null) ?? null;
     },
-    async inserir(row) {
+    async insert(row) {
       // ON CONFLICT (batch_id, grupo_id, produto_canonico_id) DO NOTHING →
       // mantém o destino já postado; relemos o vencedor (corrida) p/ devolver o
       // row canônico.
-      return withConta(
-        contaId,
+      return withAccount(
+        accountId,
         async (tx) => {
           await tx.redirectWrapper.createMany({
             data: [
               {
                 id: row.id,
-                contaId: row.contaId,
+                accountId: row.accountId,
                 batchId: row.batchId,
-                grupoId: row.grupoId,
-                produtoCanonicoId: row.produtoCanonicoId,
-                destino: row.destino,
+                groupId: row.groupId,
+                canonicalProductId: row.canonicalProductId,
+                destination: row.destination,
               },
             ],
             skipDuplicates: true,
@@ -84,17 +84,17 @@ function prismaWrapperStore(
             where: {
               batchId_grupoId_produtoCanonicoId: {
                 batchId: row.batchId,
-                grupoId: row.grupoId,
-                produtoCanonicoId: row.produtoCanonicoId,
+                groupId: row.groupId,
+                canonicalProductId: row.canonicalProductId,
               },
             },
             select: {
               id: true,
-              contaId: true,
+              accountId: true,
               batchId: true,
-              grupoId: true,
-              produtoCanonicoId: true,
-              destino: true,
+              groupId: true,
+              canonicalProductId: true,
+              destination: true,
             },
           });
           return w as WrapperRow;
@@ -110,14 +110,14 @@ function prismaWrapperStore(
  * pra um (campanha×grupo), criando o redirect_wrapper na 1ª vez (destino = link
  * real do produto) e reusando-o depois.
  */
-export function criarWrapperPort(deps: WrapperPortDeps): WrapperPort {
-  const gerarSlug = deps.gerarSlug ?? gerarSlugCurto;
+export function createWrapperPort(deps: WrapperPortDeps): WrapperPort {
+  const generateSlug = deps.generateSlug ?? generateShortSlug;
   return async (p) => {
-    const { url } = await obterOuCriarWrapper(
+    const { url } = await getOrCreateWrapper(
       {
-        store: prismaWrapperStore(deps.db, p.contaId),
+        store: prismaWrapperStore(deps.db, p.accountId),
         baseUrl: deps.baseUrl,
-        gerarSlug,
+        generateSlug,
       },
       p,
     );

@@ -12,24 +12,24 @@
 // — seguem verdes; o emissor só dispara quando a borda o fia. A fase de integração
 // liga `NotificacoesPort` ao módulo real (ver index do módulo).
 
-import type { NotificacaoTipo, NotificacaoSeveridade } from "@divulga/db";
+import type { NotificationType, NotificationSeverity } from "@divulga/db";
 
 /** Entrada de emissão já SEM contaId (a porta é criada ligada à conta). */
-export interface NotificarEntrada {
-  tipo: NotificacaoTipo;
+export interface NotifyInput {
+  type: NotificationType;
   /** Referência da entidade-alvo (chipId/grupoId/credencial/conta/lote...). */
-  entidadeRef: string;
-  severidade?: NotificacaoSeveridade;
-  titulo?: string;
-  corpo?: string;
+  entityRef: string;
+  severity?: NotificationSeverity;
+  title?: string;
+  body?: string;
   dedupKey?: string;
   payload?: Record<string, unknown>;
 }
 
 /** Entrada de auto-resolução (estado oposto) já SEM contaId. */
-export interface ResolverNotificacaoEntrada {
-  tipo: NotificacaoTipo;
-  entidadeRef: string;
+export interface ResolveNotificationInput {
+  type: NotificationType;
+  entityRef: string;
   dedupKey?: string;
 }
 
@@ -38,17 +38,17 @@ export interface ResolverNotificacaoEntrada {
  * borda) NÃO deve propagar throw p/ não derrubar o fluxo de negócio — emitir uma
  * notificação é efeito colateral, nunca parte do caminho crítico.
  */
-export interface NotificacoesPort {
-  emitir(e: NotificarEntrada): Promise<void>;
-  resolver(e: ResolverNotificacaoEntrada): Promise<void>;
+export interface NotificationsPort {
+  emit(e: NotifyInput): Promise<void>;
+  resolve(e: ResolveNotificationInput): Promise<void>;
 }
 
 /** Porta nula: o default de todo emissor. Não faz nada (sem borda fiada). */
-export const NOTIF_NOOP: NotificacoesPort = {
-  async emitir() {
+export const NOTIF_NOOP: NotificationsPort = {
+  async emit() {
     /* no-op */
   },
-  async resolver() {
+  async resolve() {
     /* no-op */
   },
 };

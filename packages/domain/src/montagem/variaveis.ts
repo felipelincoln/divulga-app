@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 
-import type { VariavelLib } from "./tipos.js";
+import type { VariableLib } from "./tipos.js";
 
 const NAMESPACE = "divulga:variavel:";
 
@@ -22,14 +22,14 @@ function hash32(s: string): number {
 }
 
 /** Sorteia 1 valor da variável de forma determinística por id_pedido. */
-export function sortearValor(
+export function drawValue(
   slug: string,
-  valores: readonly string[],
-  idPedido: string,
+  values: readonly string[],
+  jobId: string,
 ): string {
-  if (valores.length === 0) return ""; // lista vazia → vazio, nunca falha
-  const idx = hash32(`${NAMESPACE}${slug}:${idPedido}`) % valores.length;
-  return valores[idx]!;
+  if (values.length === 0) return ""; // lista vazia → vazio, nunca falha
+  const idx = hash32(`${NAMESPACE}${slug}:${jobId}`) % values.length;
+  return values[idx]!;
 }
 
 /**
@@ -37,14 +37,14 @@ export function sortearValor(
  * Slugs duplicados: o primeiro vence (a camada de cima garante unicidade por
  * conta, mas defendemos contra entrada repetida).
  */
-export function resolverVariaveis(
-  variaveis: readonly VariavelLib[],
-  idPedido: string,
+export function resolveVariables(
+  variables: readonly VariableLib[],
+  jobId: string,
 ): Map<string, string> {
-  const mapa = new Map<string, string>();
-  for (const v of variaveis) {
-    if (mapa.has(v.slug)) continue;
-    mapa.set(v.slug, sortearValor(v.slug, v.valores, idPedido));
+  const map = new Map<string, string>();
+  for (const v of variables) {
+    if (map.has(v.slug)) continue;
+    map.set(v.slug, drawValue(v.slug, v.values, jobId));
   }
-  return mapa;
+  return map;
 }

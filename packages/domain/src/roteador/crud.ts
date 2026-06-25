@@ -6,64 +6,64 @@
 // reserva otimista, inicializado em 0 — recalculado no 1º roteamento).
 
 import type { PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 
 import type {
-  ConviteLinkView,
-  CriarConviteLinkInput,
+  InviteLinkView,
+  CreateInviteLinkInput,
 } from "./tipos.js";
 
-export interface ConviteLinkStoreDeps {
+export interface InviteLinkStoreDeps {
   db: PrismaClient;
 }
 
-export class ConviteLinkStore {
+export class InviteLinkStore {
   private readonly db: PrismaClient;
 
-  constructor(deps: ConviteLinkStoreDeps) {
+  constructor(deps: InviteLinkStoreDeps) {
     this.db = deps.db;
   }
 
   /** Cria um link com seu subconjunto de grupos. */
-  async criar(contaId: string, input: CriarConviteLinkInput): Promise<ConviteLinkView> {
-    return withConta(
-      contaId,
+  async create(accountId: string, input: CreateInviteLinkInput): Promise<InviteLinkView> {
+    return withAccount(
+      accountId,
       async (tx) => {
-        await tx.conviteLink.create({
+        await tx.inviteLink.create({
           data: {
             id: input.id,
-            contaId,
-            nome: input.nome,
-            criterio: input.criterio ?? "menos_cheio",
-            origemLabel: input.origemLabel ?? null,
-            grupos: {
-              create: dedup(input.grupoIds).map((grupoId) => ({ grupoId })),
+            accountId,
+            name: input.name,
+            criterion: input.criterion ?? "menos_cheio",
+            sourceLabel: input.sourceLabel ?? null,
+            groups: {
+              create: dedup(input.groupIds).map((groupId) => ({ groupId })),
             },
           },
         });
-        return (await carregar(tx, input.id))!;
+        return (await load(tx, input.id))!;
       },
       this.db,
     );
   }
 
   /** Lê um link (com grupos). null se inexistente. */
-  async obter(contaId: string, id: string): Promise<ConviteLinkView | null> {
-    return withConta(contaId, (tx) => carregar(tx, id), this.db);
+  async get(accountId: string, id: string): Promise<InviteLinkView | null> {
+    return withAccount(accountId, (tx) => load(tx, id), this.db);
   }
 
   /** Lista os links da conta (default: só não-arquivados). */
-  async listar(
-    contaId: string,
-    opts: { incluirArquivados?: boolean } = {},
-  ): Promise<ConviteLinkView[]> {
-    return withConta(
-      contaId,
+  async list(
+    accountId: string,
+    opts: { includeArchived?: boolean } = {},
+  ): Promise<InviteLinkView[]> {
+    return withAccount(
+      accountId,
       async (tx) => {
-        const rows = await tx.conviteLink.findMany({
-          where: opts.incluirArquivados ? {} : { estado: { not: "arquivado" } },
-          include: { grupos: { select: { grupoId: true } } },
-          orderBy: { criadoEm: "asc" },
+        const rows = await tx.inviteLink.findMany({
+          where: opts.includeArchived ? {} : { state: { not: "arquivado" } },
+          include: { groups: { select: { groupId: true } } },
+          orderBy: { createdAt: "asc" },
         });
         return rows.map(toView);
       },
@@ -72,23 +72,23 @@ export class ConviteLinkStore {
   }
 
   /** Renomeia / troca critério / troca origem default. */
-  async atualizar(
-    contaId: string,
+  async update(
+    accountId: string,
     id: string,
-    patch: { nome?: string; criterio?: "menos_cheio"; origemLabel?: string | null },
-  ): Promise<ConviteLinkView | null> {
-    return withConta(
-      contaId,
+    patch: { name?: string; criterion?: "menos_cheio"; sourceLabel?: string | null },
+  ): Promise<InviteLinkView | null> {
+    return withAccount(
+      accountId,
       async (tx) => {
-        await tx.conviteLink.update({
+        await tx.inviteLink.update({
           where: { id },
           data: {
-            ...(patch.nome !== undefined ? { nome: patch.nome } : {}),
-            ...(patch.criterio !== undefined ? { criterio: patch.criterio } : {}),
-            ...(patch.origemLabel !== undefined ? { origemLabel: patch.origemLabel } : {}),
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.criterion !== undefined ? { criterion: patch.criterion } : {}),
+            ...(patch.sourceLabel !== undefined ? { sourceLabel: patch.sourceLabel } : {}),
           },
         });
-        return carregar(tx, id);
+        return load(tx, id);
       },
       this.db,
     );
@@ -98,76 +98,76 @@ export class ConviteLinkStore {
    * Define EXATAMENTE o conjunto de grupos do link (substitui). Remove os que
    * saíram, insere os novos, mantém os existentes (preservando espaco_estimado).
    */
-  async definirGrupos(
-    contaId: string,
+  async setGroups(
+    accountId: string,
     id: string,
-    grupoIds: string[],
-  ): Promise<ConviteLinkView | null> {
-    const alvo = dedup(grupoIds);
-    return withConta(
-      contaId,
+    groupIds: string[],
+  ): Promise<InviteLinkView | null> {
+    const target = dedup(groupIds);
+    return withAccount(
+      accountId,
       async (tx) => {
-        const atuais = await tx.conviteLinkGrupo.findMany({
-          where: { conviteLinkId: id },
-          select: { grupoId: true },
+        const current = await tx.inviteLinkGroup.findMany({
+          where: { inviteLinkId: id },
+          select: { groupId: true },
         });
-        const atuaisSet = new Set(atuais.map((g) => g.grupoId));
-        const alvoSet = new Set(alvo);
+        const atuaisSet = new Set(current.map((g) => g.groupId));
+        const alvoSet = new Set(target);
 
-        const remover = atuais.filter((g) => !alvoSet.has(g.grupoId)).map((g) => g.grupoId);
-        const inserir = alvo.filter((g) => !atuaisSet.has(g));
+        const remove = current.filter((g) => !alvoSet.has(g.groupId)).map((g) => g.groupId);
+        const insert = target.filter((g) => !atuaisSet.has(g));
 
-        if (remover.length > 0) {
-          await tx.conviteLinkGrupo.deleteMany({
-            where: { conviteLinkId: id, grupoId: { in: remover } },
+        if (remove.length > 0) {
+          await tx.inviteLinkGroup.deleteMany({
+            where: { inviteLinkId: id, groupId: { in: remove } },
           });
         }
-        if (inserir.length > 0) {
-          await tx.conviteLinkGrupo.createMany({
-            data: inserir.map((grupoId) => ({ conviteLinkId: id, grupoId })),
+        if (insert.length > 0) {
+          await tx.inviteLinkGroup.createMany({
+            data: insert.map((groupId) => ({ inviteLinkId: id, groupId })),
           });
         }
         // toca atualizado_em do link.
-        await tx.conviteLink.update({ where: { id }, data: {} });
-        return carregar(tx, id);
+        await tx.inviteLink.update({ where: { id }, data: {} });
+        return load(tx, id);
       },
       this.db,
     );
   }
 
   /** Habilita (estado=ativo, limpa desabilitado_em). */
-  async habilitar(contaId: string, id: string): Promise<ConviteLinkView | null> {
-    return this.setEstado(contaId, id, "ativo");
+  async enable(accountId: string, id: string): Promise<InviteLinkView | null> {
+    return this.setState(accountId, id, "ativo");
   }
 
   /** Desabilita (estado=desabilitado) — não roteia, mas não some. */
-  async desabilitar(contaId: string, id: string): Promise<ConviteLinkView | null> {
-    return this.setEstado(contaId, id, "desabilitado");
+  async disable(accountId: string, id: string): Promise<InviteLinkView | null> {
+    return this.setState(accountId, id, "desabilitado");
   }
 
   /** Arquiva (tombstone lógico). NUNCA hard-delete. */
-  async arquivar(contaId: string, id: string): Promise<ConviteLinkView | null> {
-    return this.setEstado(contaId, id, "arquivado");
+  async archive(accountId: string, id: string): Promise<InviteLinkView | null> {
+    return this.setState(accountId, id, "arquivado");
   }
 
-  private async setEstado(
-    contaId: string,
+  private async setState(
+    accountId: string,
     id: string,
-    estado: "ativo" | "desabilitado" | "arquivado",
-  ): Promise<ConviteLinkView | null> {
-    return withConta(
-      contaId,
+    state: "ativo" | "desabilitado" | "arquivado",
+  ): Promise<InviteLinkView | null> {
+    return withAccount(
+      accountId,
       async (tx) => {
         const now = new Date();
-        await tx.conviteLink.update({
+        await tx.inviteLink.update({
           where: { id },
           data: {
-            estado,
-            desabilitadoEm: estado === "desabilitado" ? now : null,
-            arquivadoEm: estado === "arquivado" ? now : null,
+            state,
+            disabledAt: state === "desabilitado" ? now : null,
+            archivedAt: state === "arquivado" ? now : null,
           },
         });
-        return carregar(tx, id);
+        return load(tx, id);
       },
       this.db,
     );
@@ -178,31 +178,31 @@ function dedup(ids: string[]): string[] {
   return [...new Set(ids)];
 }
 
-async function carregar(
-  tx: Parameters<Parameters<typeof withConta>[1]>[0],
+async function load(
+  tx: Parameters<Parameters<typeof withAccount>[1]>[0],
   id: string,
-): Promise<ConviteLinkView | null> {
-  const row = await tx.conviteLink.findUnique({
+): Promise<InviteLinkView | null> {
+  const row = await tx.inviteLink.findUnique({
     where: { id },
-    include: { grupos: { select: { grupoId: true } } },
+    include: { groups: { select: { groupId: true } } },
   });
   return row ? toView(row) : null;
 }
 
 function toView(row: {
   id: string;
-  nome: string;
-  criterio: string;
-  origemLabel: string | null;
-  estado: string;
-  grupos: { grupoId: string }[];
-}): ConviteLinkView {
+  name: string;
+  criterion: string;
+  sourceLabel: string | null;
+  state: string;
+  groups: { groupId: string }[];
+}): InviteLinkView {
   return {
     id: row.id,
-    nome: row.nome,
-    criterio: row.criterio as "menos_cheio",
-    origemLabel: row.origemLabel,
-    estado: row.estado as ConviteLinkView["estado"],
-    grupoIds: row.grupos.map((g) => g.grupoId),
+    name: row.name,
+    criterion: row.criterion as "menos_cheio",
+    sourceLabel: row.sourceLabel,
+    state: row.state as InviteLinkView["estado"],
+    groupIds: row.groups.map((g) => g.groupId),
   };
 }

@@ -13,6 +13,6 @@ import { createHmac } from "node:crypto";
  * 128 bits (32 hex) bastam p/ COUNT(DISTINCT) sem colisão prática.
  * Determinístico: o mesmo (salt, valor) sempre dá o mesmo hash → dedup funciona.
  */
-export function hashPseudonimo(salt: string, valor: string): string {
-  return createHmac("sha256", salt).update(valor, "utf8").digest("hex").slice(0, 32);
+export function hashPseudonym(salt: string, value: string): string {
+  return createHmac("sha256", salt).update(value, "utf8").digest("hex").slice(0, 32);
 }

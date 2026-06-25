@@ -49,28 +49,28 @@ import type {
   Transport,
   TransportConfig,
   AuthStore,
-  QrEvento,
-  OpenEvento,
-  LoggedOutEvento,
-  GroupsEvento,
-  GrupoDescoberto,
-  MembrosDeltaEvento,
-  InboundEvento,
-  ReceiptsEvento,
-  Recibo,
+  QrEvent,
+  OpenEvent,
+  LoggedOutEvent,
+  GroupsEvent,
+  DiscoveredGroup,
+  MembersDeltaEvent,
+  InboundEvent,
+  ReceiptsEvent,
+  Receipt,
   SendAck,
   SendContent,
-  SendErroResultado,
-  SendErro,
-  ClasseDesconexao,
+  SendErrorResult,
+  SendError,
+  DisconnectClass,
   Unsubscribe,
   Jid,
   MessageId,
   ChipId,
-  LeitorGrupoTransport,
-  GrupoMetadata,
-  GrupoLeituraErro,
-  GrupoLeituraErroResultado,
+  GroupReaderTransport,
+  GroupMetadata,
+  GroupReadError,
+  GroupReadErrorResult,
 } from "@divulga/contracts";
 
 import type { EchoGuard } from "./echo-guard.js";
@@ -85,23 +85,23 @@ import type { EchoGuard } from "./echo-guard.js";
  * em silêncio. Override por env `WA_VERSION="2,3000,0"`. (§Sessão "Versão pinada")
  * Upgrade é mudança revisada (sem caret no manifesto), não efeito de install.
  */
-const WA_VERSION_PINADA: WAVersion = [2, 3000, 1023223821];
+const WA_VERSION_PINNED: WAVersion = [2, 3000, 1023223821];
 
 /** Idade-limite do anti-replay de ingestão: descarta msg > 90s do relógio do host. */
 const ANTI_REPLAY_MAX_AGE_MS = 90_000;
 /** Skew tolerado: aceita timestamp até alguns segundos no futuro (relógio adiantado). */
-const ANTI_REPLAY_SKEW_FUTURO_MS = 5_000;
+const ANTI_REPLAY_SKEW_FUTURE_MS = 5_000;
 /** TTL do `seen` por-conexão (dedup nível-1): ≥ janela de dedupe do worker. */
 const SEEN_TTL_MS = 10 * 60_000;
 /** Backoff exponencial transitório — teto. */
-const BACKOFF_TETO_MS = 60_000;
+const BACKOFF_CAP_MS = 60_000;
 const BACKOFF_BASE_MS = 1_000;
 /** Socket precisa ficar aberto este tempo p/ ZERAR o backoff (não a cada `open`). */
 const STABLE_MS = 30_000;
 /** Teto de reconexões consecutivas antes de ESTACIONAR o chip. */
-const MAX_RECONEXOES = 8;
+const MAX_RECONNECTS = 8;
 /** Reconexão pós-440 (connectionReplaced): no máximo 1×. */
-const MAX_RECONEXOES_REPLACED = 1;
+const MAX_RECONNECTS_REPLACED = 1;
 /** Keep-alive do socket (ms). */
 const KEEP_ALIVE_MS = 30_000;
 
@@ -112,23 +112,23 @@ const KEEP_ALIVE_MS = 30_000;
 // sob você entre reconexões). Falhou → constante pinada + ALERTA (não silêncio).
 // ═══════════════════════════════════════════════════════════════════════════
 
-let versaoCache: Promise<WAVersion> | null = null;
+let versionCache: Promise<WAVersion> | null = null;
 
-function versaoFromEnv(): WAVersion | null {
+function versionFromEnv(): WAVersion | null {
   const raw = process.env.WA_VERSION;
   if (!raw) return null;
-  const partes = raw.split(",").map((s) => Number.parseInt(s.trim(), 10));
-  if (partes.length === 3 && partes.every((n) => Number.isFinite(n))) {
-    return [partes[0]!, partes[1]!, partes[2]!];
+  const parts = raw.split(",").map((s) => Number.parseInt(s.trim(), 10));
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    return [parts[0]!, parts[1]!, parts[2]!];
   }
   return null;
 }
 
 /** Resolve a versão WA-Web 1× por processo. Env > fetch (timeout) > constante pinada. */
-function resolverVersaoWA(): Promise<WAVersion> {
-  if (versaoCache) return versaoCache;
-  versaoCache = (async (): Promise<WAVersion> => {
-    const envV = versaoFromEnv();
+function resolveWAVersion(): Promise<WAVersion> {
+  if (versionCache) return versionCache;
+  versionCache = (async (): Promise<WAVersion> => {
+    const envV = versionFromEnv();
     if (envV) return envV;
     try {
       const fetchP = fetchLatestBaileysVersion();
@@ -140,13 +140,13 @@ function resolverVersaoWA(): Promise<WAVersion> {
     } catch (e) {
       // NUNCA aceita o fallback embutido em silêncio: loga/alerta e cai na pinada.
       console.warn(
-        `[baileys] fetchLatestBaileysVersion falhou; usando versão pinada ${WA_VERSION_PINADA.join(".")}`,
+        `[baileys] fetchLatestBaileysVersion falhou; usando versão pinada ${WA_VERSION_PINNED.join(".")}`,
         e,
       );
-      return WA_VERSION_PINADA;
+      return WA_VERSION_PINNED;
     }
   })();
-  return versaoCache;
+  return versionCache;
 }
 
 // Logger silent — sem ruído. §Sessão "logger silent". O `ILogger` do Baileys
@@ -161,9 +161,9 @@ interface LoggerLike {
   warn(...a: unknown[]): void;
   error(...a: unknown[]): void;
 }
-const loggerSilent: LoggerLike = {
+const silentLogger: LoggerLike = {
   level: "silent",
-  child: () => loggerSilent,
+  child: () => silentLogger,
   trace: () => {},
   debug: () => {},
   info: () => {},
@@ -172,7 +172,7 @@ const loggerSilent: LoggerLike = {
 };
 
 /** Normaliza um timestamp do proto (number | Long | null) p/ number de segundos. */
-function longParaNumero(v: number | { toString(): string } | null | undefined): number {
+function longToNumber(v: number | { toString(): string } | null | undefined): number {
   if (v === null || v === undefined) return 0;
   if (typeof v === "number") return v;
   const n = Number(v.toString());
@@ -184,13 +184,13 @@ function longParaNumero(v: number | { toString(): string } | null | undefined): 
  * `canonical-url` da prévia nativa. Sem link → undefined (texto puro). Função
  * pura, sem I/O — o transporte continua burro.
  */
-export function primeiroLink(texto: string): string | undefined {
-  const m = texto.match(/https?:\/\/[^\s]+/);
+export function firstLink(text: string): string | undefined {
+  const m = text.match(/https?:\/\/[^\s]+/);
   return m ? m[0] : undefined;
 }
 
 /** Card da prévia nativa (WAUrlInfo manual). */
-export interface ConteudoCardWA {
+export interface WACardContent {
   text: string;
   linkPreview?:
     | {
@@ -223,29 +223,29 @@ export interface ConteudoCardWA {
  * // VALIDAR-E2E: shape exato do WAUrlInfo aceito pelo Baileys (canonical-url/
  * // matched-text/title/description) e se jpegThumbnail exige Buffer.
  */
-export function montarConteudoCard(content: SendContent): ConteudoCardWA {
-  const text = content.texto;
-  const previa = content.previa;
-  const url = primeiroLink(text);
+export function buildCardContent(content: SendContent): WACardContent {
+  const text = content.text;
+  const preview = content.preview;
+  const url = firstLink(text);
 
   // Sem prévia configurada OU sem link no texto → texto puro (o WhatsApp ainda
   // pode desdobrar o link sozinho; não forçamos card; generateHighQualityLinkPreview
   // continua OFF por anti-ban, ver options do sendMessage).
-  if (!url || !previa || (!previa.titulo && !previa.descricao && !previa.imagem)) {
+  if (!url || !preview || (!preview.title && !preview.description && !preview.image)) {
     return { text };
   }
 
   // thumbnailJpeg vem JÁ pronta (worker compôs antes do envio). O WAUrlInfo do
   // Baileys aceita `jpegThumbnail: Buffer`; só anexa se houver — o transporte
   // continua burro (nenhum I/O de rede p/ baixar a imagem aqui).
-  const thumb = previa.thumbnailJpeg;
+  const thumb = preview.thumbnailJpeg;
   return {
     text,
     linkPreview: {
       "canonical-url": url,
       "matched-text": url,
-      title: previa.titulo ?? "",
-      description: previa.descricao ?? "",
+      title: preview.title ?? "",
+      description: preview.description ?? "",
       ...(thumb ? { jpegThumbnail: Buffer.from(thumb) } : {}),
     },
   };
@@ -261,33 +261,33 @@ export function montarConteudoCard(content: SendContent): ConteudoCardWA {
  * Devolve `null` quando NÃO há hero (sem link / sem prévia / sem previa.hero) —
  * o caller cai no fallback síncrono (montarConteudoCard, jpegThumbnail/nada).
  */
-export async function montarCardHero(
+export async function buildHeroCard(
   content: SendContent,
   upload: WAMediaUploadFunction,
-): Promise<ConteudoCardWA | null> {
-  const text = content.texto;
-  const previa = content.previa;
-  const url = primeiroLink(text);
-  const hero = previa?.hero;
-  if (!url || !previa || !hero) return null;
+): Promise<WACardContent | null> {
+  const text = content.text;
+  const preview = content.preview;
+  const url = firstLink(text);
+  const hero = preview?.hero;
+  if (!url || !preview || !hero) return null;
 
   // Upload da imagem CHEIA → imageMessage (mediaTypeOverride "thumbnail-link"),
   // EXATO como buildHeroLinkPreview. width/height vêm do worker (sharp.metadata).
   const prepared = await prepareWAMessageMedia(
-    { image: Buffer.from(hero.imagem), jpegThumbnail: Buffer.from(hero.thumb) } as never,
+    { image: Buffer.from(hero.image), jpegThumbnail: Buffer.from(hero.thumb) } as never,
     { upload, mediaTypeOverride: "thumbnail-link" } as never,
   );
   const img = prepared.imageMessage;
   if (!img) return null;
-  img.width = hero.largura;
-  img.height = hero.altura;
+  img.width = hero.width;
+  img.height = hero.height;
 
   const linkPreview: WAUrlInfo = {
     "canonical-url": url,
     "matched-text": url,
     // title=" " (espaço) esconde a barra de texto (hero puro); com título mostra o nome.
-    title: previa.titulo ?? " ",
-    ...(previa.descricao ? { description: previa.descricao } : {}),
+    title: preview.title ?? " ",
+    ...(preview.description ? { description: preview.description } : {}),
     jpegThumbnail: Buffer.from(hero.thumb),
     highQualityThumbnail: img,
   };
@@ -297,7 +297,7 @@ export async function montarCardHero(
 // ── LEITURAS DE GRUPO (A17) — núcleo PURO p/ testar sem socket. ───────────────
 
 /** Participante mínimo (subset de GroupParticipant) p/ derivar souAdmin. */
-export interface ParticipanteAdmin {
+export interface AdminParticipant {
   id: string;
   admin?: "admin" | "superadmin" | null;
 }
@@ -307,13 +307,13 @@ export interface ParticipanteAdmin {
  * Robusto (independe de flag persistido). `null`/ausente meuId → false (sem como
  * casar). // WIRE-PROD: revalidar o shape de `admin` na versão pinada do Baileys.
  */
-export function derivarSouAdmin(
-  participantes: ParticipanteAdmin[],
-  meuId: string | undefined,
-  mesmoUsuario: (a: string, b: string) => boolean,
+export function deriveAmAdmin(
+  participants: AdminParticipant[],
+  myId: string | undefined,
+  sameUser: (a: string, b: string) => boolean,
 ): boolean {
-  if (!meuId) return false;
-  const eu = participantes.find((p) => mesmoUsuario(p.id, meuId));
+  if (!myId) return false;
+  const eu = participants.find((p) => sameUser(p.id, myId));
   return eu?.admin === "admin" || eu?.admin === "superadmin";
 }
 
@@ -322,7 +322,7 @@ export function derivarSouAdmin(
  * (este chip não serve); o resto → ReadFailed. // WIRE-PROD: confirmar a string
  * exata do not-authorized na versão pinada.
  */
-export function classificarErroConvite(msg: string): GrupoLeituraErro {
+export function classifyInviteError(msg: string): GroupReadError {
   return /not.*authoriz|forbidden|403|admin/i.test(msg) ? "NotAdmin" : "ReadFailed";
 }
 
@@ -330,27 +330,27 @@ export function classificarErroConvite(msg: string): GrupoLeituraErro {
 // TtlSet — conjunto em memória com expiração por entrada (o `seen` por-conexão).
 // ═══════════════════════════════════════════════════════════════════════════
 class TtlSet {
-  private readonly mapa = new Map<string, number>();
+  private readonly map = new Map<string, number>();
   constructor(private readonly ttlMs: number) {}
 
   /** Adiciona com expiração `agora+ttl`. Retorna false se já estava presente (vivo). */
-  add(chave: string): boolean {
-    const agora = Date.now();
-    const exp = this.mapa.get(chave);
-    if (exp !== undefined && exp > agora) return false;
-    this.mapa.set(chave, agora + this.ttlMs);
-    this.varrer(agora);
+  add(key: string): boolean {
+    const now = Date.now();
+    const exp = this.map.get(key);
+    if (exp !== undefined && exp > now) return false;
+    this.map.set(key, now + this.ttlMs);
+    this.sweep(now);
     return true;
   }
 
-  private varrer(agora: number): void {
-    for (const [k, exp] of this.mapa) {
-      if (exp <= agora) this.mapa.delete(k);
+  private sweep(now: number): void {
+    for (const [k, exp] of this.map) {
+      if (exp <= now) this.map.delete(k);
     }
   }
 
-  limpar(): void {
-    this.mapa.clear();
+  cleanup(): void {
+    this.map.clear();
   }
 }
 
@@ -367,7 +367,7 @@ class TtlSet {
 // `saveCreds` é chamado no `creds.update`; toda mutação de keys também persiste.
 // ═══════════════════════════════════════════════════════════════════════════
 
-interface BlobAuth {
+interface AuthBlob {
   creds: AuthenticationCreds;
   keys: Record<string, Record<string, unknown>>;
 }
@@ -377,27 +377,27 @@ interface BlobAuth {
  * carregou. Re-serializa via BufferJSON em cada persist (o blob que a AuthStore
  * cifra é o mesmo formato que o Baileys produz — round-trip seguro de Buffers).
  */
-async function montarAuthState(authStore: AuthStore): Promise<{
+async function buildAuthState(authStore: AuthStore): Promise<{
   state: AuthenticationState;
-  salvar: () => Promise<void>;
+  save: () => Promise<void>;
 }> {
-  const carregado = (await authStore.loadAuth()) as BlobAuth | null;
+  const loaded = (await authStore.loadAuth()) as AuthBlob | null;
 
   // Round-trip por BufferJSON: garante que os Buffers das chaves Signal cheguem
   // como Buffer (e não como objeto de índices) ao key store, independentemente
   // de como a AuthStore serializou o blob.
-  const creds: AuthenticationCreds = carregado?.creds
-    ? JSON.parse(JSON.stringify(carregado.creds, BufferJSON.replacer), BufferJSON.reviver)
+  const creds: AuthenticationCreds = loaded?.creds
+    ? JSON.parse(JSON.stringify(loaded.creds, BufferJSON.replacer), BufferJSON.reviver)
     : initAuthCreds();
 
-  const keysData: Record<string, Record<string, unknown>> = carregado?.keys
-    ? JSON.parse(JSON.stringify(carregado.keys, BufferJSON.replacer), BufferJSON.reviver)
+  const keysData: Record<string, Record<string, unknown>> = loaded?.keys
+    ? JSON.parse(JSON.stringify(loaded.keys, BufferJSON.replacer), BufferJSON.reviver)
     : {};
 
-  const persistirBlob = async (): Promise<void> => {
+  const persistBlob = async (): Promise<void> => {
     // Reserializa pro mesmo formato BufferJSON e entrega o blob opaco à AuthStore
     // (que cifra com AES-256-GCM + key_id e grava). O transporte ignora a cripto.
-    const blob: BlobAuth = JSON.parse(
+    const blob: AuthBlob = JSON.parse(
       JSON.stringify({ creds, keys: keysData }, BufferJSON.replacer),
       BufferJSON.reviver,
     );
@@ -440,16 +440,16 @@ async function montarAuthState(authStore: AuthStore): Promise<{
         }
       }
       // Toda mutação de keys persiste o blob (durabilidade do hot-path Signal).
-      await persistirBlob();
+      await persistBlob();
     },
   } as unknown as SignalKeyStore;
 
   const state: AuthenticationState = {
     creds,
-    keys: makeCacheableSignalKeyStore(rawKeyStore, loggerSilent),
+    keys: makeCacheableSignalKeyStore(rawKeyStore, silentLogger),
   };
 
-  return { state, salvar: persistirBlob };
+  return { state, save: persistBlob };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -459,7 +459,7 @@ async function montarAuthState(authStore: AuthStore): Promise<{
 //   restart     — restartRequired(515): reconecta já
 //   transitorio — 408/428/503; badSession(500)=re-auth: backoff exp + jitter
 // ═══════════════════════════════════════════════════════════════════════════
-function classificarClose(statusCode: number | undefined): ClasseDesconexao {
+function classifyClose(statusCode: number | undefined): DisconnectClass {
   switch (statusCode) {
     case DisconnectReason.loggedOut: // 401
     case DisconnectReason.forbidden: // 403
@@ -483,7 +483,7 @@ function classificarClose(statusCode: number | undefined): ClasseDesconexao {
 // Registro de hooks (mesma mecânica do Fake).
 // ═══════════════════════════════════════════════════════════════════════════
 type Hook<E> = (e: E) => void;
-function registrar<E>(set: Set<Hook<E>>, cb: Hook<E>): Unsubscribe {
+function register<E>(set: Set<Hook<E>>, cb: Hook<E>): Unsubscribe {
   set.add(cb);
   return () => {
     set.delete(cb);
@@ -499,36 +499,36 @@ export interface BaileysTransportDeps {
   echoGuard: EchoGuard;
 }
 
-export class BaileysTransport implements Transport, LeitorGrupoTransport {
+export class BaileysTransport implements Transport, GroupReaderTransport {
   readonly kind = "baileys" as const;
 
-  private readonly qrHooks = new Set<Hook<QrEvento>>();
-  private readonly openHooks = new Set<Hook<OpenEvento>>();
-  private readonly loggedOutHooks = new Set<Hook<LoggedOutEvento>>();
-  private readonly groupsHooks = new Set<Hook<GroupsEvento>>();
-  private readonly membrosDeltaHooks = new Set<Hook<MembrosDeltaEvento>>();
-  private readonly inboundHooks = new Set<Hook<InboundEvento>>();
-  private readonly receiptsHooks = new Set<Hook<ReceiptsEvento>>();
+  private readonly qrHooks = new Set<Hook<QrEvent>>();
+  private readonly openHooks = new Set<Hook<OpenEvent>>();
+  private readonly loggedOutHooks = new Set<Hook<LoggedOutEvent>>();
+  private readonly groupsHooks = new Set<Hook<GroupsEvent>>();
+  private readonly membersDeltaHooks = new Set<Hook<MembersDeltaEvent>>();
+  private readonly inboundHooks = new Set<Hook<InboundEvent>>();
+  private readonly receiptsHooks = new Set<Hook<ReceiptsEvent>>();
 
   private readonly deps: BaileysTransportDeps;
 
   private sock: WASocket | null = null;
-  private salvarAuth: (() => Promise<void>) | null = null;
+  private saveAuth: (() => Promise<void>) | null = null;
 
   /** Estado do socket: só `send` com aberto. */
-  private aberto = false;
+  private open = false;
   /** Terminal classificado → para de aceitar saveAuth e nunca reconecta. */
-  private terminouTerminal = false;
+  private endedTerminal = false;
   /** destroy() pedido — para o loop de reconexão. */
-  private parado = false;
+  private stopped = false;
 
   /** Dedup nível-1 por-conexão (some no reconnect). */
   private seen = new TtlSet(SEEN_TTL_MS);
 
   /** Backoff/reconexão. */
-  private reconexoesConsecutivas = 0;
-  private reconexoesReplaced = 0;
-  private abertoDesde = 0;
+  private consecutiveReconnects = 0;
+  private replacedReconnects = 0;
+  private openSince = 0;
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: BaileysTransportDeps) {
@@ -536,26 +536,26 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   }
 
   // ── Registro de hooks ──────────────────────────────────────────────────────
-  onQr(cb: Hook<QrEvento>): Unsubscribe {
-    return registrar(this.qrHooks, cb);
+  onQr(cb: Hook<QrEvent>): Unsubscribe {
+    return register(this.qrHooks, cb);
   }
-  onOpen(cb: Hook<OpenEvento>): Unsubscribe {
-    return registrar(this.openHooks, cb);
+  onOpen(cb: Hook<OpenEvent>): Unsubscribe {
+    return register(this.openHooks, cb);
   }
-  onLoggedOut(cb: Hook<LoggedOutEvento>): Unsubscribe {
-    return registrar(this.loggedOutHooks, cb);
+  onLoggedOut(cb: Hook<LoggedOutEvent>): Unsubscribe {
+    return register(this.loggedOutHooks, cb);
   }
-  onGroups(cb: Hook<GroupsEvento>): Unsubscribe {
-    return registrar(this.groupsHooks, cb);
+  onGroups(cb: Hook<GroupsEvent>): Unsubscribe {
+    return register(this.groupsHooks, cb);
   }
-  onMembrosDelta(cb: Hook<MembrosDeltaEvento>): Unsubscribe {
-    return registrar(this.membrosDeltaHooks, cb);
+  onMembersDelta(cb: Hook<MembersDeltaEvent>): Unsubscribe {
+    return register(this.membersDeltaHooks, cb);
   }
-  onInbound(cb: Hook<InboundEvento>): Unsubscribe {
-    return registrar(this.inboundHooks, cb);
+  onInbound(cb: Hook<InboundEvent>): Unsubscribe {
+    return register(this.inboundHooks, cb);
   }
-  onReceipts(cb: Hook<ReceiptsEvento>): Unsubscribe {
-    return registrar(this.receiptsHooks, cb);
+  onReceipts(cb: Hook<ReceiptsEvent>): Unsubscribe {
+    return register(this.receiptsHooks, cb);
   }
 
   // ── Ciclo de vida ───────────────────────────────────────────────────────────
@@ -563,18 +563,18 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     // Vida do socket amarrada ao lease (single-owner por número): sem lease, não
     // abre — senão dois sockets nas mesmas creds brigam (440 em loop).
     if (!(await this.deps.leaseGuard())) return;
-    if (this.parado || this.terminouTerminal) return;
-    await this.abrirSocket();
+    if (this.stopped || this.endedTerminal) return;
+    await this.openSocket();
   }
 
-  private async abrirSocket(): Promise<void> {
+  private async openSocket(): Promise<void> {
     // Listeners do socket morto são removidos ANTES de abrir o novo (um listener
     // stale dispararia contra a conexão nova). §Resiliência.
-    this.desmontarSocket();
+    this.teardownSocket();
 
-    const { state, salvar } = await montarAuthState(this.deps.authStore);
-    this.salvarAuth = salvar;
-    const version = await resolverVersaoWA();
+    const { state, save } = await buildAuthState(this.deps.authStore);
+    this.saveAuth = save;
+    const version = await resolveWAVersion();
 
     // ── CONFIG ANTI-BAN, fixa por chip e imutável entre reconexões. ──────────
     // (integracao-zap.md §Sessão "Config anti-ban")
@@ -589,20 +589,20 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       generateHighQualityLinkPreview: false, // sem preview pesado
       keepAliveIntervalMs: KEEP_ALIVE_MS, // keep-alive
       retryRequestDelayMs: 1_000, // retry de request
-      logger: loggerSilent,
+      logger: silentLogger,
     });
     this.sock = sock;
 
     // saveCreds no creds.update (e em toda mutação de keys, via key store acima).
     sock.ev.on("creds.update", () => {
-      if (this.terminouTerminal) return; // terminal: deixa de aceitar saveAuth
-      void salvar();
+      if (this.endedTerminal) return; // terminal: deixa de aceitar saveAuth
+      void save();
     });
 
-    this.montarHandlers(sock);
+    this.mountHandlers(sock);
   }
 
-  private desmontarSocket(): void {
+  private teardownSocket(): void {
     if (this.stableTimer) {
       clearTimeout(this.stableTimer);
       this.stableTimer = null;
@@ -619,7 +619,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       }
       this.sock = null;
     }
-    this.aberto = false;
+    this.open = false;
   }
 
   async logout(): Promise<void> {
@@ -629,47 +629,47 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     } catch {
       // best-effort — pode já estar morto.
     }
-    this.terminouTerminal = true;
-    this.desmontarSocket();
+    this.endedTerminal = true;
+    this.teardownSocket();
   }
 
   async destroy(): Promise<void> {
     // Perda de lease → stop IMEDIATO (fecha o socket), sem esperar próximo tick.
-    this.parado = true;
+    this.stopped = true;
     try {
       this.sock?.end(undefined);
     } catch {
       // best-effort
     }
-    this.desmontarSocket();
-    this.seen.limpar();
+    this.teardownSocket();
+    this.seen.cleanup();
   }
 
   // ── HANDLERS dos eventos do socket ──────────────────────────────────────────
-  private montarHandlers(sock: WASocket): void {
+  private mountHandlers(sock: WASocket): void {
     sock.ev.on("connection.update", (u) => {
-      void this.aoConnectionUpdate(u);
+      void this.onConnectionUpdate(u);
     });
     sock.ev.on("messages.upsert", (m) => {
-      this.aoMessagesUpsert(m);
+      this.onMessagesUpsert(m);
     });
     // Recibos chegam por message-receipt.update (por-participante em grupo) e,
     // como redundância, por messages.update (status agregado). §Receipts.
     sock.ev.on("message-receipt.update", (atts) => {
-      this.aoReceiptUpdate(atts);
+      this.onReceiptUpdate(atts);
     });
     sock.ev.on("messages.update", (ups) => {
-      this.aoMessagesUpdate(ups);
+      this.onMessagesUpdate(ups);
     });
     // group-participants.update — PUSH (zero query). Variação de membros do grupo.
     sock.ev.on("group-participants.update", (u) => {
-      this.aoMembrosUpdate(u);
+      this.onMembersUpdate(u);
     });
   }
 
   // Entrar/sair de membro → delta +N/-N. promote/demote/modify não mexem no count.
   // NÃO traz total absoluto (só o delta) — o absoluto vem do discovery/reconcile.
-  private aoMembrosUpdate(u: {
+  private onMembersUpdate(u: {
     id: string;
     author?: string;
     participants: string[];
@@ -678,123 +678,123 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     const n = Array.isArray(u.participants) ? u.participants.length : 0;
     const delta = u.action === "add" ? n : u.action === "remove" ? -n : 0;
     if (delta === 0) return;
-    this.emit(this.membrosDeltaHooks, {
-      jid: u.id as MembrosDeltaEvento["jid"],
-      autor: u.author ?? "",
-      participantes: u.participants.map((p) => jidNormalizedUser(p)),
+    this.emit(this.membersDeltaHooks, {
+      jid: u.id as MembersDeltaEvent["jid"],
+      author: u.author ?? "",
+      participants: u.participants.map((p) => jidNormalizedUser(p)),
       delta,
-    } satisfies MembrosDeltaEvento);
+    } satisfies MembersDeltaEvent);
   }
 
   // connection.update → onQr / onOpen / onLoggedOut + baldes de reconexão.
-  private async aoConnectionUpdate(u: Partial<ConnectionState>): Promise<void> {
+  private async onConnectionUpdate(u: Partial<ConnectionState>): Promise<void> {
     const { connection, lastDisconnect, qr } = u;
 
     // QR cru pro front pintar (pareamento fresco).
     if (qr) {
-      this.emit(this.qrHooks, { qr } satisfies QrEvento);
+      this.emit(this.qrHooks, { qr } satisfies QrEvent);
     }
 
     if (connection === "open") {
-      this.aberto = true;
-      this.reconexoesReplaced = 0;
-      this.abertoDesde = Date.now();
+      this.open = true;
+      this.replacedReconnects = 0;
+      this.openSince = Date.now();
       // Backoff só zera após STABLE_MS de socket aberto — não a cada `open`
       // (senão um loop connect→sync→drop martela reconexões). §Resiliência.
       if (this.stableTimer) clearTimeout(this.stableTimer);
       this.stableTimer = setTimeout(() => {
-        this.reconexoesConsecutivas = 0;
+        this.consecutiveReconnects = 0;
       }, STABLE_MS);
 
       // onOpen com o telefone do me.id (normalizado, sem sufixo de device).
       const meId = this.sock?.user?.id;
-      const telefone = meId ? jidNormalizedUser(meId).split("@")[0] ?? meId : "";
-      this.emit(this.openHooks, { telefone } satisfies OpenEvento);
+      const phone = meId ? jidNormalizedUser(meId).split("@")[0] ?? meId : "";
+      this.emit(this.openHooks, { phone } satisfies OpenEvent);
 
       // Discovery no open — snapshot de membership {jid, subject}[].
-      void this.descobrirGrupos();
+      void this.discoverGroups();
       return;
     }
 
     if (connection === "close") {
-      this.aberto = false;
+      this.open = false;
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } })
         ?.output?.statusCode;
-      const classe = classificarClose(statusCode);
-      await this.tratarClose(classe, statusCode, lastDisconnect?.error?.message);
+      const klass = classifyClose(statusCode);
+      await this.handleClose(klass, statusCode, lastDisconnect?.error?.message);
     }
   }
 
-  private async tratarClose(
-    classe: ClasseDesconexao,
+  private async handleClose(
+    klass: DisconnectClass,
     statusCode: number | undefined,
-    motivo: string | undefined,
+    reason: string | undefined,
   ): Promise<void> {
-    if (this.parado) return; // destroy() em andamento — não reconecta.
+    if (this.stopped) return; // destroy() em andamento — não reconecta.
 
     // ── TERMINAL ──────────────────────────────────────────────────────────────
     // 401/403/device_removed: NÃO reconecta (reconectar conta banida acelera o
     // ban). Para de aceitar saveAuth, fecha, remove listeners e SÓ ENTÃO o
     // consumidor descarta a cred (serializado — nenhum saveAuth em voo regrava).
-    if (classe === "terminal") {
-      this.terminouTerminal = true;
-      this.desmontarSocket();
+    if (klass === "terminal") {
+      this.endedTerminal = true;
+      this.teardownSocket();
       this.emit(this.loggedOutHooks, {
-        classe,
+        klass,
         status_code: statusCode,
-        motivo,
-      } satisfies LoggedOutEvento);
+        reason,
+      } satisfies LoggedOutEvent);
       return;
     }
 
     // Teto de reconexões consecutivas → ESTACIONA o chip e alerta (não fica
     // batendo no teto pra sempre). Reusa o canal loggedOut (estado de sessão).
-    if (this.reconexoesConsecutivas >= MAX_RECONEXOES) {
+    if (this.consecutiveReconnects >= MAX_RECONNECTS) {
       console.warn(`[baileys] chip ${this.deps.chip_id} estacionado: teto de reconexões`);
-      this.desmontarSocket();
+      this.teardownSocket();
       this.emit(this.loggedOutHooks, {
-        classe: "transitorio",
+        klass: "transitorio",
         status_code: statusCode,
-        motivo: "teto_reconexoes_estacionado",
-      } satisfies LoggedOutEvento);
+        reason: "teto_reconexoes_estacionado",
+      } satisfies LoggedOutEvent);
       return;
     }
 
     // ── REPLACED (440) ─────────────────────────────────────────────────────────
     // Reconecta no MÁXIMO 1×; em loop é bug de orquestração (resolve no lease) e
     // vira ALARME, não reconexão eterna.
-    if (classe === "replaced") {
-      if (this.reconexoesReplaced >= MAX_RECONEXOES_REPLACED) {
+    if (klass === "replaced") {
+      if (this.replacedReconnects >= MAX_RECONNECTS_REPLACED) {
         console.warn(`[baileys] chip ${this.deps.chip_id} 440 em loop — ALARME (lease)`);
-        this.desmontarSocket();
+        this.teardownSocket();
         this.emit(this.loggedOutHooks, {
-          classe: "replaced",
+          klass: "replaced",
           status_code: statusCode,
-          motivo: "connectionReplaced_loop",
-        } satisfies LoggedOutEvento);
+          reason: "connectionReplaced_loop",
+        } satisfies LoggedOutEvent);
         return;
       }
-      this.reconexoesReplaced += 1;
-      await this.reconectarSeDono(0);
+      this.replacedReconnects += 1;
+      await this.reconnectIfOwner(0);
       return;
     }
 
     // ── RESTART (515) ───────────────────────────────────────────────────────────
     // restartRequired pós-pareamento: reconecta JÁ (handshake normal), sem backoff.
-    if (classe === "restart") {
-      await this.reconectarSeDono(0);
+    if (klass === "restart") {
+      await this.reconnectIfOwner(0);
       return;
     }
 
     // ── TRANSITÓRIO ─────────────────────────────────────────────────────────────
     // 408/428/503/500: backoff exponencial (teto 60s) + jitter.
-    this.reconexoesConsecutivas += 1;
+    this.consecutiveReconnects += 1;
     const exp = Math.min(
-      BACKOFF_TETO_MS,
-      BACKOFF_BASE_MS * 2 ** (this.reconexoesConsecutivas - 1),
+      BACKOFF_CAP_MS,
+      BACKOFF_BASE_MS * 2 ** (this.consecutiveReconnects - 1),
     );
     const jitter = Math.floor(Math.random() * Math.min(exp, 1_000));
-    await this.reconectarSeDono(exp + jitter);
+    await this.reconnectIfOwner(exp + jitter);
   }
 
   /**
@@ -802,24 +802,24 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
    * A janela "lease expirado, socket ainda vivo" tem que ser ~0: revalida o lease
    * imediatamente antes de reabrir.
    */
-  private async reconectarSeDono(delayMs: number): Promise<void> {
+  private async reconnectIfOwner(delayMs: number): Promise<void> {
     if (delayMs > 0) {
       await new Promise<void>((r) => setTimeout(r, delayMs));
     }
-    if (this.parado || this.terminouTerminal) return;
+    if (this.stopped || this.endedTerminal) return;
     if (!(await this.deps.leaseGuard())) {
       // Perdeu o lease → runner solto (socket fechado), não reabre.
-      this.desmontarSocket();
+      this.teardownSocket();
       return;
     }
-    await this.abrirSocket();
+    await this.openSocket();
   }
 
   // Discovery — groupFetchAllParticipating no open. §Discovery.
-  private async descobrirGrupos(): Promise<void> {
+  private async discoverGroups(): Promise<void> {
     try {
-      const grupos = await this.lerGruposParticipando();
-      this.emit(this.groupsHooks, grupos satisfies GroupsEvento);
+      const groups = await this.readParticipatingGroups();
+      this.emit(this.groupsHooks, groups satisfies GroupsEvent);
     } catch (e) {
       // Membership é snapshot best-effort; falha de discovery não derruba o socket.
       // (lerGruposParticipando LANÇA se o socket não respondeu → NÃO emite snapshot
@@ -832,36 +832,36 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   // Público p/ o botão "Atualizar" e o reconcile: o caller faz set-difference
   // contra o banco (ausência aqui = o chip saiu do grupo). LANÇA se o socket não
   // respondeu (mapa nulo) — para o caller NUNCA tratar falha como "0 grupos".
-  async lerGruposParticipando(): Promise<GroupsEvento> {
-    const mapa = await this.sock?.groupFetchAllParticipating();
-    if (!mapa) throw new Error("groupFetchAllParticipating: socket indisponível");
-    return Object.values(mapa).map((g) => {
+  async readParticipatingGroups(): Promise<GroupsEvent> {
+    const map = await this.sock?.groupFetchAllParticipating();
+    if (!map) throw new Error("groupFetchAllParticipating: socket indisponível");
+    return Object.values(map).map((g) => {
       // Normaliza o id (colapsa sufixo de device) ANTES do hash, p/ a mesma
       // pessoa não virar 2 hashes. (NÃO resolve lid↔telefone — ver §multi-chip.)
-      const participantes = Array.isArray(g.participants)
+      const participants = Array.isArray(g.participants)
         ? g.participants.map((p) => jidNormalizedUser(p.id))
         : [];
       return {
-        jid: g.id as GrupoDescoberto["jid"],
+        jid: g.id as DiscoveredGroup["jid"],
         subject: g.subject ?? "",
-        membros: g.size ?? participantes.length,
-        participantes,
+        members: g.size ?? participants.length,
+        participants,
       };
     });
   }
 
   // ── INGESTÃO — messages.upsert filtrado em camadas. §Ingestão. ───────────────
-  private aoMessagesUpsert(m: { messages: WAMessage[]; type: MessageUpsertType }): void {
+  private onMessagesUpsert(m: { messages: WAMessage[]; type: MessageUpsertType }): void {
     // Só type notify/append (history NUNCA).
     if (m.type !== "notify" && m.type !== "append") return;
 
-    const agora = Date.now();
+    const now = Date.now();
     for (const msg of m.messages) {
-      void this.processarInbound(msg, agora);
+      void this.processInbound(msg, now);
     }
   }
 
-  private async processarInbound(msg: WAMessage, agora: number): Promise<void> {
+  private async processInbound(msg: WAMessage, now: number): Promise<void> {
     const key = msg.key;
     const groupJid = key.remoteJid ?? undefined;
     // Só grupo (@g.us).
@@ -871,25 +871,25 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     if (!messageId) return;
 
     // Exige texto (extrai de conversation / extendedTextMessage).
-    const text = this.extrairTexto(msg);
+    const text = this.extractText(msg);
     if (!text) return;
 
     // Anti-replay: descarta sem timestamp ou idade >90s CONTRA O RELÓGIO DO HOST
     // (não o timestamp do remetente). Tolera skew (até alguns s no futuro). O
     // descarte por idade é LOGADO, nunca silencioso.
-    const tsSec = longParaNumero(msg.messageTimestamp);
+    const tsSec = longToNumber(msg.messageTimestamp);
     if (!tsSec) {
       console.warn(`[baileys] inbound sem timestamp descartado (${groupJid}/${messageId})`);
       return;
     }
-    const idadeMs = agora - tsSec * 1000;
-    if (idadeMs > ANTI_REPLAY_MAX_AGE_MS) {
+    const ageMs = now - tsSec * 1000;
+    if (ageMs > ANTI_REPLAY_MAX_AGE_MS) {
       console.warn(
-        `[baileys] inbound replay descartado idade=${idadeMs}ms (${groupJid}/${messageId})`,
+        `[baileys] inbound replay descartado idade=${ageMs}ms (${groupJid}/${messageId})`,
       );
       return;
     }
-    if (idadeMs < -ANTI_REPLAY_SKEW_FUTURO_MS) {
+    if (ageMs < -ANTI_REPLAY_SKEW_FUTURE_MS) {
       console.warn(
         `[baileys] inbound futuro além do skew descartado (${groupJid}/${messageId})`,
       );
@@ -900,11 +900,11 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     // conectado é o mesmo que cola os links; não dá pra ignorar fromMe em bloco,
     // só o eco dos NOSSOS ids). Consulta o substrato DURÁVEL (sobrevive a restart).
     if (key.fromMe) {
-      const nosso = await this.deps.echoGuard.ehNosso(
+      const ours = await this.deps.echoGuard.isOurs(
         this.deps.chip_id,
         messageId as MessageId,
       );
-      if (nosso) return; // eco do nosso próprio outbound → descarta
+      if (ours) return; // eco do nosso próprio outbound → descarta
     }
 
     // Dedup nível-1 por-conexão: `seen` TtlSet (some no reconnect/restart, não
@@ -912,14 +912,14 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     if (!this.seen.add(`${groupJid} ${messageId}`)) return;
 
     this.emit(this.inboundHooks, {
-      group_jid: groupJid as InboundEvento["group_jid"],
-      message_id: messageId as unknown as InboundEvento["message_id"],
+      group_jid: groupJid as InboundEvent["group_jid"],
+      message_id: messageId as unknown as InboundEvent["message_id"],
       text,
       key, // WAMessageKey crua (opaca aqui; usada p/ react/revoke a jusante)
-    } satisfies InboundEvento);
+    } satisfies InboundEvent);
   }
 
-  private extrairTexto(msg: WAMessage): string | null {
+  private extractText(msg: WAMessage): string | null {
     const c = msg.message;
     if (!c) return null;
     if (typeof c.conversation === "string" && c.conversation) return c.conversation;
@@ -935,10 +935,10 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   // ── RECIBOS — message-receipt.update por-participante em grupo. §Receipts. ────
   // userJid é um LID (pseudônimo estável por pessoa, não o telefone). Sai CRU;
   // o transporte NÃO calcula taxa nem alcance.
-  private aoReceiptUpdate(
+  private onReceiptUpdate(
     atts: BaileysEventMap["message-receipt.update"],
   ): void {
-    const recibos: Recibo[] = [];
+    const receipts: Receipt[] = [];
     for (const att of atts) {
       const messageId = att.key.id;
       if (!messageId) continue;
@@ -948,47 +948,47 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       // contra o proto da versão fixada.
       const userJid = r.userJid;
       if (!userJid) continue;
-      const delivered = longParaNumero(r.receiptTimestamp);
-      const read = longParaNumero(r.readTimestamp);
-      recibos.push({
-        message_id: messageId as unknown as Recibo["message_id"],
+      const delivered = longToNumber(r.receiptTimestamp);
+      const read = longToNumber(r.readTimestamp);
+      receipts.push({
+        message_id: messageId as unknown as Receipt["message_id"],
         user_jid: userJid, // LID
         delivered_at: delivered ? new Date(delivered * 1000) : undefined,
         read_at: read ? new Date(read * 1000) : undefined,
       });
     }
-    if (recibos.length > 0) {
-      this.emit(this.receiptsHooks, recibos satisfies ReceiptsEvento);
+    if (receipts.length > 0) {
+      this.emit(this.receiptsHooks, receipts satisfies ReceiptsEvent);
     }
   }
 
   // messages.update — recibos agregados via update.status (redundância best-effort).
-  private aoMessagesUpdate(
+  private onMessagesUpdate(
     ups: BaileysEventMap["messages.update"],
   ): void {
-    const recibos: Recibo[] = [];
+    const receipts: Receipt[] = [];
     for (const u of ups) {
       const messageId = u.key.id;
       if (!messageId || !u.key.remoteJid || !isJidGroup(u.key.remoteJid)) continue;
       const status = u.update.status;
       // status DELIVERY_ACK(3)/READ(4) — sinal agregado, sem userJid por-membro.
       if (status === undefined) continue;
-      const agora = new Date();
+      const now = new Date();
       const READ = proto.WebMessageInfo.Status.READ;
       const DELIVERY = proto.WebMessageInfo.Status.DELIVERY_ACK;
       if (status === READ || status === DELIVERY) {
-        recibos.push({
-          message_id: messageId as unknown as Recibo["message_id"],
+        receipts.push({
+          message_id: messageId as unknown as Receipt["message_id"],
           // Sem userJid por-membro neste canal; emite o agregado com LID vazio
           // marcado — atribuição/interpretação é a jusante. // VALIDAR-E2E
           user_jid: "",
-          delivered_at: agora,
-          read_at: status === READ ? agora : undefined,
+          delivered_at: now,
+          read_at: status === READ ? now : undefined,
         });
       }
     }
-    if (recibos.length > 0) {
-      this.emit(this.receiptsHooks, recibos satisfies ReceiptsEvento);
+    if (receipts.length > 0) {
+      this.emit(this.receiptsHooks, receipts satisfies ReceiptsEvent);
     }
   }
 
@@ -1000,30 +1000,30 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   ): Promise<SendAck> {
     // Socket indisponível → erro SÍNCRONO distinto (NotConnected), sem ack, sem
     // consumir, sem enfileirar por dentro. A delivery fica na fila pra retry.
-    if (!this.aberto || !this.sock || this.terminouTerminal) {
-      throw this.erro("NotConnected", "socket não está open");
+    if (!this.open || !this.sock || this.endedTerminal) {
+      throw this.error("NotConnected", "socket não está open");
     }
 
     // Echo-guard durável ANTES do wire (NUNCA após o ack): o inbound fromMe do
     // nosso próprio envio pode voltar antes do ack, e o guard precisa já ter o id.
     // Idempotente por messageId (reenvio reusa o mesmo id).
-    await this.deps.echoGuard.registrar(this.deps.chip_id, messageId);
+    await this.deps.echoGuard.register(this.deps.chip_id, messageId);
 
     // Jitter anti-ban entre envios — RESPEITADO conforme a config recebida, nunca
     // inventado. (jitter_min/max vêm de fora.)
-    await this.aplicarJitter();
+    await this.applyJitter();
 
-    const mensagem = await this.montarConteudoWA(content);
+    const message = await this.buildWAContent(content);
 
     try {
       // messageId DETERMINÍSTICO como key da mensagem no wire → o WhatsApp
       // deduplica por messageId (reenvio do mesmo pedido não duplica no grupo).
-      const resultado = await this.sock.sendMessage(jid, mensagem, {
+      const result = await this.sock.sendMessage(jid, message, {
         messageId: messageId as string,
       });
       // Devolve o ack cru ("aceito"). Idempotente por messageId — o transporte
       // NÃO distingue "deduplicado pelo WhatsApp" de "entregue agora".
-      void resultado;
+      void result;
       return {
         message_id: messageId as unknown as SendAck["message_id"],
         aceito_em: new Date(),
@@ -1032,10 +1032,10 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       // Send a grupo do qual o número saiu (após o snapshot): o sendMessage falha
       // e devolvemos o erro CRU — não reconciliamos membership por dentro.
       const msg = e instanceof Error ? e.message : String(e);
-      const erro: SendErro = /not.*participant|not.*in.*group|forbidden/i.test(msg)
+      const error: SendError = /not.*participant|not.*in.*group|forbidden/i.test(msg)
         ? "NotParticipant"
         : "SendFailed";
-      throw this.erro(erro, msg);
+      throw this.error(error, msg);
     }
   }
 
@@ -1045,7 +1045,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
    * houver socket (o `send` só chega aqui com socket aberto).
    */
   private get waUploadToServer(): WAMediaUploadFunction {
-    if (!this.sock) throw this.erro("NotConnected", "socket não está open (waUploadToServer)");
+    if (!this.sock) throw this.error("NotConnected", "socket não está open (waUploadToServer)");
     return this.sock.waUploadToServer;
   }
 
@@ -1054,19 +1054,19 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
    * ASSÍNCRONO: o caminho do CARD pode subir o HERO (upload) antes de montar o
    * linkPreview. Mídia e card-sem-hero não tocam a rede aqui.
    */
-  private async montarConteudoWA(
+  private async buildWAContent(
     content: SendContent,
   ): Promise<Parameters<WASocket["sendMessage"]>[1]> {
-    if (content.tipo === "midia" && content.midia) {
-      const md = content.midia;
-      const caption = content.texto || md.caption;
+    if (content.type === "midia" && content.media) {
+      const md = content.media;
+      const caption = content.text || md.caption;
       // ref é uma URL/handle opaco — Baileys baixa de URL (saída pelo IP do host;
       // proxy por sessão é Direção, ainda não no código). // VALIDAR-E2E
       const url = { url: md.ref };
-      if (md.tipo === "imagem") {
+      if (md.type === "imagem") {
         return { image: url, caption, mimetype: md.mimetype };
       }
-      if (md.tipo === "video") {
+      if (md.type === "video") {
         return { video: url, caption, mimetype: md.mimetype };
       }
       return { document: url, caption, mimetype: md.mimetype ?? "application/octet-stream" };
@@ -1075,18 +1075,18 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     // (previa.hero), faz o UPLOAD da imagem cheia e monta o WAUrlInfo com
     // `highQualityThumbnail` (hero GRANDE). Sem hero (só thumbnailJpeg/nada), cai
     // no fallback PURO (montarConteudoCard) — preview pequeno, testável sem socket.
-    const cardHero = await montarCardHero(content, this.waUploadToServer);
-    const card = cardHero ?? montarConteudoCard(content);
+    const cardHero = await buildHeroCard(content, this.waUploadToServer);
+    const card = cardHero ?? buildCardContent(content);
     return card as Parameters<WASocket["sendMessage"]>[1];
   }
 
-  private async aplicarJitter(): Promise<void> {
+  private async applyJitter(): Promise<void> {
     const { jitter_min_ms, jitter_max_ms } = this.deps.config;
     if (jitter_max_ms <= 0) return;
     const lo = Math.min(jitter_min_ms, jitter_max_ms);
     const hi = Math.max(jitter_min_ms, jitter_max_ms);
-    const espera = lo + Math.floor(Math.random() * (hi - lo + 1));
-    if (espera > 0) await new Promise<void>((r) => setTimeout(r, espera));
+    const wait = lo + Math.floor(Math.random() * (hi - lo + 1));
+    if (wait > 0) await new Promise<void>((r) => setTimeout(r, wait));
   }
 
   // ── REACT — ingestão (⌛→✅/⚠️/❌). Best-effort. ───────────────────────────────
@@ -1094,9 +1094,9 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     jid: Jid,
     messageId: MessageId,
     emoji: string,
-    chaveOriginal?: unknown,
+    originalKey?: unknown,
   ): Promise<void> {
-    if (!this.aberto || !this.sock) return; // best-effort
+    if (!this.open || !this.sock) return; // best-effort
     try {
       // Reagir exige a key EXATA da mensagem-alvo. Usa a key ORIGINAL inteira (do
       // inbound/`campanha_link_status.key`) quando vier — ela traz `fromMe` E
@@ -1104,7 +1104,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       // device do mesmo número) é `fromMe:true`; o WhatsApp WEB é estrito e NÃO
       // casa a mensagem com `fromMe` errado → react invisível na web (o celular
       // tolera). Fallback (sem key): reconstrói o mínimo p/ inbound de terceiro.
-      const ko = chaveOriginal as WAMessageKey | null | undefined;
+      const ko = originalKey as WAMessageKey | null | undefined;
       const key: WAMessageKey =
         ko && ko.id ? ko : { remoteJid: jid, id: messageId as string, fromMe: false };
       await this.sock.sendMessage(jid, { react: { text: emoji, key } });
@@ -1119,7 +1119,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
 
   // ── REVOKE — "apagar para todos". Best-effort, só o número que enviou. §Envio. ─
   async revoke(jid: Jid, messageId: MessageId): Promise<void> {
-    if (!this.aberto || !this.sock) return; // best-effort
+    if (!this.open || !this.sock) return; // best-effort
     try {
       // fromMe:true — só o número que enviou consegue, dentro da janela de revoke.
       const key: WAMessageKey = { remoteJid: jid, id: messageId as string, fromMe: true };
@@ -1133,35 +1133,35 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   //    Só fazem sentido p/ um chip ADMIN do grupo; chip não-admin é rejeitado pelo
   //    próprio Baileys (groupInviteCode) e o chamador (worker) o trata como
   //    inelegível. Espelham o guard de socket-aberto do `send`. ──────────────────
-  async lerMetadataGrupo(jid: Jid): Promise<GrupoMetadata> {
-    if (!this.aberto || !this.sock || this.terminouTerminal) {
-      throw this.erroLeitura("NotConnected", "socket não está open");
+  async readGroupMetadata(jid: Jid): Promise<GroupMetadata> {
+    if (!this.open || !this.sock || this.endedTerminal) {
+      throw this.readError("NotConnected", "socket não está open");
     }
     let md: Awaited<ReturnType<WASocket["groupMetadata"]>>;
     try {
       md = await this.sock.groupMetadata(jid as string);
     } catch (e) {
-      throw this.erroLeitura("ReadFailed", e instanceof Error ? e.message : String(e));
+      throw this.readError("ReadFailed", e instanceof Error ? e.message : String(e));
     }
     // souAdmin pela própria lista de participantes (independe do flag persistido).
     // `admin` é "admin" | "superadmin" | null na versão pinada. // WIRE-PROD: revalidar
     // o shape contra a versão pinada da lib (mesma ressalva de integracao-zap.md §Gaps).
-    const souAdmin = derivarSouAdmin(
+    const amAdmin = deriveAmAdmin(
       md.participants,
       this.sock.user?.id,
       areJidsSameUser,
     );
     return {
       jid,
-      membros: md.participants.length,
-      souAdmin,
-      somenteAdmin: md.announce === true,
+      members: md.participants.length,
+      amAdmin,
+      adminOnly: md.announce === true,
     };
   }
 
-  async lerCodigoConvite(jid: Jid): Promise<string> {
-    if (!this.aberto || !this.sock || this.terminouTerminal) {
-      throw this.erroLeitura("NotConnected", "socket não está open");
+  async readInviteCode(jid: Jid): Promise<string> {
+    if (!this.open || !this.sock || this.endedTerminal) {
+      throw this.readError("NotConnected", "socket não está open");
     }
     // groupInviteCode SÓ funciona p/ admin — Baileys rejeita p/ não-admin (403/
     // "not-authorized"). Mapeamos esse caso p/ NotAdmin; o chamador trata como
@@ -1172,22 +1172,22 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
       code = await this.sock.groupInviteCode(jid as string);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      throw this.erroLeitura(classificarErroConvite(msg), msg);
+      throw this.readError(classifyInviteError(msg), msg);
     }
-    if (!code) throw this.erroLeitura("SemCodigo", "groupInviteCode vazio");
+    if (!code) throw this.readError("SemCodigo", "groupInviteCode vazio");
     return code;
   }
 
   // ── Internos ─────────────────────────────────────────────────────────────────
-  private erro(erro: SendErro, detalhe?: string): SendErroResultado {
-    return { erro, detalhe };
+  private error(error: SendError, detail?: string): SendErrorResult {
+    return { error, detail };
   }
 
-  private erroLeitura(
-    erro: GrupoLeituraErro,
-    detalhe?: string,
-  ): GrupoLeituraErroResultado {
-    return { erro, detalhe };
+  private readError(
+    error: GroupReadError,
+    detail?: string,
+  ): GroupReadErrorResult {
+    return { error, detail };
   }
 
   private emit<E>(set: Set<Hook<E>>, e: E): void {

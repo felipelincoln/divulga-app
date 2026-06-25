@@ -17,59 +17,59 @@
 // canônico e por ingestao_dedup; pedido+outbox na mesma tx; relay idempotente
 // respeitando tombstone; reação monotônica.
 
-export { idPedidoCampanha, idPedidoDisparo, cicloCooldown } from "./ids.js";
+export { campaignJobId, blastJobId, cooldownCycle } from "./ids.js";
 
-export { processarLink, pedidoRow, prepararPostsCampanha } from "./pipeline.js";
-export type { PostPreparado, PrepararResultado } from "./pipeline.js";
+export { processLink, jobRow, prepareCampaignPosts } from "./pipeline.js";
+export type { PreparedPost, PrepareResult } from "./pipeline.js";
 
-export { criarWrapperPort } from "./wrapper-port.js";
+export { createWrapperPort } from "./wrapper-port.js";
 export type { WrapperPortDeps } from "./wrapper-port.js";
 
 export {
-  abrirLinkStatus,
-  fecharLinkStatusFanout,
-  semearContagemLinkStatus,
-  transicaoFanout,
+  openLinkStatus,
+  closeLinkStatusFanout,
+  seedLinkStatusCount,
+  fanoutTransition,
 } from "./link-status.js";
-export type { LinkStatusDeps, ReacaoFinal } from "./link-status.js";
+export type { LinkStatusDeps, FinalReaction } from "./link-status.js";
 
 export {
-  contabilizarTerminalCampanha,
-  resolverReservaTerminal,
+  countCampaignTerminal,
+  resolveTerminalReservation,
 } from "./campanha-terminal.js";
-export type { CampanhaTerminalDeps } from "./campanha-terminal.js";
+export type { CampaignTerminalDeps } from "./campanha-terminal.js";
 
 export {
-  contabilizarTerminalDisparo,
-  decidirStatusDisparo,
+  countBlastTerminal,
+  decideBlastStatus,
 } from "./disparo-terminal.js";
 export type {
-  DisparoTerminalDeps,
-  DisparoStatusAgregado,
+  BlastTerminalDeps,
+  BlastAggregateStatus,
 } from "./disparo-terminal.js";
 
-export { persistirRecibos } from "./recibos.js";
-export type { RecibosDeps } from "./recibos.js";
+export { persistReceipts } from "./recibos.js";
+export type { ReceiptsDeps } from "./recibos.js";
 
-export { dispararRapido, DisparoInvalidoError } from "./disparo.js";
+export { blastQuick, InvalidBlastError } from "./disparo.js";
 
-export { drenarOutbox, iniciarRelay } from "./relay.js";
+export { drainOutbox, startRelay } from "./relay.js";
 export type { RelayDeps } from "./relay.js";
 
-export { onInbound, extrairLinkShopee } from "./ingestao.js";
-export type { IngestaoDeps, IngestaoResultado } from "./ingestao.js";
+export { onInbound, extractShopeeLink } from "./ingestao.js";
+export type { IngestionDeps, IngestionResult } from "./ingestao.js";
 
 export {
-  carregarCampanhaSnapshot,
-  carregarCampanhaPorGrupoEntrada,
+  loadCampaignSnapshot,
+  loadCampaignByEntryGroup,
 } from "./snapshot.js";
 
 export type {
   PipelineDeps,
-  CampanhaSnapshot,
-  ProcessarLinkEntrada,
-  ProcessarLinkResultado,
-  DisparoRapidoEntrada,
+  CampaignSnapshot,
+  ProcessLinkInput,
+  ProcessLinkResult,
+  QuickBlastInput,
   InboundMsg,
   WrapperPort,
 } from "./tipos.js";

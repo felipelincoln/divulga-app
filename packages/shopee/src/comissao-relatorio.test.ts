@@ -5,8 +5,8 @@
 import { describe, expect, it } from "vitest";
 
 import { bodyConversionReport, bodyValidatedReport } from "./graphql.js";
-import { criarRealShopeeClient } from "./real-client.js";
-import type { RespostaHttp, Transporte } from "./real-client.js";
+import { createRealShopeeClient } from "./real-client.js";
+import type { HttpResponse, Transport } from "./real-client.js";
 import { TokenBucket } from "./token-bucket.js";
 import type { DnsResolver, Fetcher } from "./anti-ssrf.js";
 
@@ -16,20 +16,20 @@ const CHAVES_CONTA = { appId: "CONTA", appSecret: "conta-secret" };
 const dnsNoop: DnsResolver = async () => ["1.2.3.4"];
 const fetchNoop: Fetcher = async () => ({ status: 200, body: Buffer.from("") });
 
-function clienteComConta(transporte: Transporte) {
-  return criarRealShopeeClient({
+function clienteComConta(transport: Transport) {
+  return createRealShopeeClient({
     central: CENTRAL,
-    chavesConta: CHAVES_CONTA,
-    estadoChavesConta: "ativa",
-    transporte,
+    accountKeys: CHAVES_CONTA,
+    accountKeysState: "ativa",
+    transport,
     tokenBucket: new TokenBucket({
-      capacidadeGlobal: 100,
-      refillGlobalPorSeg: 100,
-      capacidadePorConta: 100,
-      refillPorContaPorSeg: 100,
+      globalCapacity: 100,
+      globalRefillPerSec: 100,
+      perAccountCapacity: 100,
+      perAccountRefillPerSec: 100,
     }),
     dns: dnsNoop,
-    fetchImagem: fetchNoop,
+    fetchImage: fetchNoop,
   });
 }
 
@@ -68,7 +68,7 @@ describe("bodyConversionReport / bodyValidatedReport", () => {
 
 describe("puxarRelatorioComissao — parse + paginação", () => {
   it("normaliza nodes ao-vivo em ConversionShopee (receitaValidada null)", async () => {
-    const resp: RespostaHttp = {
+    const resp: HttpResponse = {
       status: 200,
       json: {
         data: {
@@ -83,19 +83,19 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
       },
     };
     const cli = clienteComConta(async () => resp);
-    const out = await cli.conta!.puxarRelatorioComissao({
-      desde: new Date(0),
-      ate: new Date(2_000_000),
-      modo: "ao_vivo",
+    const out = await cli.account!.pullCommissionReport({
+      since: new Date(0),
+      until: new Date(2_000_000),
+      mode: "ao_vivo",
     });
     expect(out).toEqual([
-      { conversionId: "c1", utmContent: "camp1-grp1", receitaAoVivo: 12.34, receitaValidada: null },
-      { conversionId: "c2", utmContent: "camp1-grp2", receitaAoVivo: 0.5, receitaValidada: null },
+      { conversionId: "c1", utmContent: "camp1-grp1", liveRevenue: 12.34, validatedRevenue: null },
+      { conversionId: "c2", utmContent: "camp1-grp2", liveRevenue: 0.5, validatedRevenue: null },
     ]);
   });
 
   it("segue o scrollId até hasNextPage=false (paginação)", async () => {
-    const paginas: RespostaHttp[] = [
+    const paginas: HttpResponse[] = [
       {
         status: 200,
         json: {
@@ -125,10 +125,10 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
       payloads.push(payload);
       return paginas[i++]!;
     });
-    const out = await cli.conta!.puxarRelatorioComissao({
-      desde: new Date(0),
-      ate: new Date(1000),
-      modo: "ao_vivo",
+    const out = await cli.account!.pullCommissionReport({
+      since: new Date(0),
+      until: new Date(1000),
+      mode: "ao_vivo",
     });
     expect(out.map((c) => c.conversionId)).toEqual(["a", "b"]);
     // a 2ª chamada carrega o scrollId da 1ª página.
@@ -136,7 +136,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
   });
 
   it("validado: receitaValidada vem de totalCommission (não há validatedCommission)", async () => {
-    const resp: RespostaHttp = {
+    const resp: HttpResponse = {
       status: 200,
       json: {
         data: {
@@ -152,12 +152,12 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
       payloads.push(payload);
       return resp;
     });
-    const out = await cli.conta!.puxarRelatorioComissao({
-      desde: new Date(0),
-      ate: new Date(1000),
-      modo: "validado",
+    const out = await cli.account!.pullCommissionReport({
+      since: new Date(0),
+      until: new Date(1000),
+      mode: "validado",
     });
-    expect(out[0]).toMatchObject({ conversionId: "v1", receitaValidada: 9, receitaAoVivo: 9 });
+    expect(out[0]).toMatchObject({ conversionId: "v1", validatedRevenue: 9, liveRevenue: 9 });
     // o body validado não manda janela de tempo.
     expect(payloads[0]).not.toContain("purchaseTimeStart");
   });
@@ -171,14 +171,14 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
         json: { data: { conversionReport: { nodes: [], pageInfo: { hasNextPage: false } } } },
       };
     });
-    await cli.conta!.puxarRelatorioComissao({ desde: new Date(0), ate: new Date(1), modo: "ao_vivo" });
+    await cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "ao_vivo" });
     expect(headersVistos[0]!.Authorization).toContain(`Credential=${CHAVES_CONTA.appId}`);
   });
 
   it("5xx → erro transitório (não falha de chave)", async () => {
     const cli = clienteComConta(async () => ({ status: 502, json: {} }));
     await expect(
-      cli.conta!.puxarRelatorioComissao({ desde: new Date(0), ate: new Date(1), modo: "ao_vivo" }),
+      cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "ao_vivo" }),
     ).rejects.toMatchObject({ kind: "erro_transitorio" });
   });
 });

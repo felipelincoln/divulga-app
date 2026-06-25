@@ -13,30 +13,30 @@
 //  - preço com desconto calculado, nunca negativo;
 //  - produto inválido → RECUSA montar (não renderiza link vazio).
 
-export { montarPost } from "./montar.js";
-export { aplicarCupom } from "./cupom.js";
-export type { CupomAplicado } from "./cupom.js";
-export { parseTemplate, validarTemplate } from "./template-parse.js";
-export type { No } from "./template-parse.js";
+export { buildPost } from "./montar.js";
+export { applyCoupon } from "./cupom.js";
+export type { AppliedCoupon } from "./cupom.js";
+export { parseTemplate, validateTemplate } from "./template-parse.js";
+export type { Node } from "./template-parse.js";
 export { renderTemplate } from "./template-render.js";
-export type { Ambiente } from "./template-render.js";
-export { resolverVariaveis, sortearValor } from "./variaveis.js";
-export { formatarPreco } from "./formato.js";
+export type { Environment } from "./template-render.js";
+export { resolveVariables, drawValue } from "./variaveis.js";
+export { formatPrice } from "./formato.js";
 
 export {
   PREVIEW_DEFAULT,
-  ProdutoInvalidoError,
-  TemplateMalFormadoError,
+  InvalidProductError,
+  MalformedTemplateError,
 } from "./tipos.js";
 export type {
-  Cupom,
-  CupomTipo,
-  ModoPost,
-  MontagemEntrada,
-  MontagemResultado,
-  PreviaImagem,
+  Coupon,
+  CouponType,
+  PostMode,
+  AssemblyInput,
+  AssemblyResult,
+  PreviewImage,
   PreviewConfig,
-  ProdutoCanonico,
+  CanonicalProduct,
   TemplateRef,
-  VariavelLib,
+  VariableLib,
 } from "./tipos.js";

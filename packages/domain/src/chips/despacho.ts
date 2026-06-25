@@ -10,21 +10,21 @@
 // `send_chamado` é marcado ANTES de tocar o transporte (barreira pré/pós-envio).
 
 import type { Prisma, PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
-import type { ChipId, IdPedido, Reserva } from "@divulga/queue";
+import { withAccount } from "@divulga/db";
+import type { ChipId, JobId, Reservation } from "@divulga/queue";
 
-import { derivarMessageId } from "./message-id.js";
+import { deriveMessageId } from "./message-id.js";
 
 /** Registro de despacho já gravado (lido por id_pedido). */
-export interface DespachoRow {
-  idPedido: string;
+export interface DispatchRow {
+  jobId: string;
   chipId: string;
   messageId: string;
-  sendChamado: boolean;
-  ackRecebido: boolean;
+  sendCalled: boolean;
+  ackReceived: boolean;
 }
 
-export interface DespachoStoreDeps {
+export interface DispatchStoreDeps {
   db: PrismaClient;
 }
 
@@ -32,10 +32,10 @@ export interface DespachoStoreDeps {
  * Loja do estado de despacho do domínio chips. Compõe o passo atômico (dentro da
  * TX da reserva) e os passos curtos pós-reserva (send_chamado / ack / estorno).
  */
-export class DespachoStore {
+export class DispatchStore {
   private readonly db: PrismaClient;
 
-  constructor(deps: DespachoStoreDeps) {
+  constructor(deps: DispatchStoreDeps) {
     this.db = deps.db;
   }
 
@@ -47,31 +47,31 @@ export class DespachoStore {
    * Devolve `{abortar:true}` SE o saldo zerou na corrida (0 linhas no débito) →
    * a fila faz rollback limpo e a raia segue intacta (chip lotado).
    */
-  async despacharNaTx(
+  async dispatchInTx(
     tx: Prisma.TransactionClient,
-    reserva: Reserva,
+    reservation: Reservation,
     chipId: ChipId,
-    dia: Date,
+    day: Date,
     now: Date,
-  ): Promise<{ abortar?: boolean }> {
-    const messageId = derivarMessageId(reserva.id_pedido);
+  ): Promise<{ abort?: boolean }> {
+    const messageId = deriveMessageId(reservation.job_id);
 
     // (a) DÉBITO atômico e condicional: só debita se ainda há saldo. NUNCA estoura.
     const deb = await tx.$executeRaw`
       UPDATE saldo_diario
       SET consumido = consumido + 1, atualizado_em = ${now}
-      WHERE chip_id = ${chipId} AND dia = ${dia}::date
+      WHERE chip_id = ${chipId} AND dia = ${day}::date
         AND consumido < limite_efetivo
     `;
-    if (deb === 0) return { abortar: true }; // lotou na corrida → rollback limpo
+    if (deb === 0) return { abort: true }; // lotou na corrida → rollback limpo
 
     // (b) REGISTRO de despacho — idempotente pelo id_pedido. send_chamado/ack=false.
     await tx.$executeRaw`
       INSERT INTO despacho
         (id_pedido, conta_id, chip_id, message_id, batch_id,
          send_chamado, ack_recebido, despachado_em, criado_em, atualizado_em)
-      VALUES (${reserva.id_pedido}, ${reserva.pedido.conta_id}, ${chipId},
-              ${messageId}, ${reserva.pedido.batch_id},
+      VALUES (${reservation.job_id}, ${reservation.job.account_id}, ${chipId},
+              ${messageId}, ${reservation.job.batch_id},
               false, false, ${now}, ${now}, ${now})
       ON CONFLICT (id_pedido) DO NOTHING
     `;
@@ -79,24 +79,24 @@ export class DespachoStore {
   }
 
   /** Lê o registro de despacho de um pedido (null se ainda não-despachado). */
-  async lerDespacho(
-    contaId: string,
-    idPedido: IdPedido,
-  ): Promise<DespachoRow | null> {
-    return withConta(
-      contaId,
+  async readDispatch(
+    accountId: string,
+    jobId: JobId,
+  ): Promise<DispatchRow | null> {
+    return withAccount(
+      accountId,
       async (tx) => {
-        const d = await tx.despacho.findUnique({
-          where: { idPedido },
+        const d = await tx.dispatch.findUnique({
+          where: { jobId },
           select: {
-            idPedido: true,
+            jobId: true,
             chipId: true,
             messageId: true,
-            sendChamado: true,
-            ackRecebido: true,
+            sendCalled: true,
+            ackReceived: true,
           },
         });
-        return d as DespachoRow | null;
+        return d as DispatchRow | null;
       },
       this.db,
     );
@@ -106,12 +106,12 @@ export class DespachoStore {
    * BARREIRA pré/pós-envio: marca send_chamado=true em commit curto e isolado.
    * Só DEPOIS deste commit o transporte é tocado. Queda após isto ⇒ despacho_incerto.
    */
-  async marcarSendChamado(contaId: string, idPedido: IdPedido, now: Date): Promise<void> {
-    await withConta(
-      contaId,
+  async markSendCalled(accountId: string, jobId: JobId, now: Date): Promise<void> {
+    await withAccount(
+      accountId,
       (tx) => tx.$executeRaw`
         UPDATE despacho SET send_chamado = true, atualizado_em = ${now}
-        WHERE id_pedido = ${idPedido}
+        WHERE id_pedido = ${jobId}
       `,
       this.db,
     );
@@ -122,24 +122,24 @@ export class DespachoStore {
    * comprovadamente não foi tocado). Preserva o invariante "send_chamado ⇒ wire
    * possivelmente tocado": se o número morrer agora, o reaper reabre failover.
    */
-  async reverterSendChamado(contaId: string, idPedido: IdPedido, now: Date): Promise<void> {
-    await withConta(
-      contaId,
+  async revertSendCalled(accountId: string, jobId: JobId, now: Date): Promise<void> {
+    await withAccount(
+      accountId,
       (tx) => tx.$executeRaw`
         UPDATE despacho SET send_chamado = false, atualizado_em = ${now}
-        WHERE id_pedido = ${idPedido}
+        WHERE id_pedido = ${jobId}
       `,
       this.db,
     );
   }
 
   /** Marca ack_recebido=true após o SendAck (antes de fechar o pedido na fila). */
-  async marcarAckRecebido(contaId: string, idPedido: IdPedido, now: Date): Promise<void> {
-    await withConta(
-      contaId,
+  async markAckReceived(accountId: string, jobId: JobId, now: Date): Promise<void> {
+    await withAccount(
+      accountId,
       (tx) => tx.$executeRaw`
         UPDATE despacho SET ack_recebido = true, atualizado_em = ${now}
-        WHERE id_pedido = ${idPedido}
+        WHERE id_pedido = ${jobId}
       `,
       this.db,
     );

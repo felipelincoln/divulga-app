@@ -6,7 +6,7 @@
 // aqui só a MATEMÁTICA da curva — pura e testável, sem I/O.
 
 /** Dias do warmup até atingir o limite alvo. */
-export const DIAS_RAMPA = 7;
+export const RAMP_DAYS = 7;
 
 /**
  * Limite efetivo no dia `diasDecorridos` da rampa (0 = primeiro dia).
@@ -20,13 +20,13 @@ export const DIAS_RAMPA = 7;
  *
  * Sempre ≥1 (com alvo>0) e nunca acima do alvo.
  */
-export function curvaAquecimento(diasDecorridos: number, limiteAlvo: number): number {
-  if (limiteAlvo <= 0) return 0;
-  if (diasDecorridos >= DIAS_RAMPA) return limiteAlvo;
-  const dia = Math.max(0, Math.floor(diasDecorridos));
-  const fracao = (dia + 1) / DIAS_RAMPA; // dia 0 → 1/7, … , dia 6 → 7/7.
-  const limite = Math.ceil(limiteAlvo * fracao);
-  return Math.min(limiteAlvo, Math.max(1, limite));
+export function warmupCurve(daysElapsed: number, targetLimit: number): number {
+  if (targetLimit <= 0) return 0;
+  if (daysElapsed >= RAMP_DAYS) return targetLimit;
+  const day = Math.max(0, Math.floor(daysElapsed));
+  const fraction = (day + 1) / RAMP_DAYS; // dia 0 → 1/7, … , dia 6 → 7/7.
+  const limit = Math.ceil(targetLimit * fraction);
+  return Math.min(targetLimit, Math.max(1, limit));
 }
 
 /**
@@ -34,7 +34,7 @@ export function curvaAquecimento(diasDecorridos: number, limiteAlvo: number): nu
  * datas-civis (não o delta de ms) p/ que a virada conte por dia-calendário no
  * fuso — alinhado ao `saldo_diario.dia`. Negativo (relógio recuado) → 0.
  */
-export function diasDecorridos(inicio: Date, agora: Date, tz: string): number {
+export function daysElapsed(start: Date, now: Date, tz: string): number {
   const ymd = (d: Date): string =>
     new Intl.DateTimeFormat("en-CA", {
       timeZone: tz,
@@ -42,8 +42,8 @@ export function diasDecorridos(inicio: Date, agora: Date, tz: string): number {
       month: "2-digit",
       day: "2-digit",
     }).format(d);
-  const a = Date.parse(`${ymd(inicio)}T00:00:00.000Z`);
-  const b = Date.parse(`${ymd(agora)}T00:00:00.000Z`);
-  const dias = Math.floor((b - a) / 86_400_000);
-  return Math.max(0, dias);
+  const a = Date.parse(`${ymd(start)}T00:00:00.000Z`);
+  const b = Date.parse(`${ymd(now)}T00:00:00.000Z`);
+  const days = Math.floor((b - a) / 86_400_000);
+  return Math.max(0, days);
 }

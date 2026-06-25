@@ -2,156 +2,156 @@
 
 import { describe, expect, it } from "vitest";
 
-import { aplicarCupom } from "./cupom.js";
-import type { Cupom, ProdutoCanonico } from "./tipos.js";
+import { applyCoupon } from "./cupom.js";
+import type { Coupon, CanonicalProduct } from "./tipos.js";
 
-const PRODUTO: ProdutoCanonico = {
+const PRODUTO: CanonicalProduct = {
   shopId: 100n,
   itemId: 200n,
-  nome: "Fone",
-  preco: 100,
-  imagemSegura: "img://x",
-  degradado: false,
+  name: "Fone",
+  price: 100,
+  safeImage: "img://x",
+  degraded: false,
 };
 
-const baseCupom: Cupom = {
-  tipo: "percentual",
-  valor: 30,
-  tetoDesconto: 50,
-  codigo: "ACHADINHO",
-  shopIdRestricao: null,
-  minimoCompra: null,
-  validadeInicio: null,
-  validadeFim: null,
-  ativo: true,
+const baseCupom: Coupon = {
+  type: "percentual",
+  value: 30,
+  discountCap: 50,
+  code: "ACHADINHO",
+  shopIdRestriction: null,
+  minPurchase: null,
+  validFrom: null,
+  validUntil: null,
+  active: true,
 };
 
 describe("percentual + teto", () => {
   it("aplica 30% sobre R$100 = R$70 (abaixo do teto)", () => {
-    const r = aplicarCupom(PRODUTO, { ...baseCupom, valor: 30, tetoDesconto: 50 });
-    expect(r.aplicavel).toBe(true);
-    if (r.aplicavel) {
-      expect(r.precoComCupom).toBe(70);
-      expect(r.desconto).toBe(30);
+    const r = applyCoupon(PRODUTO, { ...baseCupom, value: 30, discountCap: 50 });
+    expect(r.applicable).toBe(true);
+    if (r.applicable) {
+      expect(r.priceWithCoupon).toBe(70);
+      expect(r.discount).toBe(30);
     }
   });
 
   it("limita o desconto ao TETO (50% de 100 = 50, mas teto 20 → preço 80)", () => {
-    const r = aplicarCupom(PRODUTO, { ...baseCupom, valor: 50, tetoDesconto: 20 });
-    expect(r.aplicavel).toBe(true);
-    if (r.aplicavel) expect(r.precoComCupom).toBe(80);
+    const r = applyCoupon(PRODUTO, { ...baseCupom, value: 50, discountCap: 20 });
+    expect(r.applicable).toBe(true);
+    if (r.applicable) expect(r.priceWithCoupon).toBe(80);
   });
 
   it("percentual SEM teto → não entra (teto obrigatório)", () => {
-    const r = aplicarCupom(PRODUTO, { ...baseCupom, tetoDesconto: null });
-    expect(r.aplicavel).toBe(false);
+    const r = applyCoupon(PRODUTO, { ...baseCupom, discountCap: null });
+    expect(r.applicable).toBe(false);
   });
 
   it("teto 0 → desconto efetivo zero → não entra", () => {
-    const r = aplicarCupom(PRODUTO, { ...baseCupom, valor: 50, tetoDesconto: 0 });
-    expect(r.aplicavel).toBe(false);
+    const r = applyCoupon(PRODUTO, { ...baseCupom, value: 50, discountCap: 0 });
+    expect(r.applicable).toBe(false);
   });
 });
 
 describe("fixo em reais", () => {
   it("desconto fixo R$25 sobre R$100 = R$75", () => {
-    const r = aplicarCupom(PRODUTO, {
+    const r = applyCoupon(PRODUTO, {
       ...baseCupom,
-      tipo: "fixo_reais",
-      valor: 25,
-      tetoDesconto: null,
+      type: "fixo_reais",
+      value: 25,
+      discountCap: null,
     });
-    expect(r.aplicavel).toBe(true);
-    if (r.aplicavel) expect(r.precoComCupom).toBe(75);
+    expect(r.applicable).toBe(true);
+    if (r.applicable) expect(r.priceWithCoupon).toBe(75);
   });
 
   it("fixo ≥ preço → não entra (sem De/Por sem economia)", () => {
-    const r = aplicarCupom(PRODUTO, {
+    const r = applyCoupon(PRODUTO, {
       ...baseCupom,
-      tipo: "fixo_reais",
-      valor: 100,
-      tetoDesconto: null,
+      type: "fixo_reais",
+      value: 100,
+      discountCap: null,
     });
-    expect(r.aplicavel).toBe(false);
+    expect(r.applicable).toBe(false);
   });
 
   it("nunca negativo: fixo > preço bloqueia em vez de virar negativo", () => {
-    const r = aplicarCupom(PRODUTO, {
+    const r = applyCoupon(PRODUTO, {
       ...baseCupom,
-      tipo: "fixo_reais",
-      valor: 999,
-      tetoDesconto: null,
+      type: "fixo_reais",
+      value: 999,
+      discountCap: null,
     });
-    expect(r.aplicavel).toBe(false);
+    expect(r.applicable).toBe(false);
   });
 });
 
 describe("elegibilidade (casa antes de aplicar)", () => {
   it("cupom inativo não entra", () => {
-    expect(aplicarCupom(PRODUTO, { ...baseCupom, ativo: false }).aplicavel).toBe(false);
+    expect(applyCoupon(PRODUTO, { ...baseCupom, active: false }).applicable).toBe(false);
   });
 
   it("produto sem preço não calcula desconto", () => {
-    expect(aplicarCupom({ ...PRODUTO, preco: null }, baseCupom).aplicavel).toBe(false);
+    expect(applyCoupon({ ...PRODUTO, price: null }, baseCupom).applicable).toBe(false);
   });
 
   it("restrição de loja: shopId diferente → não entra", () => {
-    expect(aplicarCupom(PRODUTO, { ...baseCupom, shopIdRestricao: 999n }).aplicavel).toBe(false);
+    expect(applyCoupon(PRODUTO, { ...baseCupom, shopIdRestriction: 999n }).applicable).toBe(false);
   });
 
   it("restrição de loja: shopId igual → entra", () => {
-    expect(aplicarCupom(PRODUTO, { ...baseCupom, shopIdRestricao: 100n }).aplicavel).toBe(true);
+    expect(applyCoupon(PRODUTO, { ...baseCupom, shopIdRestriction: 100n }).applicable).toBe(true);
   });
 
   it("mínimo de compra não alcançado → não entra", () => {
-    expect(aplicarCupom(PRODUTO, { ...baseCupom, minimoCompra: 200 }).aplicavel).toBe(false);
+    expect(applyCoupon(PRODUTO, { ...baseCupom, minPurchase: 200 }).applicable).toBe(false);
   });
 
   it("validade: vencido não entra", () => {
-    const r = aplicarCupom(
+    const r = applyCoupon(
       PRODUTO,
-      { ...baseCupom, validadeFim: new Date("2020-01-01") },
+      { ...baseCupom, validUntil: new Date("2020-01-01") },
       new Date("2026-06-23"),
     );
-    expect(r.aplicavel).toBe(false);
+    expect(r.applicable).toBe(false);
   });
 
   it("validade: antes do início não entra", () => {
-    const r = aplicarCupom(
+    const r = applyCoupon(
       PRODUTO,
-      { ...baseCupom, validadeInicio: new Date("2030-01-01") },
+      { ...baseCupom, validFrom: new Date("2030-01-01") },
       new Date("2026-06-23"),
     );
-    expect(r.aplicavel).toBe(false);
+    expect(r.applicable).toBe(false);
   });
 
   it("validade: dentro da janela entra", () => {
-    const r = aplicarCupom(
+    const r = applyCoupon(
       PRODUTO,
       {
         ...baseCupom,
-        validadeInicio: new Date("2026-01-01"),
-        validadeFim: new Date("2026-12-31"),
+        validFrom: new Date("2026-01-01"),
+        validUntil: new Date("2026-12-31"),
       },
       new Date("2026-06-23"),
     );
-    expect(r.aplicavel).toBe(true);
+    expect(r.applicable).toBe(true);
   });
 
   it("cupom ausente → não entra", () => {
-    expect(aplicarCupom(PRODUTO, null).aplicavel).toBe(false);
-    expect(aplicarCupom(PRODUTO, undefined).aplicavel).toBe(false);
+    expect(applyCoupon(PRODUTO, null).applicable).toBe(false);
+    expect(applyCoupon(PRODUTO, undefined).applicable).toBe(false);
   });
 });
 
 describe("arredondamento (centavos)", () => {
   it("33% de 99.90 com teto alto = 66.93", () => {
-    const r = aplicarCupom(
-      { ...PRODUTO, preco: 99.9 },
-      { ...baseCupom, valor: 33, tetoDesconto: 100 },
+    const r = applyCoupon(
+      { ...PRODUTO, price: 99.9 },
+      { ...baseCupom, value: 33, discountCap: 100 },
     );
-    expect(r.aplicavel).toBe(true);
+    expect(r.applicable).toBe(true);
     // 99.90 * 0.33 = 32.967 → desconto 32.97 → preço 66.93
-    if (r.aplicavel) expect(r.precoComCupom).toBe(66.93);
+    if (r.applicable) expect(r.priceWithCoupon).toBe(66.93);
   });
 });

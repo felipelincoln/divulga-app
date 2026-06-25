@@ -25,12 +25,12 @@ import { z } from "zod";
  * schema é `bigint`). Vão inline como `Int` na query GraphQL (variável Int64 é
  * rejeitada — erro 10010).
  */
-export interface ParCanonico {
+export interface CanonicalPair {
   readonly shopId: bigint;
   readonly itemId: bigint;
 }
 
-export const parCanonicoSchema = z.object({
+export const canonicalPairSchema = z.object({
   shopId: z.bigint(),
   itemId: z.bigint(),
 });
@@ -46,18 +46,18 @@ export const parCanonicoSchema = z.object({
  * (integracao-shopee §Dado do produto "Item fora do programa = inválido-
  * definitivo de DADOS, nunca erro fatal. Degrada pra card sem nome/preço").
  */
-export interface ProdutoCanonico {
+export interface CanonicalProduct {
   readonly shopId: bigint;
   readonly itemId: bigint;
-  readonly nome: string | null;
+  readonly name: string | null;
   /** Preço mínimo em reais (string crua "12.34" → number). */
-  readonly precoMin: number | null;
-  readonly imagemUrl: string | null;
+  readonly priceMin: number | null;
+  readonly imageUrl: string | null;
   /** Taxa de comissão (fração, ex. 0.05). */
-  readonly comissaoRate: number | null;
+  readonly commissionRate: number | null;
   readonly shopName: string | null;
   /** Item fora do programa → card genérico (sem nome/preço). */
-  readonly degradado: boolean;
+  readonly degraded: boolean;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -76,10 +76,10 @@ export interface ProdutoCanonico {
  *                           de degradar — ver token-bucket.)
  * (integracao-shopee §Dado do produto "Classifica o resultado em 3 desfechos".)
  */
-export type DesfechoResolucao =
-  | { readonly tipo: "resolvido"; readonly produto: ProdutoCanonico }
-  | { readonly tipo: "invalido_definitivo"; readonly motivo: string }
-  | { readonly tipo: "falha_transitoria"; readonly motivo: string };
+export type ResolutionOutcome =
+  | { readonly type: "resolvido"; readonly product: CanonicalProduct }
+  | { readonly type: "invalido_definitivo"; readonly reason: string }
+  | { readonly type: "falha_transitoria"; readonly reason: string };
 
 // ────────────────────────────────────────────────────────────────────────────
 // Chaves da conta (geram link de afiliado) vs chave central (só-leitura)
@@ -91,7 +91,7 @@ export type DesfechoResolucao =
  * assinatura) — nunca persistido decifrado, nunca logado junto do payload.
  * (integracao-shopee §Segredos / §Direção "SHA256(AppId+Timestamp+Payload+Secret)".)
  */
-export interface ChavesConta {
+export interface AccountKeys {
   readonly appId: string;
   /** appSecret DECIFRADO em memória (do envelope KMS). Nunca logar c/ payload. */
   readonly appSecret: string;
@@ -104,7 +104,7 @@ export interface ChavesConta {
  * expor `gerarLinkAfiliado` (ver client.ts). Aqui guardamos só o material de
  * assinatura.
  */
-export interface ChaveCentral {
+export interface CentralKey {
   readonly appId: string;
   readonly appSecret: string;
 }
@@ -121,9 +121,9 @@ export interface ChaveCentral {
  */
 export interface SubIds {
   /** subId1 = campanha. */
-  readonly campanha: string;
+  readonly campaign: string;
   /** subId2 = grupo. */
-  readonly grupo: string;
+  readonly group: string;
 }
 
 /** Separador posicional do utmContent no relatório Shopee. */
@@ -132,11 +132,11 @@ export const UTM_SEP = "-";
 export const SUBID_RE = /^[A-Za-z0-9]{1,50}$/;
 
 /** Lança se um subId viola a regra da Shopee (erro 11001 / parse posicional). */
-export function assertSubIdValido(valor: string, rotulo: string): void {
-  if (!SUBID_RE.test(valor)) {
+export function assertSubIdValid(value: string, label: string): void {
+  if (!SUBID_RE.test(value)) {
     throw new ShopeeError(
       "subid_invalido",
-      `subId ${rotulo} inválido: "${valor}" — precisa ser alfanumérico, sem "-"/"_", 1..50 chars (Shopee erro 11001)`,
+      `subId ${label} inválido: "${value}" — precisa ser alfanumérico, sem "-"/"_", 1..50 chars (Shopee erro 11001)`,
     );
   }
 }

@@ -27,7 +27,7 @@ import { HOST_ALLOWLIST } from "./url.js";
 // Política
 // ────────────────────────────────────────────────────────────────────────────
 
-export interface PoliticaThumbnail {
+export interface ThumbnailPolicy {
   /** Teto de redirects seguidos. (integracao-shopee "≤ 5".) */
   readonly maxRedirects: number;
   /** Limite de bytes lido durante o follow + download. (< 600KB final.) */
@@ -42,7 +42,7 @@ export interface PoliticaThumbnail {
   readonly timeoutMs: number;
 }
 
-export const POLITICA_THUMBNAIL_PADRAO: PoliticaThumbnail = {
+export const DEFAULT_THUMBNAIL_POLICY: ThumbnailPolicy = {
   maxRedirects: 5,
   maxBytes: 600 * 1024, // < 600KB
   minDim: 300,
@@ -58,7 +58,7 @@ export const POLITICA_THUMBNAIL_PADRAO: PoliticaThumbnail = {
 /** Resolve um host -> lista de IPs (node:dns em prod; mock no teste). */
 export type DnsResolver = (host: string) => Promise<string[]>;
 
-export interface RespostaFetch {
+export interface FetchResponse {
   readonly status: number;
   /** Location quando 3xx (pra seguir manualmente). */
   readonly location?: string;
@@ -68,9 +68,9 @@ export interface RespostaFetch {
 }
 
 /** Fetch de UM hop (sem seguir redirect — quem segue é o guard). */
-export type Fetcher = (url: string, ipPinado: string, timeoutMs: number) => Promise<RespostaFetch>;
+export type Fetcher = (url: string, pinnedIp: string, timeoutMs: number) => Promise<FetchResponse>;
 
-export interface ThumbnailSegura {
+export interface SecureThumbnail {
   readonly bytes: number;
   readonly width: number;
   readonly height: number;
@@ -83,12 +83,12 @@ export interface ThumbnailSegura {
 // 1. host allowlist + http(s)
 // ────────────────────────────────────────────────────────────────────────────
 
-export function hostNaAllowlist(host: string): boolean {
+export function hostInAllowlist(host: string): boolean {
   const h = host.toLowerCase();
   return HOST_ALLOWLIST.some((suf) => h === suf || h.endsWith(`.${suf}`));
 }
 
-export function validarUrlPublica(url: string): URL {
+export function validatePublicUrl(url: string): URL {
   let u: URL;
   try {
     u = new URL(url);
@@ -98,7 +98,7 @@ export function validarUrlPublica(url: string): URL {
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new ShopeeError("ssrf_bloqueado", `protocolo não permitido: ${u.protocol}`);
   }
-  if (!hostNaAllowlist(u.hostname)) {
+  if (!hostInAllowlist(u.hostname)) {
     throw new ShopeeError("ssrf_bloqueado", `host fora da allowlist: ${u.hostname}`);
   }
   return u;
@@ -114,15 +114,15 @@ export function validarUrlPublica(url: string): URL {
  * 0/8, multicast/reservado) e IPv6 (::1, fc00::/7 ULA, fe80::/10 link-local,
  * ::ffff:0:0/96 mapeado → reavalia o v4 embutido).
  */
-export function ehIpPrivado(ip: string): boolean {
+export function isPrivateIp(ip: string): boolean {
   const fam = isIP(ip);
-  if (fam === 4) return ipv4Privado(ip);
-  if (fam === 6) return ipv6Privado(ip);
+  if (fam === 4) return ipv4Private(ip);
+  if (fam === 6) return ipv6Private(ip);
   // Não é IP literal → trata como inseguro (deve ter sido resolvido antes).
   return true;
 }
 
-function ipv4Privado(ip: string): boolean {
+function ipv4Private(ip: string): boolean {
   const p = ip.split(".").map((x) => Number.parseInt(x, 10));
   if (p.length !== 4 || p.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) {
     return true; // malformado → inseguro
@@ -139,12 +139,12 @@ function ipv4Privado(ip: string): boolean {
   return false;
 }
 
-function ipv6Privado(ip: string): boolean {
+function ipv6Private(ip: string): boolean {
   const lower = ip.toLowerCase();
   if (lower === "::1" || lower === "::") return true; // loopback / unspecified
   // IPv4 mapeado/compatível → reavalia o v4 embutido.
   const mapped = lower.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return ipv4Privado(mapped[1]!);
+  if (mapped) return ipv4Private(mapped[1]!);
   if (lower.startsWith("fe80") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) {
     return true; // fe80::/10 link-local
   }
@@ -154,7 +154,7 @@ function ipv6Privado(ip: string): boolean {
 }
 
 /** Resolve o host e devolve o 1º IP, recusando se QUALQUER IP for privado. */
-export async function resolverIpSeguro(host: string, dns: DnsResolver): Promise<string> {
+export async function resolveSecureIp(host: string, dns: DnsResolver): Promise<string> {
   const ips = await dns(host);
   if (ips.length === 0) {
     throw new ShopeeError("ssrf_bloqueado", `DNS sem resposta p/ ${host}`);
@@ -162,7 +162,7 @@ export async function resolverIpSeguro(host: string, dns: DnsResolver): Promise<
   // Se QUALQUER IP do host é privado, recusa o host inteiro (anti round-robin
   // rebinding: não basta o 1º IP ser público).
   for (const ip of ips) {
-    if (ehIpPrivado(ip)) {
+    if (isPrivateIp(ip)) {
       throw new ShopeeError("ssrf_bloqueado", `host ${host} resolve p/ IP privado ${ip}`);
     }
   }
@@ -173,7 +173,7 @@ export async function resolverIpSeguro(host: string, dns: DnsResolver): Promise<
 // 5. dimensão antes do decode (JPEG/PNG/GIF/WebP) + razão de aspecto
 // ────────────────────────────────────────────────────────────────────────────
 
-export interface Dimensoes {
+export interface Dimensions {
   readonly width: number;
   readonly height: number;
 }
@@ -183,7 +183,7 @@ export interface Dimensoes {
  * (anti decompression-bomb). Suporta PNG, GIF, JPEG (SOF0/2). Retorna `null` se
  * não conseguir extrair — o caller recusa.
  */
-export function lerDimensoes(buf: Buffer): Dimensoes | null {
+export function readDimensions(buf: Buffer): Dimensions | null {
   // PNG: assinatura + IHDR (width/height big-endian em offsets 16/20).
   if (
     buf.length >= 24 &&
@@ -225,20 +225,20 @@ export function lerDimensoes(buf: Buffer): Dimensoes | null {
 }
 
 /** Valida dimensão mínima, razão de aspecto e teto de pixels. Lança se viola. */
-export function validarDimensoes(d: Dimensoes, pol: PoliticaThumbnail): void {
+export function validateDimensions(d: Dimensions, policy: ThumbnailPolicy): void {
   if (d.width <= 0 || d.height <= 0) {
     throw new ShopeeError("ssrf_bloqueado", "dimensão inválida (0)");
   }
-  if (d.width * d.height > pol.maxPixels) {
+  if (d.width * d.height > policy.maxPixels) {
     throw new ShopeeError("ssrf_bloqueado", `imagem excede teto de pixels (${d.width}x${d.height})`);
   }
-  const menor = Math.min(d.width, d.height);
-  if (menor < pol.minDim) {
-    throw new ShopeeError("ssrf_bloqueado", `lado menor ${menor}px < mínimo ${pol.minDim}px`);
+  const smaller = Math.min(d.width, d.height);
+  if (smaller < policy.minDim) {
+    throw new ShopeeError("ssrf_bloqueado", `lado menor ${smaller}px < mínimo ${policy.minDim}px`);
   }
   const aspect = Math.max(d.width, d.height) / Math.min(d.width, d.height);
-  if (aspect > pol.maxAspect) {
-    throw new ShopeeError("ssrf_bloqueado", `razão de aspecto ${aspect.toFixed(2)} > ${pol.maxAspect}:1`);
+  if (aspect > policy.maxAspect) {
+    throw new ShopeeError("ssrf_bloqueado", `razão de aspecto ${aspect.toFixed(2)} > ${policy.maxAspect}:1`);
   }
 }
 
@@ -256,27 +256,27 @@ export function validarDimensoes(d: Dimensoes, pol: PoliticaThumbnail): void {
  * recebido contra a política e o devolvemos como `jpeg` (em prod, sharp
  * re-encoda de fato, descascando metadados/payloads embutidos).
  */
-export async function buscarThumbnailSegura(
-  urlInicial: string,
-  deps: { dns: DnsResolver; fetch: Fetcher; politica?: PoliticaThumbnail },
-): Promise<ThumbnailSegura> {
-  const pol = deps.politica ?? POLITICA_THUMBNAIL_PADRAO;
-  let urlAtual = urlInicial;
+export async function fetchSecureThumbnail(
+  initialUrl: string,
+  deps: { dns: DnsResolver; fetch: Fetcher; policy?: ThumbnailPolicy },
+): Promise<SecureThumbnail> {
+  const policy = deps.policy ?? DEFAULT_THUMBNAIL_POLICY;
+  let currentUrl = initialUrl;
 
-  for (let hop = 0; hop <= pol.maxRedirects; hop++) {
+  for (let hop = 0; hop <= policy.maxRedirects; hop++) {
     // 1+2+3: valida host/protocolo e PINA o IP a cada hop (revalida).
-    const u = validarUrlPublica(urlAtual);
-    const ipPinado = await resolverIpSeguro(u.hostname, deps.dns);
+    const u = validatePublicUrl(currentUrl);
+    const pinnedIp = await resolveSecureIp(u.hostname, deps.dns);
 
     // 4: fetch de UM hop, com timeout, sem seguir redirect.
-    const resp = await deps.fetch(urlAtual, ipPinado, pol.timeoutMs);
+    const resp = await deps.fetch(currentUrl, pinnedIp, policy.timeoutMs);
 
     if (resp.status >= 300 && resp.status < 400) {
       if (!resp.location) {
-        throw new ShopeeError("ssrf_bloqueado", `3xx sem Location em ${urlAtual}`);
+        throw new ShopeeError("ssrf_bloqueado", `3xx sem Location em ${currentUrl}`);
       }
       // resolve Location relativo contra a URL atual; revalida no próximo loop.
-      urlAtual = new URL(resp.location, urlAtual).toString();
+      currentUrl = new URL(resp.location, currentUrl).toString();
       continue;
     }
 
@@ -290,15 +290,15 @@ export async function buscarThumbnailSegura(
       throw new ShopeeError("ssrf_bloqueado", `content-type não-imagem: "${ct}"`);
     }
     // 4: limite de bytes
-    if (resp.body.length > pol.maxBytes) {
-      throw new ShopeeError("ssrf_bloqueado", `imagem ${resp.body.length}B > teto ${pol.maxBytes}B`);
+    if (resp.body.length > policy.maxBytes) {
+      throw new ShopeeError("ssrf_bloqueado", `imagem ${resp.body.length}B > teto ${policy.maxBytes}B`);
     }
     // 5: dimensão antes do decode + aspecto
-    const dims = lerDimensoes(resp.body);
+    const dims = readDimensions(resp.body);
     if (!dims) {
       throw new ShopeeError("ssrf_bloqueado", "não foi possível ler as dimensões da imagem");
     }
-    validarDimensoes(dims, pol);
+    validateDimensions(dims, policy);
 
     // re-encode JPEG (// VALIDAR-E2E: sharp re-encoda de fato em prod).
     return {
@@ -310,5 +310,5 @@ export async function buscarThumbnailSegura(
     };
   }
 
-  throw new ShopeeError("ssrf_bloqueado", `excedeu teto de ${pol.maxRedirects} redirects`);
+  throw new ShopeeError("ssrf_bloqueado", `excedeu teto de ${policy.maxRedirects} redirects`);
 }

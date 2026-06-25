@@ -18,38 +18,38 @@
 // Em PROD api e workers são processos separados e o publicador vira um adaptador
 // Redis (// WIRE-PROD); aqui o publicador default é no-op.
 
-import { prisma, withConta, CONTA_PADRAO } from "@divulga/db";
-import { criarFila } from "@divulga/queue";
+import { prisma, withAccount, DEFAULT_ACCOUNT } from "@divulga/db";
+import { createQueue } from "@divulga/queue";
 import {
-  criarTransporte,
-  criarEchoGuard,
+  createTransport,
+  createEchoGuard,
   prismaEchoStore,
-  type TransporteEtiquetado,
+  type LabeledTransport,
 } from "@divulga/transport";
 import {
-  comporHero,
-  criarShopeeDoEnv,
-  lerSubidCampanhaMapa,
-  parsearRefImagem,
-  sondarChavesConta,
-  transporteFetch,
-  type HeroComposto,
+  composeHero,
+  createShopeeFromEnv,
+  readSubidCampaignMap,
+  parseImageRef,
+  probeAccountKeys,
+  transportFetch,
+  type ComposedHero,
 } from "@divulga/shopee";
 import {
-  chavesContaDecifradas,
-  invalidarShopeeConta,
-  shopeeDaConta,
+  decryptedAccountKeys,
+  invalidateShopeeAccount,
+  shopeeForAccount,
 } from "./shopee-conta.js";
 import {
-  limparRuntimeControles,
-  publicarRuntimeControles,
-  runtimeControlesDaConta,
+  clearRuntimeControls,
+  publishRuntimeControls,
+  controlsRuntimeForAccount,
 } from "./controles-runtime.js";
 import {
   decrypt,
   decryptChipAuth,
   encryptChipAuth,
-  hashPseudonimo,
+  hashPseudonym,
   keyProviderFromEnv,
   type ChipAuthState,
   type EncryptedBlob,
@@ -59,51 +59,51 @@ import type {
   AuthStore,
   Jid,
   MessageId,
-  ChipId as ChipIdContrato,
-  FeedbackTerminal,
-  GroupsEvento,
-  InboundEvento,
-  ReceiptsEvento,
+  ChipId as ChipIdContract,
+  TerminalFeedback,
+  GroupsEvent,
+  InboundEvent,
+  ReceiptsEvent,
   SendContent,
   Transport,
-  LeitorGrupoTransport,
+  GroupReaderTransport,
 } from "@divulga/contracts";
 // Ids no sabor que os objetos da fila/domínio carregam (casa sem casts).
-import type { ContaId, ChipId, Fila, GrupoId, Unsubscribe } from "@divulga/queue";
+import type { AccountId, ChipId, Queue, GroupId, Unsubscribe } from "@divulga/queue";
 import {
-  Atribuidor,
-  Cadencia,
+  Assigner,
+  Cadence,
   ChipRunner,
-  DespachoStore,
-  HeartbeatRaia,
+  DispatchStore,
+  LaneHeartbeat,
   Reaper,
-  SessaoChip,
-  diaNoFuso,
-  garantirSaldoDia,
-  saldoRestante,
-  curvaAquecimento,
-  diasDecorridos,
-  iniciarRelay,
+  ChipSession,
+  dayInTz,
+  ensureDayBalance,
+  remainingBalance,
+  warmupCurve,
+  daysElapsed,
+  startRelay,
   onInbound,
-  carregarCampanhaPorGrupoEntrada,
-  criarWrapperPort,
-  revogarAoConfirmar,
-  contabilizarTerminalCampanha,
-  contabilizarTerminalDisparo,
-  resolverReservaTerminal,
-  persistirRecibos,
-  reconciliarComissao,
-  registrarComissaoForaPlataforma,
-  emitir,
-  resolver,
-  Roteador,
-  type CadenciaConfig,
+  loadCampaignByEntryGroup,
+  createWrapperPort,
+  revokeOnConfirm,
+  countCampaignTerminal,
+  countBlastTerminal,
+  resolveTerminalReservation,
+  persistReceipts,
+  reconcileCommission,
+  registerOffPlatformCommission,
+  emit,
+  resolve,
+  Router,
+  type CadenceConfig,
   type InboundMsg,
   type PipelineDeps,
-  type ReacaoFinal,
-  type ReverterDeps,
-  type NotificacoesPort,
-  type LeitorConviteTransporte,
+  type FinalReaction,
+  type RevertDeps,
+  type NotificationsPort,
+  type InviteTransportReader,
 } from "@divulga/domain";
 
 export const APP_NAME = "@divulga/workers";
@@ -111,28 +111,28 @@ export const APP_NAME = "@divulga/workers";
 // Borda das chaves Shopee da conta (decifra + monta o client real). Re-exportado
 // p/ a api (acionadores) usar a MESMA resolução por-conta. (C7)
 export {
-  chavesContaDecifradas,
-  shopeeDaConta,
-  invalidarShopeeConta,
-  type ChavesContaDecifradas,
-  type EstadoChaveConta,
+  decryptedAccountKeys,
+  shopeeForAccount,
+  invalidateShopeeAccount,
+  type DecryptedAccountKeys,
+  type AccountKeyState,
 } from "./shopee-conta.js";
 
 // Ponte de runtime dos CONTROLES (reverter): handles vivos (Fila + registry) que
 // a borda da api alcança no all-in-one. (C11/C12)
 export {
-  publicarRuntimeControles,
-  limparRuntimeControles,
-  runtimeControlesDaConta,
-  type RuntimeControles,
+  publishRuntimeControls,
+  clearRuntimeControls,
+  controlsRuntimeForAccount,
+  type RuntimeControls,
 } from "./controles-runtime.js";
 
 const LEASE_TTL_MS = 30_000;
-const LEASE_RAIA_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
+const LANE_LEASE_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
 
 // Mapa de reação (link-status) → emoji do wire. ⌛ na chegada; ✅/⚠️/❌ no fecho.
-const EMOJI: Record<"ampulheta" | ReacaoFinal, string> = {
-  ampulheta: "⌛", // ⌛
+const EMOJI: Record<"ampulheta" | FinalReaction, string> = {
+  hourglass: "⌛", // ⌛
   check: "✅", // ✅
   warn: "⚠️", // ⚠️
   x: "❌", // ❌
@@ -144,28 +144,28 @@ const EMOJI: Record<"ampulheta" | ReacaoFinal, string> = {
 // dependência num sentido só: dev.ts (api) importa @divulga/workers, nunca o
 // contrário. Em prod o adaptador Redis implementa a mesma interface.
 // ───────────────────────────────────────────────────────────────────────────
-export interface PublicadorSse {
+export interface SsePublisher {
   /** Transição de sessão de um chip (/stream/chips/:id/session + /stream/chips). */
-  sessao(
+  session(
     chipId: string,
-    evento: "qr" | "open" | "logged_out" | "estacionado",
-    dados: unknown,
+    event: "qr" | "open" | "logged_out" | "estacionado",
+    data: unknown,
   ): void;
   /** Débito de saldo ao vivo (/stream/chips). */
-  saldo(chipId: string, restante: number, dia: string): void;
+  balance(chipId: string, remaining: number, day: string): void;
   /** Feedback terminal por grupo de um disparo rápido (/stream/disparos/:id). */
-  disparoTerminal(
-    disparoId: string,
-    grupoId: string,
+  blastTerminal(
+    blastId: string,
+    groupId: string,
     status: "entregue" | "nao_entregue",
   ): void;
 }
 
 /** Publicador NO-OP (worker standalone em prod sem SSE local; // WIRE-PROD). */
-export const PUBLICADOR_NOOP: PublicadorSse = {
-  sessao: () => {},
-  saldo: () => {},
-  disparoTerminal: () => {},
+export const PUBLISHER_NOOP: SsePublisher = {
+  session: () => {},
+  balance: () => {},
+  blastTerminal: () => {},
 };
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -174,20 +174,20 @@ export const PUBLICADOR_NOOP: PublicadorSse = {
 // resolucao_indisponivel) recebem esta porta MÍNIMA. Best-effort: NUNCA propaga
 // throw (notificação é efeito colateral, fora do caminho crítico).
 // ───────────────────────────────────────────────────────────────────────────
-function criarNotifPort(contaId: string): NotificacoesPort {
+function createNotifPort(accountId: string): NotificationsPort {
   return {
-    async emitir(e) {
+    async emit(e) {
       try {
-        await emitir({ db: prisma }, contaId, e);
+        await emit({ db: prisma }, accountId, e);
       } catch (err) {
-        console.error(`[${APP_NAME}] notif.emitir ${e.tipo}`, err);
+        console.error(`[${APP_NAME}] notif.emitir ${e.type}`, err);
       }
     },
-    async resolver(e) {
+    async resolve(e) {
       try {
-        await resolver({ db: prisma }, contaId, e);
+        await resolve({ db: prisma }, accountId, e);
       } catch (err) {
-        console.error(`[${APP_NAME}] notif.resolver ${e.tipo}`, err);
+        console.error(`[${APP_NAME}] notif.resolver ${e.type}`, err);
       }
     },
   };
@@ -196,23 +196,23 @@ function criarNotifPort(contaId: string): NotificacoesPort {
 // ───────────────────────────────────────────────────────────────────────────
 // sleep cancelável por AbortSignal (compartilhado pelos loops dirigidos por relógio).
 // ───────────────────────────────────────────────────────────────────────────
-function sleep(ms: number, sinal: AbortSignal): Promise<void> {
-  if (ms <= 0 || sinal.aborted) return Promise.resolve();
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const t = setTimeout(onDone, ms);
     function onDone(): void {
       clearTimeout(t);
-      sinal.removeEventListener("abort", onDone);
+      signal.removeEventListener("abort", onDone);
       resolve();
     }
-    sinal.addEventListener("abort", onDone, { once: true });
+    signal.addEventListener("abort", onDone, { once: true });
   });
 }
 
 // ───────────────────────────────────────────────────────────────────────────
 // AuthStore Prisma+crypto — cripto/PG ficam FORA do transporte. DESIGN §8.
 // ───────────────────────────────────────────────────────────────────────────
-function criarAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
+function createAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
   // O EncryptedBlob carrega campos binários em base64 (text); as colunas
   // chip_auth.{blob_cifrado,iv,tag} são Bytes — ponte base64 ↔ Buffer na borda.
   return {
@@ -224,7 +224,7 @@ function criarAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
           keyId: row.keyId,
           iv: Buffer.from(row.iv).toString("base64"),
           authTag: Buffer.from(row.tag).toString("base64"),
-          ciphertext: Buffer.from(row.blobCifrado).toString("base64"),
+          ciphertext: Buffer.from(row.encryptedBlob).toString("base64"),
         },
         keys,
       );
@@ -232,7 +232,7 @@ function criarAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
     async saveAuth(blob: unknown): Promise<void> {
       const enc = encryptChipAuth(blob as ChipAuthState, keys);
       const data = {
-        blobCifrado: Buffer.from(enc.ciphertext, "base64"),
+        encryptedBlob: Buffer.from(enc.ciphertext, "base64"),
         keyId: enc.keyId,
         iv: Buffer.from(enc.iv, "base64"),
         tag: Buffer.from(enc.authTag, "base64"),
@@ -251,18 +251,18 @@ function criarAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
 // ───────────────────────────────────────────────────────────────────────────
 export interface RunnerHandle {
   runner: ChipRunner;
-  sessao: SessaoChip;
-  heartbeat: HeartbeatRaia;
-  transport: TransporteEtiquetado;
+  session: ChipSession;
+  heartbeat: LaneHeartbeat;
+  transport: LabeledTransport;
   /** Recomputa a cadência do chip vivo (A7: passo de rampa / reset diário). */
-  reconfigurarCadencia: (cfg: CadenciaConfig) => void;
+  reconfigureCadence: (cfg: CadenceConfig) => void;
   /**
    * Botão "Atualizar": re-fetch + reconcilia + atualiza o estado VIVO do runner
    * (raias + jidCache), não só o banco — senão grupo novo/reapado não chega ao
    * roteamento até o próximo discovery. §refresh-membros (audit #5/#6).
    */
-  ressincronizarMembership: () => Promise<{ grupos: number; reaped: number }>;
-  parar: () => Promise<void>;
+  resyncMembership: () => Promise<{ groups: number; reaped: number }>;
+  stop: () => Promise<void>;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -271,25 +271,25 @@ export interface RunnerHandle {
 // react) e recomputar sua cadência (A7). Sem isto os schedulers só tocariam o DB
 // e o runtime do chip ficaria defasado até o próximo boot.
 // ───────────────────────────────────────────────────────────────────────────
-export interface RegistryChips {
+export interface ChipsRegistry {
   handle(chipId: string): RunnerHandle | undefined;
-  transporteDe(chipId: string): Transport | null;
-  todos(): Array<{ chipId: string; handle: RunnerHandle }>;
+  transportOf(chipId: string): Transport | null;
+  all(): Array<{ chipId: string; handle: RunnerHandle }>;
 }
 
 // Deps de PIPELINE da ingestão por CONTA: Shopee real JÁ com as chaves da conta
 // (C7 — memoizado por contaId, TTL curto), Prisma + notif. Sem isto a ingestão
 // resolveria com a fachada só-central e `converterAfiliado` nunca geraria link
 // real. Notif liga a porta da conta (chaves_shopee/resolucao_indisponivel).
-async function pipelineDepsDaConta(contaId: string): Promise<PipelineDeps> {
+async function pipelineDepsOfAccount(accountId: string): Promise<PipelineDeps> {
   return {
-    shopee: await shopeeDaConta(contaId),
+    shopee: await shopeeForAccount(accountId),
     db: prisma,
-    notif: criarNotifPort(contaId),
+    notif: createNotifPort(accountId),
     // CLICK-TRACKING: embrulha o link real do produto no redirect_wrapper → o
     // link do post vira a URL curta `/r/:slug` (slug curto inadivinhável =
     // chave; get-or-create idempotente por campanha×grupo, dentro de withConta/RLS).
-    wrapper: criarWrapperPort({
+    wrapper: createWrapperPort({
       db: prisma,
       baseUrl: process.env.REDIRECT_BASE_URL!,
     }),
@@ -309,40 +309,40 @@ async function pipelineDepsDaConta(contaId: string): Promise<PipelineDeps> {
  * `BaileysTransport` intacto — o domínio (ChipRunner) continua chamando `send`
  * sem saber da resolução.
  */
-function ligarResolucaoThumbnail(
-  transport: { send: BaileysTransporteSend },
+function wireThumbnailResolution(
+  transport: { send: BaileysTransportSend },
   chipId: string,
 ): void {
   // Cache por (url,mode,bg) → Promise<HeroComposto|null>: dedup do fan-out do
   // mesmo produto (N grupos) e dos reenvios determinísticos.
-  const memo = new Map<string, Promise<HeroComposto | null>>();
+  const memo = new Map<string, Promise<ComposedHero | null>>();
   const sendOriginal = transport.send.bind(transport);
 
   transport.send = async (jid: Jid, content: SendContent, messageId: MessageId) => {
-    const ref = content.previa?.imagem;
-    if (ref && !content.previa?.hero) {
-      const { url, mode, bg } = parsearRefImagem(ref);
-      const chave = `${url}|${mode}|${bg}`;
-      let p = memo.get(chave);
+    const ref = content.preview?.image;
+    if (ref && !content.preview?.hero) {
+      const { url, mode, bg } = parseImageRef(ref);
+      const key = `${url}|${mode}|${bg}`;
+      let p = memo.get(key);
       if (!p) {
-        p = comporHero(url, mode, bg).catch((e) => {
+        p = composeHero(url, mode, bg).catch((e) => {
           console.warn(`[${APP_NAME}] hero chip ${chipId} (${url})`, e);
           return null;
         });
-        memo.set(chave, p);
+        memo.set(key, p);
       }
       const hero = await p;
       if (hero) {
         // Anexa sem mutar o post persistido: spread raso da prévia.
         content = {
           ...content,
-          previa: {
-            ...content.previa,
+          preview: {
+            ...content.preview,
             hero: {
-              imagem: hero.image,
+              image: hero.image,
               thumb: hero.thumb,
-              largura: hero.width,
-              altura: hero.height,
+              width: hero.width,
+              height: hero.height,
             },
           },
         };
@@ -352,67 +352,67 @@ function ligarResolucaoThumbnail(
   };
 }
 
-type BaileysTransporteSend = (
+type BaileysTransportSend = (
   jid: Jid,
   content: SendContent,
   messageId: MessageId,
 ) => Promise<import("@divulga/contracts").SendAck>;
 
 /** Horas da janela ativa de chips da conta (base do piso de cadência). */
-function janelaHorasDaConta(
-  janela: { hora_ini: number; hora_fim: number } | null | undefined,
+function windowHoursOfAccount(
+  window: { hour_start: number; hour_end: number } | null | undefined,
 ): number {
-  return janela ? Math.max(1, janela.hora_fim - janela.hora_ini) : 24;
+  return window ? Math.max(1, window.hour_end - window.hour_start) : 24;
 }
 
 /**
  * A7 — monta a `CadenciaConfig` de um chip p/ um limite efetivo do dia. O MESMO
  * efeito que o boot, a rampa e o reset disparam (extraído p/ não divergir).
  */
-function cadenciaConfigDeChip(
+function cadenceConfigOfChip(
   chip: { jitterMinMs?: number; jitterMaxMs?: number } | null,
-  janelaHoras: number,
-  limiteEfetivoDia: number,
-): CadenciaConfig {
+  windowHours: number,
+  effectiveDayLimit: number,
+): CadenceConfig {
   return {
-    janelaAtivaHoras: janelaHoras,
-    limiteEfetivoDia,
+    activeWindowHours: windowHours,
+    effectiveDayLimit,
     jitterMinMs: chip?.jitterMinMs ?? 1000,
     jitterMaxMs: chip?.jitterMaxMs ?? 5000,
   };
 }
 
-export interface IniciarChipOpts {
-  contaId: string;
+export interface StartChipOpts {
+  accountId: string;
   chipId: ChipId;
-  fusoConta: string;
+  accountTz: string;
   keys: KeyProvider;
-  sinal: AbortSignal;
+  signal: AbortSignal;
   /** A MESMA Fila dos demais loops (onTerminal in-memory por instância). */
-  fila: Fila;
+  queue: Queue;
   /** Borda de runtime (SSE). Default no-op (worker standalone). */
-  publicador?: PublicadorSse;
+  publisher?: SsePublisher;
   /**
    * Resolve o transporte de QUALQUER chip vivo (revogar-ao-confirmar precisa do
    * número que despachou, não necessariamente este). Opcional — sem ele o
    * revoke vira no-op "nao_acionavel". Fiado pelo supervisor com seu registry.
    */
-  transportePorChip?: (chipId: string) => Transport | null;
+  transportByChip?: (chipId: string) => Transport | null;
 }
 
 // ── MEMBERSHIP — reconciliação + reaper + delta (refresh de membros) ─────────
 // Salt POR CONTA (cache de processo) p/ hashPseudonimo das identidades de membro.
 // Lido 1× de Conta.metricaSalt. Sem salt → tracking de membro degradado (pula).
 const saltCache = new Map<string, string>();
-async function saltDaConta(contaId: string): Promise<string> {
-  const cached = saltCache.get(contaId);
+async function saltOfAccount(accountId: string): Promise<string> {
+  const cached = saltCache.get(accountId);
   if (cached) return cached;
-  const conta = await prisma.conta.findUnique({
-    where: { id: contaId },
-    select: { metricaSalt: true },
+  const account = await prisma.account.findUnique({
+    where: { id: accountId },
+    select: { metricSalt: true },
   });
-  const salt = conta?.metricaSalt ?? "";
-  if (salt) saltCache.set(contaId, salt);
+  const salt = account?.metricSalt ?? "";
+  if (salt) saltCache.set(accountId, salt);
   return salt;
 }
 
@@ -425,13 +425,13 @@ async function saltDaConta(contaId: string): Promise<string> {
 // colide e o 2º +1 é perdido (sub-conta 1). Auto-corrige no reconcile/pull-24h.
 const DEDUP_DELTA_MS = 60_000;
 const dedupDelta = new Map<string, number>();
-function deltaInedito(chave: string, agora: number): boolean {
-  const visto = dedupDelta.get(chave);
-  if (visto != null && agora - visto < DEDUP_DELTA_MS) return false;
-  dedupDelta.set(chave, agora);
+function deltaUnseen(key: string, now: number): boolean {
+  const seen = dedupDelta.get(key);
+  if (seen != null && now - seen < DEDUP_DELTA_MS) return false;
+  dedupDelta.set(key, now);
   if (dedupDelta.size > 5_000) {
     for (const [k, t] of dedupDelta) {
-      if (agora - t > DEDUP_DELTA_MS) dedupDelta.delete(k);
+      if (now - t > DEDUP_DELTA_MS) dedupDelta.delete(k);
     }
   }
   return true;
@@ -442,134 +442,134 @@ function deltaInedito(chave: string, agora: number): boolean {
 // absoluto + carimbo de frescor) E reaper dos ausentes (este chip saiu →
 // participa=false; sem NENHUM chip cobrindo → membership=saiu). O reaper só roda
 // em snapshot NÃO-VAZIO — um fetch vazio/transitório jamais zera a cobertura.
-async function reconciliarMembershipDb(
-  contaId: string,
+async function reconcileMembershipDb(
+  accountId: string,
   chipId: string,
-  grupos: GroupsEvento,
-): Promise<{ grupos: Array<{ id: string; jid: string }>; reaped: number }> {
-  const salt = await saltDaConta(contaId);
-  return withConta(
-    contaId,
+  groups: GroupsEvent,
+): Promise<{ groups: Array<{ id: string; jid: string }>; reaped: number }> {
+  const salt = await saltOfAccount(accountId);
+  return withAccount(
+    accountId,
     async (tx) => {
-      const presentes = new Set<string>();
+      const present = new Set<string>();
       const out: Array<{ id: string; jid: string }> = [];
-      const agora = new Date();
-      for (const g of grupos) {
-        const grupo = await tx.grupo.upsert({
-          where: { contaId_jid: { contaId, jid: g.jid } },
+      const now = new Date();
+      for (const g of groups) {
+        const group = await tx.group.upsert({
+          where: { accountId_jid: { accountId, jid: g.jid } },
           // UPDATE NÃO toca membership: preserva curado/cheio/inelegivel já
           // definidos (a promoção saiu/descoberto→ativo é condicional abaixo).
           // CREATE nasce 'ativo'. (audit #1: não rebaixar a curadoria do usuário.)
           update: {
             subject: g.subject,
-            ...(g.membros != null && g.membros > 0
-              ? { membrosCount: g.membros, membrosCountLidoEm: agora }
+            ...(g.members != null && g.members > 0
+              ? { membersCount: g.members, membersCountReadAt: now }
               : {}),
           },
           create: {
-            contaId,
+            accountId,
             jid: g.jid,
             subject: g.subject,
             membership: "ativo",
-            ...(g.membros != null && g.membros > 0
-              ? { membrosCount: g.membros, membrosCountLidoEm: agora }
+            ...(g.members != null && g.members > 0
+              ? { membersCount: g.members, membersCountReadAt: now }
               : {}),
           },
         });
         // Reentrou no grupo (ou recém-descoberto) → promove a 'ativo'; NUNCA
         // rebaixa curado/cheio/inelegivel.
-        if (grupo.membership === "descoberto" || grupo.membership === "saiu") {
-          await tx.grupo.update({
-            where: { id: grupo.id },
+        if (group.membership === "descoberto" || group.membership === "saiu") {
+          await tx.group.update({
+            where: { id: group.id },
             data: { membership: "ativo" },
           });
         }
-        await tx.chipGrupo.upsert({
-          where: { chipId_grupoId: { chipId, grupoId: grupo.id } },
-          update: { participa: true },
-          create: { chipId, grupoId: grupo.id, contaId, participa: true },
+        await tx.chipGroup.upsert({
+          where: { chipId_groupId: { chipId, groupId: group.id } },
+          update: { participates: true },
+          create: { chipId, groupId: group.id, accountId, participates: true },
         });
-        presentes.add(g.jid);
-        out.push({ id: grupo.id, jid: g.jid });
+        present.add(g.jid);
+        out.push({ id: group.id, jid: g.jid });
 
         // ── DIFF DE MEMBROS (join/left por diferença de conjuntos) ──
         // Só com lista REAL de participantes (um fetch sem lista NÃO zera o
         // conjunto). atual = hashes do snapshot; existente = grupo_membro.
         // Cold-start (existente vazio) = baseline: semeia SEM gerar join.
-        const lista = g.participantes;
-        if (salt && Array.isArray(lista) && lista.length > 0) {
-          const atual = new Set(lista.map((p) => hashPseudonimo(salt, p)));
-          const rows = await tx.grupoMembro.findMany({
-            where: { grupoId: grupo.id },
+        const list = g.participants;
+        if (salt && Array.isArray(list) && list.length > 0) {
+          const current = new Set(list.map((p) => hashPseudonym(salt, p)));
+          const rows = await tx.groupMember.findMany({
+            where: { groupId: group.id },
             select: { userHash: true },
           });
-          const existente = new Set(rows.map((r) => r.userHash));
-          const coldStart = existente.size === 0;
-          const entraram = [...atual].filter((h) => !existente.has(h));
-          const sairam = [...existente].filter((h) => !atual.has(h));
-          if (!coldStart && entraram.length > 0) {
-            await tx.membroEvento.createMany({
-              data: entraram.map((h) => ({
-                contaId, grupoId: grupo.id, userHash: h, acao: "entrou" as const, ts: agora,
+          const existing = new Set(rows.map((r) => r.userHash));
+          const coldStart = existing.size === 0;
+          const joined = [...current].filter((h) => !existing.has(h));
+          const left = [...existing].filter((h) => !current.has(h));
+          if (!coldStart && joined.length > 0) {
+            await tx.memberEvent.createMany({
+              data: joined.map((h) => ({
+                accountId, groupId: group.id, userHash: h, action: "entrou" as const, ts: now,
               })),
             });
           }
-          if (!coldStart && sairam.length > 0) {
-            await tx.membroEvento.createMany({
-              data: sairam.map((h) => ({
-                contaId, grupoId: grupo.id, userHash: h, acao: "saiu" as const, ts: agora,
+          if (!coldStart && left.length > 0) {
+            await tx.memberEvent.createMany({
+              data: left.map((h) => ({
+                accountId, groupId: group.id, userHash: h, action: "saiu" as const, ts: now,
               })),
             });
           }
-          if (entraram.length > 0) {
-            await tx.grupoMembro.createMany({
-              data: entraram.map((h) => ({ contaId, grupoId: grupo.id, userHash: h })),
+          if (joined.length > 0) {
+            await tx.groupMember.createMany({
+              data: joined.map((h) => ({ accountId, groupId: group.id, userHash: h })),
               skipDuplicates: true,
             });
           }
-          if (sairam.length > 0) {
-            await tx.grupoMembro.deleteMany({
-              where: { grupoId: grupo.id, userHash: { in: sairam } },
+          if (left.length > 0) {
+            await tx.groupMember.deleteMany({
+              where: { groupId: group.id, userHash: { in: left } },
             });
           }
           // membros_count = COUNT(grupo_membro) — fonte ÚNICA (a UNIÃO real entre
           // chips, não a visão de 1 chip via atual.size). Mesma fonte do push →
           // os dois escritores convergem (audit #1/#2).
-          const total = await tx.grupoMembro.count({ where: { grupoId: grupo.id } });
-          await tx.grupo.update({
-            where: { id: grupo.id },
-            data: { membrosCount: total, membrosCountLidoEm: agora },
+          const total = await tx.groupMember.count({ where: { groupId: group.id } });
+          await tx.group.update({
+            where: { id: group.id },
+            data: { membersCount: total, membersCountReadAt: now },
           });
         }
       }
       let reaped = 0;
-      if (presentes.size > 0) {
-        const ausentes = await tx.chipGrupo.findMany({
+      if (present.size > 0) {
+        const absent = await tx.chipGroup.findMany({
           where: {
             chipId,
-            participa: true,
-            grupo: { contaId, jid: { notIn: [...presentes] } },
+            participates: true,
+            group: { accountId, jid: { notIn: [...present] } },
           },
-          select: { grupoId: true },
+          select: { groupId: true },
         });
-        for (const cg of ausentes) {
-          await tx.chipGrupo.update({
-            where: { chipId_grupoId: { chipId, grupoId: cg.grupoId } },
-            data: { participa: false },
+        for (const cg of absent) {
+          await tx.chipGroup.update({
+            where: { chipId_groupId: { chipId, groupId: cg.groupId } },
+            data: { participates: false },
           });
-          const aindaCoberto = await tx.chipGrupo.count({
-            where: { grupoId: cg.grupoId, participa: true },
+          const stillCovered = await tx.chipGroup.count({
+            where: { groupId: cg.groupId, participates: true },
           });
-          if (aindaCoberto === 0) {
-            await tx.grupo.update({
-              where: { id: cg.grupoId },
+          if (stillCovered === 0) {
+            await tx.group.update({
+              where: { id: cg.groupId },
               data: { membership: "saiu" },
             });
           }
           reaped += 1;
         }
       }
-      return { grupos: out, reaped };
+      return { groups: out, reaped };
     },
     prisma,
     { timeout: 60_000, maxWait: 5_000 }, // reconcile grande não pode estourar 5s
@@ -580,49 +580,49 @@ async function reconciliarMembershipDb(
 // reconcilia (com reaper). Awaitable, devolve resumo, recalcula a atribuição no
 // fim para o roteador refletir grupos novos/reapados. No-op se a orquestração
 // não roda NESTE processo (deploy split).
-export async function ressincronizarGruposDaConta(
-  contaId: string,
-): Promise<{ chips: number; grupos: number; reaped: number }> {
-  const rt = runtimeControlesDaConta(contaId);
-  if (!rt) return { chips: 0, grupos: 0, reaped: 0 };
+export async function resyncAccountGroups(
+  accountId: string,
+): Promise<{ chips: number; groups: number; reaped: number }> {
+  const rt = controlsRuntimeForAccount(accountId);
+  if (!rt) return { chips: 0, groups: 0, reaped: 0 };
   let chips = 0;
-  let grupos = 0;
+  let groups = 0;
   let reaped = 0;
   // Delega ao runner VIVO de cada chip: ele faz fetch + reconcilia + atualiza o
   // próprio estado (raias + jidCache), não só o banco (audit #5/#6). Chip sem
   // socket vivo / fetch que falha → ressincronizarChip rejeita/null → pula (NÃO
   // reapa por engano). `grupos` soma por chip (cosmético no toast).
-  for (const chipId of rt.todosOsChips()) {
-    const r = await rt.ressincronizarChip(chipId).catch(() => null);
+  for (const chipId of rt.allChips()) {
+    const r = await rt.resyncChip(chipId).catch(() => null);
     if (!r) continue;
     chips += 1;
-    grupos += r.grupos;
+    groups += r.groups;
     reaped += r.reaped;
   }
-  return { chips, grupos, reaped };
+  return { chips, groups, reaped };
 }
 
-export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> {
-  const { contaId, chipId, fusoConta, keys, sinal, fila } = opts;
-  const pub = opts.publicador ?? PUBLICADOR_NOOP;
-  const despachoStore = new DespachoStore({ db: prisma });
-  const atribuidor = new Atribuidor({ db: prisma });
+export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
+  const { accountId, chipId, accountTz, keys, signal, queue } = opts;
+  const pub = opts.publisher ?? PUBLISHER_NOOP;
+  const dispatchStore = new DispatchStore({ db: prisma });
+  const assigner = new Assigner({ db: prisma });
   // C2 — echo-guard DURÁVEL (chip_outbound_durable): sobrevive a restart, então
   // a msg fromMe deste chip nunca re-vira ingestão. `marcar` é idempotente por
   // PK [chip_id,message_id]; o reenvio determinístico continua no-op.
-  const echoGuard = criarEchoGuard(prismaEchoStore({ db: prisma, contaId }));
+  const echoGuard = createEchoGuard(prismaEchoStore({ db: prisma, accountId }));
 
   // AbortController POR CHIP, encadeado ao sinal raiz: descer o chip
   // (disable/archive/logout) aborta o loop deste runner SEM derrubar os demais.
   // O sinal raiz continua abortando todos (shutdown global).
   const acChip = new AbortController();
-  if (sinal.aborted) acChip.abort();
-  else sinal.addEventListener("abort", () => acChip.abort(), { once: true });
-  const sinalChip = acChip.signal;
+  if (signal.aborted) acChip.abort();
+  else signal.addEventListener("abort", () => acChip.abort(), { once: true });
+  const chipSignal = acChip.signal;
 
   // Estado mutável de raias detidas (epoch p/ heartbeat).
-  let raias: GrupoId[] = [];
-  const epochPorRaia = new Map<string, number>();
+  let lanes: GroupId[] = [];
+  const epochByLane = new Map<string, number>();
 
   // leaseGuard = "posso deter o socket?" — single-owner do socket + raia. Verdade:
   //  - SEM raias atribuídas ainda (raias.length===0): aguardando atribuição/discovery
@@ -630,11 +630,11 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   //  - COM raias atribuídas: só detém o socket se detém o lease de ≥1 raia
   //    (epochPorRaia populado a cada reserva via onRaiasDetidas). Sem lease real,
   //    NÃO abre (anti split-brain). // antes epochPorRaia ficava SEMPRE vazio.
-  const leaseGuard = async (): Promise<boolean> => raias.length === 0 || epochPorRaia.size > 0;
+  const leaseGuard = async (): Promise<boolean> => lanes.length === 0 || epochByLane.size > 0;
 
   // REAL-ONLY: o transporte é SEMPRE o Baileys real (sem toggle, sem fake).
-  const transport = criarTransporte({
-    authStore: criarAuthStore(chipId, keys),
+  const transport = createTransport({
+    authStore: createAuthStore(chipId, keys),
     config: { jitter_min_ms: 1000, jitter_max_ms: 5000 },
     leaseGuard,
     // ponte de brand: o transporte usa o ChipId manual de contracts; o domínio/
@@ -646,23 +646,23 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   // RUNTIME (imagem): resolve a thumb do card ANTES do envio e a anexa em
   // content.previa.thumbnailJpeg (memoizado por url/mode/bg p/ o fan-out do
   // mesmo produto). O transporte continua burro (só repassa o Buffer pronto).
-  ligarResolucaoThumbnail(transport, chipId);
+  wireThumbnailResolution(transport, chipId);
 
   // RECIBOS (§3) — onReceipts é per-chip (transporte etiquetado). O recibo NÃO
   // muda estado de sessão, então é ligado AQUI direto no transporte (fora da
   // SessaoChip). persistirRecibos faz upsert idempotente por participante; o
   // callback é best-effort (try/catch) p/ que um recibo nunca derrube o runner.
-  const unsubRecibos = transport.onReceipts((recibos: ReceiptsEvento) => {
+  const unsubReceipts = transport.onReceipts((receipts: ReceiptsEvent) => {
     // Salt lido por-evento (cacheado quando não-vazio) — NÃO congelado no boot,
     // p/ não ficar preso em "" se o salt for provisionado depois (audit #9). Sem
     // salt → não persiste (não pseudonimiza com chave pública), igual membership.
     void (async () => {
-      const salt = await saltDaConta(contaId);
+      const salt = await saltOfAccount(accountId);
       if (!salt) return;
-      await persistirRecibos(
-        { db: prisma, hashUser: (lid) => hashPseudonimo(salt, lid) },
-        contaId,
-        recibos,
+      await persistReceipts(
+        { db: prisma, hashUser: (lid) => hashPseudonym(salt, lid) },
+        accountId,
+        receipts,
       );
     })().catch((e) => console.error(`[${APP_NAME}] recibos chip ${chipId}`, e));
   });
@@ -673,30 +673,30 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   // (dono do socket no grupo de entrada). A campanha-alvo é resolvida pelo
   // grupo de entrada (carregarCampanhaPorGrupoEntrada). Best-effort: um inbound
   // nunca derruba o runner.
-  const unsubInbound = transport.onInbound((e: InboundEvento) => {
+  const unsubInbound = transport.onInbound((e: InboundEvent) => {
     const msg: InboundMsg = {
-      contaId: contaId as ContaId,
-      grupoEntradaJid: e.group_jid as string,
+      accountId: accountId as AccountId,
+      entryGroupJid: e.group_jid as string,
       messageId: e.message_id as string,
       key: e.key,
-      texto: e.text,
+      text: e.text,
       chipId,
     };
     // Resolve as deps por-conta NO MOMENTO do inbound: o shopee carrega as chaves
     // DA CONTA (memoizado, TTL curto) → converterAfiliado gera link real. (C7)
-    void pipelineDepsDaConta(contaId)
+    void pipelineDepsOfAccount(accountId)
       .then((pipelineDeps) =>
         onInbound(
           {
             ...pipelineDeps,
-            carregarCampanhaPorGrupoEntrada: (cid, jid) =>
-              carregarCampanhaPorGrupoEntrada(prisma, cid, jid),
-            ehEco: (cid, mid) => echoGuard.ehNosso(cid as ChipIdContrato, mid as MessageId),
-            aplicarReact: async (m, reacao) => {
+            loadCampaignByEntryGroup: (cid, jid) =>
+              loadCampaignByEntryGroup(prisma, cid, jid),
+            isEcho: (cid, mid) => echoGuard.isOurs(cid as ChipIdContract, mid as MessageId),
+            applyReact: async (m, reaction) => {
               await transport.react(
-                m.grupoEntradaJid as Jid,
+                m.entryGroupJid as Jid,
                 m.messageId as MessageId,
-                EMOJI[reacao],
+                EMOJI[reaction],
                 m.key, // key crua inteira (fromMe+participant exatos p/ a web)
               );
             },
@@ -707,79 +707,79 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       .catch((err) => console.error(`[${APP_NAME}] inbound chip ${chipId}`, err));
   });
 
-  const cadencia = new Cadencia();
+  const cadence = new Cadence();
 
   // telefone capturado no onGroups/onOpen p/ reportar no publicador.
-  const sessao = new SessaoChip({
+  const session = new ChipSession({
     transport,
-    persistirEstado: async (estado, telefone) => {
-      await withConta(
-        contaId,
+    persistState: async (state, phone) => {
+      await withAccount(
+        accountId,
         (tx) =>
           tx.chip.update({
             where: { id: chipId },
-            data: { estadoSessao: estado, ...(telefone ? { telefone } : {}) },
+            data: { sessionState: state, ...(phone ? { phone } : {}) },
           }),
         prisma,
       );
     },
-    reconciliarMembership: async (grupos) => {
+    reconcileMembership: async (groups) => {
       // Reconciliação por DIFERENÇA (upsert presentes + reaper ausentes + carimbo
       // de frescor), a MESMA reusada pelo botão "Atualizar". §refresh-membros.
-      const { grupos: upserted } = await reconciliarMembershipDb(
-        contaId,
+      const { groups: upserted } = await reconcileMembershipDb(
+        accountId,
         chipId,
-        grupos,
+        groups,
       );
       // ponte de brand: jid é Zod-branded; o cache/`send` usam o brand manual de
       // contracts — mesmo string em runtime.
       for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
-      await atribuidor.recalcular(contaId);
-      raias = await atribuidor.raiasDoChip(contaId, chipId);
+      await assigner.recalculate(accountId);
+      lanes = await assigner.chipLanes(accountId, chipId);
     },
-    aplicarMembrosDelta: async (e) => {
+    applyMembersDelta: async (e) => {
       // EVENT-DRIVEN: push de entrar/sair → grava membro_evento (log) + atualiza o
       // conjunto materializado (grupo_membro) + membros_count. Zero query ao
       // WhatsApp. Dedup de pool (1×/evento). A recalibração do absoluto fica por
       // conta do reconcile (connect/Atualizar), não de um pull aqui.
-      const agora = Date.now();
-      const chave = `${e.jid}|${e.autor}|${[...e.participantes].sort().join(",")}|${e.delta}`;
-      if (!deltaInedito(chave, agora)) return;
-      const salt = await saltDaConta(contaId);
-      if (!salt || e.participantes.length === 0) return;
-      const grupo = await withConta(
-        contaId,
+      const now = Date.now();
+      const key = `${e.jid}|${e.author}|${[...e.participants].sort().join(",")}|${e.delta}`;
+      if (!deltaUnseen(key, now)) return;
+      const salt = await saltOfAccount(accountId);
+      if (!salt || e.participants.length === 0) return;
+      const group = await withAccount(
+        accountId,
         (tx) =>
-          tx.grupo.findUnique({
-            where: { contaId_jid: { contaId, jid: e.jid } },
+          tx.group.findUnique({
+            where: { accountId_jid: { accountId, jid: e.jid } },
             select: { id: true },
           }),
         prisma,
       );
-      if (!grupo) return; // grupo ainda não descoberto
-      const grupoId = grupo.id;
-      const hashes = e.participantes.map((p) => hashPseudonimo(salt, p));
-      const acao = e.delta > 0 ? ("entrou" as const) : ("saiu" as const);
+      if (!group) return; // grupo ainda não descoberto
+      const groupId = group.id;
+      const hashes = e.participants.map((p) => hashPseudonym(salt, p));
+      const action = e.delta > 0 ? ("entrou" as const) : ("saiu" as const);
       const ts = new Date();
-      await withConta(
-        contaId,
+      await withAccount(
+        accountId,
         async (tx) => {
-          await tx.membroEvento.createMany({
-            data: hashes.map((h) => ({ contaId, grupoId, userHash: h, acao, ts })),
+          await tx.memberEvent.createMany({
+            data: hashes.map((h) => ({ accountId, groupId, userHash: h, action, ts })),
           });
           // change = nº REAL de linhas mudadas em grupo_membro (não o tamanho do
           // payload: createMany skipDuplicates pode inserir menos; deleteMany pode
           // achar 0). É o delta verdadeiro do conjunto.
           let change: number;
-          if (acao === "entrou") {
-            const r = await tx.grupoMembro.createMany({
-              data: hashes.map((h) => ({ contaId, grupoId, userHash: h })),
+          if (action === "entrou") {
+            const r = await tx.groupMember.createMany({
+              data: hashes.map((h) => ({ accountId, groupId, userHash: h })),
               skipDuplicates: true,
             });
             change = r.count;
           } else {
-            const r = await tx.grupoMembro.deleteMany({
-              where: { grupoId, userHash: { in: hashes } },
+            const r = await tx.groupMember.deleteMany({
+              where: { groupId, userHash: { in: hashes } },
             });
             change = -r.count;
           }
@@ -788,9 +788,9 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
           // valor real (audit #5/#14). Ancorado em COUNT pelo reconcile, ambos
           // convergem. Como change ≤ linhas existentes, nunca fica negativo.
           if (change !== 0) {
-            await tx.grupo.update({
-              where: { id: grupoId },
-              data: { membrosCount: { increment: change } },
+            await tx.group.update({
+              where: { id: groupId },
+              data: { membersCount: { increment: change } },
             });
           }
         },
@@ -798,55 +798,55 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       );
     },
     // Callbacks → publicador (antes só console.log). A máquina de estados não muda.
-    publicarQr: (qr) => pub.sessao(chipId, "qr", { qr }),
-    descartarCredencial: async () => {
+    publishQr: (qr) => pub.session(chipId, "qr", { qr }),
+    discardCredential: async () => {
       await prisma.chipAuth.deleteMany({ where: { chipId } });
-      pub.sessao(chipId, "logged_out", {});
+      pub.session(chipId, "logged_out", {});
     },
-    notificar: (tipo) => {
-      if (tipo === "chip_estacionado") pub.sessao(chipId, "estacionado", {});
+    notify: (type) => {
+      if (type === "chip_estacionado") pub.session(chipId, "estacionado", {});
     },
-    acordarConsumo: () => {
+    wakeConsumption: () => {
       // onOpen → sessão aberta: o loop de consumo respeita sessaoAberta(). Publica
       // "open" SÍNCRONO (a UI sai do QR já, sem esperar query) e o saldo inicial
       // logo em seguida (async, best-effort).
-      pub.sessao(chipId, "open", {});
-      void publicarSaldoAtual();
+      pub.session(chipId, "open", {});
+      void publishCurrentBalance();
     },
   });
 
   // JID por grupo — preenchido pelo discovery (reconciliarMembership); fallback.
   const jidCache = new Map<string, Jid>();
-  const jidDoGrupo = (grupo: GrupoId): Jid => jidCache.get(grupo) ?? (`${grupo}@g.us` as Jid);
+  const groupJid = (group: GroupId): Jid => jidCache.get(group) ?? (`${group}@g.us` as Jid);
 
   // Limite efetivo + saldo do dia.
   const chipRow = await prisma.chip.findUnique({ where: { id: chipId } });
-  const janela = (await prisma.conta.findUnique({ where: { id: contaId } }))?.janelaAtivaChips as
-    | { hora_ini: number; hora_fim: number }
+  const window = (await prisma.account.findUnique({ where: { id: accountId } }))?.chipsActiveWindow as
+    | { hour_start: number; hour_end: number }
     | undefined;
-  const janelaHoras = janelaHorasDaConta(janela);
-  const limiteEfetivo = chipRow?.limiteEfetivoHoje ?? 200;
-  cadencia.configurar(chipId, cadenciaConfigDeChip(chipRow, janelaHoras, limiteEfetivo));
-  const dia = () => diaNoFuso(new Date(), fusoConta);
-  const diaStr = (): string => dia().toISOString().slice(0, 10);
-  await garantirSaldoDia({ db: prisma }, contaId, chipId, dia(), limiteEfetivo);
+  const windowHours = windowHoursOfAccount(window);
+  const effectiveLimit = chipRow?.effectiveLimitToday ?? 200;
+  cadence.configure(chipId, cadenceConfigOfChip(chipRow, windowHours, effectiveLimit));
+  const day = () => dayInTz(new Date(), accountTz);
+  const dayStr = (): string => day().toISOString().slice(0, 10);
+  await ensureDayBalance({ db: prisma }, accountId, chipId, day(), effectiveLimit);
 
-  const publicarSaldoAtual = async (): Promise<number> => {
-    const r = await saldoRestante({ db: prisma }, contaId, chipId, dia());
-    pub.saldo(chipId, r, diaStr());
+  const publishCurrentBalance = async (): Promise<number> => {
+    const r = await remainingBalance({ db: prisma }, accountId, chipId, day());
+    pub.balance(chipId, r, dayStr());
     return r;
   };
 
-  const heartbeat = new HeartbeatRaia({
-    fila,
-    contaId,
+  const heartbeat = new LaneHeartbeat({
+    queue,
+    accountId,
     chipId,
-    leaseRaiaTtlMs: LEASE_RAIA_TTL_MS,
-    raiasDetidas: () =>
-      [...epochPorRaia.entries()].map(([grupo, epoch]) => ({ grupo: grupo as GrupoId, epoch })),
-    aoPerderRaia: (grupo) => {
-      epochPorRaia.delete(grupo);
-      raias = raias.filter((g) => g !== grupo);
+    laneLeaseTtlMs: LANE_LEASE_TTL_MS,
+    heldLanes: () =>
+      [...epochByLane.entries()].map(([group, epoch]) => ({ group: group as GroupId, epoch })),
+    onLoseLane: (group) => {
+      epochByLane.delete(group);
+      lanes = lanes.filter((g) => g !== group);
     },
   });
 
@@ -855,109 +855,109 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   // (em voo). `transportePorChip` resolve o número que DESPACHOU (via registry do
   // supervisor — pode não ser este chip); `jidDoGrupo` lê o jid do grupo do
   // banco. Idempotente: sem item pendente → no-op.
-  const reverterDeps: ReverterDeps = {
+  const revertDeps: RevertDeps = {
     db: prisma,
-    fila: { cancelar: (cid, alvo) => fila.cancelar(cid as ContaId, alvo) },
-    transportePorChip: (cid) => opts.transportePorChip?.(cid) ?? null,
-    jidDoGrupo: async (grupoId) => {
-      const g = await prisma.grupo.findUnique({
-        where: { id: grupoId },
+    queue: { cancel: (cid, target) => queue.cancel(cid as AccountId, target) },
+    transportByChip: (cid) => opts.transportByChip?.(cid) ?? null,
+    groupJid: async (groupId) => {
+      const g = await prisma.group.findUnique({
+        where: { id: groupId },
         select: { jid: true },
       });
       return g?.jid ?? null;
     },
-    notif: criarNotifPort(contaId),
+    notif: createNotifPort(accountId),
   };
 
   const runner = new ChipRunner({
-    chip: { id: chipId, contaId, jidDoGrupo },
-    fila,
+    chip: { id: chipId, accountId, groupJid },
+    queue,
     transport,
-    despachoStore,
-    cadencia,
-    raias: () => raias,
-    sessaoAberta: () => sessao.operavel(),
-    saldoRestante: () => saldoRestante({ db: prisma }, contaId, chipId, dia()),
-    dia,
+    dispatchStore,
+    cadence,
+    lanes: () => lanes,
+    sessionOpen: () => session.operable(),
+    remainingBalance: () => remainingBalance({ db: prisma }, accountId, chipId, day()),
+    day,
     leaseTtlMs: LEASE_TTL_MS,
-    leaseRaiaTtlMs: LEASE_RAIA_TTL_MS,
+    laneLeaseTtlMs: LANE_LEASE_TTL_MS,
     // Pós-ack: publica saldo ao vivo na borda (best-effort).
-    onEnvioOk: () => void publicarSaldoAtual(),
+    onSendOk: () => void publishCurrentBalance(),
     // Pós-ack: dispara revogar-ao-confirmar (C12). Best-effort/idempotente.
-    aoConfirmarAck: (idPedido) =>
-      void revogarAoConfirmar(reverterDeps, contaId, idPedido as string).catch((e) =>
-        console.error(`[${APP_NAME}] revogar-ao-confirmar ${idPedido}`, e),
+    onAckConfirmed: (jobId) =>
+      void revokeOnConfirm(revertDeps, accountId, jobId as string).catch((e) =>
+        console.error(`[${APP_NAME}] revogar-ao-confirmar ${jobId}`, e),
       ),
     // NotParticipant no envio = prova que o chip saiu do grupo → participa=false
     // (e membership=saiu se nenhum chip restante cobre). Auto-cura sem pull.
-    aoNaoParticipante: (_cid, grupoId) =>
-      void withConta(
-        contaId,
+    onNotParticipant: (_cid, groupId) =>
+      void withAccount(
+        accountId,
         async (tx) => {
-          await tx.chipGrupo.updateMany({
-            where: { chipId, grupoId: grupoId as string },
-            data: { participa: false },
+          await tx.chipGroup.updateMany({
+            where: { chipId, groupId: groupId as string },
+            data: { participates: false },
           });
-          const aindaCoberto = await tx.chipGrupo.count({
-            where: { grupoId: grupoId as string, participa: true },
+          const stillCovered = await tx.chipGroup.count({
+            where: { groupId: groupId as string, participates: true },
           });
-          if (aindaCoberto === 0) {
-            await tx.grupo.update({
-              where: { id: grupoId as string },
+          if (stillCovered === 0) {
+            await tx.group.update({
+              where: { id: groupId as string },
               data: { membership: "saiu" },
             });
           }
         },
         prisma,
-      ).catch((e) => console.error(`[${APP_NAME}] nao-participante ${grupoId}`, e)),
+      ).catch((e) => console.error(`[${APP_NAME}] nao-participante ${groupId}`, e)),
     // Pós-reserva: aprende as raias detidas (epoch) p/ o heartbeat renovar o
     // lease com o epoch exato e p/ o leaseGuard refletir posse REAL. Reconcilia
     // o Map ao conjunto detido AGORA (some raias que o owner não detém mais).
-    onRaiasDetidas: (detidas) => {
-      epochPorRaia.clear();
-      for (const { grupo, epoch } of detidas) epochPorRaia.set(grupo, epoch);
+    onHeldLanes: (held) => {
+      epochByLane.clear();
+      for (const { group, epoch } of held) epochByLane.set(group, epoch);
     },
   });
 
-  await sessao.iniciar();
-  heartbeat.iniciar();
-  void runner.run(sinalChip);
+  await session.start();
+  heartbeat.start();
+  void runner.run(chipSignal);
 
   return {
     runner,
-    sessao,
+    session,
     heartbeat,
     transport,
     // A7 — recomputa o piso de cadência ao vivo (passo de rampa / reset diário).
-    reconfigurarCadencia: (cfg) => cadencia.configurar(chipId, cfg),
+    reconfigureCadence: (cfg) => cadence.configure(chipId, cfg),
     // Botão "Atualizar": fetch + reconcilia + ATUALIZA o estado vivo do runner.
     // Mesma sequência do callback de discovery (reconciliarMembership), por isso
     // o jidCache e as `raias` ficam consistentes (audit #5/#6).
-    ressincronizarMembership: async () => {
-      const snap = await transport.lerGruposParticipando();
-      const { grupos: upserted, reaped } = await reconciliarMembershipDb(
-        contaId,
+    resyncMembership: async () => {
+      const snap = await transport.readParticipatingGroups();
+      const { groups: upserted, reaped } = await reconcileMembershipDb(
+        accountId,
         chipId,
         snap,
       );
       for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
-      await atribuidor.recalcular(contaId);
-      raias = await atribuidor.raiasDoChip(contaId, chipId);
-      return { grupos: upserted.length, reaped };
+      await assigner.recalculate(accountId);
+      lanes = await assigner.chipLanes(accountId, chipId);
+      return { groups: upserted.length, reaped };
     },
-    parar: async () => {
+    stop: async () => {
       // Descer o chip: ABORTA o loop deste runner (cessa consumo), para o
       // heartbeat, e DESTRÓI o socket (sessao.perdeuLease → transport.destroy +
       // estado desconectado) honrando o single-owner/anti split-brain. Sem o
       // abort+destroy o runner zumbi continuaria despachando por um chip
       // desabilitado e o socket Baileys ficaria pendurado.
       acChip.abort();
-      heartbeat.parar();
-      sessao.parar();
-      unsubRecibos();
+      heartbeat.stop();
+      session.stop();
+      unsubReceipts();
       unsubInbound();
       try {
-        await sessao.perdeuLease();
+        await session.lostLease();
       } catch (e) {
         console.error(`[${APP_NAME}] parar chip ${chipId}`, e);
       }
@@ -968,33 +968,33 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
 // ───────────────────────────────────────────────────────────────────────────
 // Reaper singleton por conta — loop dirigido por relógio.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarReaper(opts: {
-  contaId: string;
-  fusoConta: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-  fila: Fila;
-}): { parar: () => void } {
+export function startReaper(opts: {
+  accountId: string;
+  accountTz: string;
+  intervalMs: number;
+  signal: AbortSignal;
+  queue: Queue;
+}): { stop: () => void } {
   // Porta de notificações injetada: o varredor de cobertura do reaper emite
   // `grupo_descoberto` (e o ramo pós-envio emite `despacho_incerto`).
   const reaper = new Reaper({
     db: prisma,
-    fila: opts.fila,
-    fusoConta: opts.fusoConta,
-    notif: criarNotifPort(opts.contaId),
+    queue: opts.queue,
+    accountTz: opts.accountTz,
+    notif: createNotifPort(opts.accountId),
   });
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
-        await reaper.tick(opts.contaId);
+        await reaper.tick(opts.accountId);
       } catch (e) {
         console.error(`[${APP_NAME}] reaper`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1003,24 +1003,24 @@ export function iniciarReaper(opts: {
 // por rate_key); aqui só a AGENDA (loop por relógio, latência baixa p/ destravar
 // o envio). Best-effort por tick; honra o AbortSignal raiz.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarGating(opts: {
-  contaId: string;
-  fila: Fila;
-  intervaloMs: number;
-  sinal: AbortSignal;
-}): { parar: () => void } {
+export function startGating(opts: {
+  accountId: string;
+  queue: Queue;
+  intervalMs: number;
+  signal: AbortSignal;
+}): { stop: () => void } {
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
-        await opts.fila.tickGating(opts.contaId as ContaId);
+        await opts.queue.tickGating(opts.accountId as AccountId);
       } catch (e) {
         console.error(`[${APP_NAME}] gating`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1030,79 +1030,79 @@ export function iniciarGating(opts: {
 // LÓGICA de reconciliação é pura/idempotente (@divulga/domain); aqui só a AGENDA
 // + a puxada paginada. Janela móvel ≤90d (7d cobre last-click). Best-effort.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarSchedulerComissao(opts: {
-  contaId: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-}): { parar: () => void } {
+export function startCommissionScheduler(opts: {
+  accountId: string;
+  intervalMs: number;
+  signal: AbortSignal;
+}): { stop: () => void } {
   const tick = async (): Promise<void> => {
-    const cc = await chavesContaDecifradas(opts.contaId);
-    if (!cc || cc.estado !== "ativa") return; // sem chaves ativas → sem relatório.
+    const cc = await decryptedAccountKeys(opts.accountId);
+    if (!cc || cc.state !== "ativa") return; // sem chaves ativas → sem relatório.
 
-    const shopee = criarShopeeDoEnv({ chavesConta: cc.chaves, estadoChavesConta: "ativa" });
-    if (!shopee.conta) return; // fachada só-central (defensivo).
+    const shopee = createShopeeFromEnv({ accountKeys: cc.keys, accountKeysState: "ativa" });
+    if (!shopee.account) return; // fachada só-central (defensivo).
 
-    const ate = new Date();
-    const desde = new Date(ate.getTime() - 7 * 86_400_000); // janela móvel 7d (≤90d).
+    const until = new Date();
+    const since = new Date(until.getTime() - 7 * 86_400_000); // janela móvel 7d (≤90d).
 
     // subId1 → campanha_id interno (mapa inverso append-only). A reconciliação
     // resolve o grupo (subId2) via subid_mapa por dentro.
-    const resolverCampanha = async (subId1: string): Promise<string> =>
-      (await lerSubidCampanhaMapa(opts.contaId, subId1)) ?? subId1;
+    const resolveCampaign = async (subId1: string): Promise<string> =>
+      (await readSubidCampaignMap(opts.accountId, subId1)) ?? subId1;
 
     // Puxa ao-vivo e validado. O validado avança o estado ao_vivo→validada e
     // alimenta o balde "fora da plataforma" (total validado vs. atribuído).
     // NB: o validatedReport NÃO tem janela de tempo — ele VARRE TODO o conjunto
     // validado (desde/ate são ignorados nesse modo); a reconciliação é idempotente
     // por conversionId, então re-varrer é seguro.
-    for (const modo of ["ao_vivo", "validado"] as const) {
-      const conversions = await shopee.conta.puxarRelatorioComissao({ desde, ate, modo });
+    for (const mode of ["ao_vivo", "validado"] as const) {
+      const conversions = await shopee.account.pullCommissionReport({ since, until, mode });
 
       // Pré-resolve o mapa subId1→campanha p/ as conversions desta puxada (o
       // resolver da reconciliação é SÍNCRONO; pré-carrega assíncrono aqui).
-      const mapa = new Map<string, string>();
+      const map = new Map<string, string>();
       for (const c of conversions) {
         const sub1 = c.utmContent.split("-")[0]?.trim();
-        if (sub1 && !mapa.has(sub1)) mapa.set(sub1, await resolverCampanha(sub1));
+        if (sub1 && !map.has(sub1)) map.set(sub1, await resolveCampaign(sub1));
       }
 
-      await reconciliarComissao(
-        opts.contaId,
-        { desde, ate, conversions },
+      await reconcileCommission(
+        opts.accountId,
+        { since, until, conversions },
         {
-          campanhaIdResolver: (subId1) => mapa.get(subId1) ?? subId1,
-          onAnomalia: (i) =>
+          campaignIdResolver: (subId1) => map.get(subId1) ?? subId1,
+          onAnomaly: (i) =>
             console.warn(`[${APP_NAME}] comissão anomalia atribuição`, i),
         },
       );
 
       // Balde fora-da-plataforma: total do validatedReport vs. atribuído.
-      if (modo === "validado") {
-        const totalValidado = conversions.reduce(
-          (acc, c) => acc + (c.receitaValidada ?? 0),
+      if (mode === "validado") {
+        const totalValidated = conversions.reduce(
+          (acc, c) => acc + (c.validatedRevenue ?? 0),
           0,
         );
-        await registrarComissaoForaPlataforma(
-          opts.contaId,
-          { desde, ate },
-          totalValidado,
+        await registerOffPlatformCommission(
+          opts.accountId,
+          { since, until },
+          totalValidated,
         );
       }
     }
   };
 
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
         await tick();
       } catch (e) {
         console.error(`[${APP_NAME}] scheduler-comissao`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1112,79 +1112,79 @@ export function iniciarSchedulerComissao(opts: {
 // e invalida o cache do ShopeeClient da conta. Best-effort; transitório (null)
 // não rebaixa. (integracao-shopee §Ciclo de vida "ao conectar E periodicamente".)
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarHealthCheckShopee(opts: {
-  contaId: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-}): { parar: () => void } {
-  const notif = criarNotifPort(opts.contaId);
+export function startShopeeHealthCheck(opts: {
+  accountId: string;
+  intervalMs: number;
+  signal: AbortSignal;
+}): { stop: () => void } {
+  const notif = createNotifPort(opts.accountId);
 
   const tick = async (): Promise<void> => {
-    const chaves = await prisma.chaveShopeeConta.findMany({
-      where: { contaId: opts.contaId },
+    const keys = await prisma.accountShopeeKey.findMany({
+      where: { accountId: opts.accountId },
     });
-    for (const chave of chaves) {
+    for (const key of keys) {
       // Sonda só faz sentido p/ chaves que podem virar ativas (ativa/sem_acesso).
-      if (chave.estado === "revogada") continue;
+      if (key.state === "revogada") continue;
 
       let appSecret: string;
       try {
-        const blob = JSON.parse(chave.appSecretRef) as EncryptedBlob;
+        const blob = JSON.parse(key.appSecretRef) as EncryptedBlob;
         appSecret = decrypt(blob, keyProviderFromEnv()).toString("utf8");
       } catch (e) {
-        console.error(`[${APP_NAME}] health-check decrypt ${chave.id}`, e);
+        console.error(`[${APP_NAME}] health-check decrypt ${key.id}`, e);
         continue;
       }
 
-      const estadoReal = await sondarChavesConta(
-        { appId: chave.appId, appSecret },
-        transporteFetch(),
+      const realState = await probeAccountKeys(
+        { appId: key.appId, appSecret },
+        transportFetch(),
       );
-      const novoEstado = estadoReal ?? chave.estado; // transitório → mantém.
-      if (novoEstado === chave.estado) {
+      const newState = realState ?? key.state; // transitório → mantém.
+      if (newState === key.state) {
         // só carimba a verificação (sem mudança de estado).
-        await withConta(
-          opts.contaId,
+        await withAccount(
+          opts.accountId,
           (tx) =>
-            tx.chaveShopeeConta.update({
-              where: { id: chave.id },
-              data: { healthCheckEm: new Date() },
+            tx.accountShopeeKey.update({
+              where: { id: key.id },
+              data: { healthCheckAt: new Date() },
             }),
           prisma,
         );
         continue;
       }
 
-      await withConta(
-        opts.contaId,
+      await withAccount(
+        opts.accountId,
         (tx) =>
-          tx.chaveShopeeConta.update({
-            where: { id: chave.id },
-            data: { estado: novoEstado, healthCheckEm: new Date() },
+          tx.accountShopeeKey.update({
+            where: { id: key.id },
+            data: { state: newState, healthCheckAt: new Date() },
           }),
         prisma,
       );
-      invalidarShopeeConta(opts.contaId);
+      invalidateShopeeAccount(opts.accountId);
 
       // ativa → não-ativa EM OPERAÇÃO → pausa + notifica.
-      if (chave.estado === "ativa" && novoEstado !== "ativa") {
-        await notif.emitir({ tipo: "chaves_shopee_falharam", entidadeRef: opts.contaId });
+      if (key.state === "ativa" && newState !== "ativa") {
+        await notif.emit({ type: "chaves_shopee_falharam", entityRef: opts.accountId });
       }
     }
   };
 
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
         await tick();
       } catch (e) {
         console.error(`[${APP_NAME}] health-check-shopee`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1199,10 +1199,10 @@ export function iniciarHealthCheckShopee(opts: {
 // ───────────────────────────────────────────────────────────────────────────
 
 /** type-guard: o transporte vivo também cumpre o port de leitura de grupo? */
-function isLeitorGrupo(t: Transport): t is Transport & LeitorGrupoTransport {
+function isGroupReader(t: Transport): t is Transport & GroupReaderTransport {
   return (
-    typeof (t as Partial<LeitorGrupoTransport>).lerCodigoConvite === "function" &&
-    typeof (t as Partial<LeitorGrupoTransport>).lerMetadataGrupo === "function"
+    typeof (t as Partial<GroupReaderTransport>).readInviteCode === "function" &&
+    typeof (t as Partial<GroupReaderTransport>).readGroupMetadata === "function"
   );
 }
 
@@ -1212,44 +1212,44 @@ function isLeitorGrupo(t: Transport): t is Transport & LeitorGrupoTransport {
  * `participa` e descobre o admin pela própria leitura (souAdmin) — gravando o
  * flag p/ os próximos ticks. Devolve null se nenhum chip vivo for admin.
  */
-async function resolverLeitorAdmin(
-  contaId: string,
-  grupoId: string,
+async function resolveAdminReader(
+  accountId: string,
+  groupId: string,
   jid: string,
-  registry: RegistryChips,
-): Promise<(Transport & LeitorGrupoTransport) | null> {
+  registry: ChipsRegistry,
+): Promise<(Transport & GroupReaderTransport) | null> {
   // 1ª escolha: chips já conhecidos como admin (rápido, sem leitura extra).
-  const admins = await prisma.chipGrupo.findMany({
-    where: { grupoId, isAdmin: true, podeEnviar: true },
+  const admins = await prisma.chipGroup.findMany({
+    where: { groupId, isAdmin: true, canSend: true },
     select: { chipId: true },
   });
   for (const { chipId } of admins) {
-    const t = registry.transporteDe(chipId);
-    if (t && isLeitorGrupo(t)) return t;
+    const t = registry.transportOf(chipId);
+    if (t && isGroupReader(t)) return t;
   }
 
   // Bootstrap: ninguém marcado admin (ou os marcados estão mortos). Sonda os chips
   // que participam, testando souAdmin via groupMetadata; grava o flag ao achar.
-  const candidatos = await prisma.chipGrupo.findMany({
-    where: { grupoId, participa: true, podeEnviar: true },
+  const candidates = await prisma.chipGroup.findMany({
+    where: { groupId, participates: true, canSend: true },
     select: { chipId: true },
   });
-  for (const { chipId } of candidatos) {
-    const t = registry.transporteDe(chipId);
-    if (!t || !isLeitorGrupo(t)) continue;
+  for (const { chipId } of candidates) {
+    const t = registry.transportOf(chipId);
+    if (!t || !isGroupReader(t)) continue;
     try {
-      const md = await t.lerMetadataGrupo(jid as Jid);
+      const md = await t.readGroupMetadata(jid as Jid);
       // Persiste o que a leitura revelou (admin/não-admin) p/ os próximos ticks.
-      await withConta(
-        contaId,
+      await withAccount(
+        accountId,
         (tx) =>
-          tx.chipGrupo.update({
-            where: { chipId_grupoId: { chipId, grupoId } },
-            data: { isAdmin: md.souAdmin },
+          tx.chipGroup.update({
+            where: { chipId_groupId: { chipId, groupId } },
+            data: { isAdmin: md.amAdmin },
           }),
         prisma,
       );
-      if (md.souAdmin) return t;
+      if (md.amAdmin) return t;
     } catch {
       // chip caiu / leitura falhou → tenta o próximo candidato.
     }
@@ -1262,116 +1262,116 @@ async function resolverLeitorAdmin(
  * casa o `Roteador.reconciliarEspaco` (e o caminho de leitura ao vivo) ao admin
  * resolvido. Usado SÓ no worker — o redirector usa um leitor cache-only.
  */
-function criarLeitorConvite(
-  contaId: string,
-  registry: RegistryChips,
-): LeitorConviteTransporte {
-  const jidDoGrupo = (grupoId: string): Promise<string> =>
-    prisma.grupo
-      .findUniqueOrThrow({ where: { id: grupoId }, select: { jid: true } })
+function createInviteReader(
+  accountId: string,
+  registry: ChipsRegistry,
+): InviteTransportReader {
+  const groupJid = (groupId: string): Promise<string> =>
+    prisma.group
+      .findUniqueOrThrow({ where: { id: groupId }, select: { jid: true } })
       .then((g) => g.jid);
   return {
-    async lerInviteCode(grupoId) {
-      const jid = await jidDoGrupo(grupoId);
-      const leitor = await resolverLeitorAdmin(contaId, grupoId, jid, registry);
-      if (!leitor) throw new Error("sem chip admin vivo");
-      const md = await leitor.lerMetadataGrupo(jid as Jid);
-      if (!md.souAdmin) throw new Error("chip não-admin");
-      return leitor.lerCodigoConvite(jid as Jid);
+    async readInviteCode(groupId) {
+      const jid = await groupJid(groupId);
+      const reader = await resolveAdminReader(accountId, groupId, jid, registry);
+      if (!reader) throw new Error("sem chip admin vivo");
+      const md = await reader.readGroupMetadata(jid as Jid);
+      if (!md.amAdmin) throw new Error("chip não-admin");
+      return reader.readInviteCode(jid as Jid);
     },
-    async lerContagemMembros(grupoId) {
-      const jid = await jidDoGrupo(grupoId);
-      const leitor = await resolverLeitorAdmin(contaId, grupoId, jid, registry);
-      if (!leitor) throw new Error("sem chip admin vivo");
-      return (await leitor.lerMetadataGrupo(jid as Jid)).membros;
+    async readMemberCount(groupId) {
+      const jid = await groupJid(groupId);
+      const reader = await resolveAdminReader(accountId, groupId, jid, registry);
+      if (!reader) throw new Error("sem chip admin vivo");
+      return (await reader.readGroupMetadata(jid as Jid)).members;
     },
   };
 }
 
-export function iniciarSchedulerInviteCache(opts: {
-  contaId: string;
-  intervaloMs: number;
+export function startInviteCacheScheduler(opts: {
+  accountId: string;
+  intervalMs: number;
   /** TTL do invite code (revalida code). Default 24h. */
   inviteTtlMs?: number;
   /** TTL da contagem de membros (revalida espaço). Default 5min. */
-  membrosTtlMs?: number;
-  sinal: AbortSignal;
-  registryChips: RegistryChips;
-}): { parar: () => void } {
+  membersTtlMs?: number;
+  signal: AbortSignal;
+  chipsRegistry: ChipsRegistry;
+}): { stop: () => void } {
   const inviteTtlMs = opts.inviteTtlMs ?? 24 * 60 * 60 * 1000;
-  const membrosTtlMs = opts.membrosTtlMs ?? 5 * 60 * 1000;
-  const notif = criarNotifPort(opts.contaId);
+  const membersTtlMs = opts.membersTtlMs ?? 5 * 60 * 1000;
+  const notif = createNotifPort(opts.accountId);
   // Um Roteador p/ reusar reconciliarEspaco (idempotente) sobre os links do grupo.
-  const leitor = criarLeitorConvite(opts.contaId, opts.registryChips);
-  const roteador = new Roteador({ db: prisma, transporte: leitor, inviteTtlMs, membrosTtlMs });
+  const reader = createInviteReader(opts.accountId, opts.chipsRegistry);
+  const router = new Router({ db: prisma, transport: reader, inviteTtlMs, membersTtlMs });
 
   const tick = async (): Promise<void> => {
-    const agora = Date.now();
+    const now = Date.now();
     // Universo: só os grupos que ALGUM convite_link referencia (os únicos que o
     // roteador roteia), ativos e ainda membros. Os demais não custam leitura.
-    const grupos = await prisma.grupo.findMany({
+    const groups = await prisma.group.findMany({
       where: {
-        contaId: opts.contaId,
-        estado: "ativo",
+        accountId: opts.accountId,
+        state: "ativo",
         membership: { notIn: ["saiu", "inelegivel"] },
-        conviteLinkGrupos: { some: {} },
+        inviteLinkGroups: { some: {} },
       },
       select: {
         id: true,
         jid: true,
-        membrosCountLidoEm: true,
-        inviteCache: { select: { lidoEm: true, valido: true } },
+        membersCountReadAt: true,
+        inviteCache: { select: { readAt: true, valid: true } },
       },
     });
 
-    for (const g of grupos) {
-      if (opts.sinal.aborted) return;
+    for (const g of groups) {
+      if (opts.signal.aborted) return;
       // Debounce por TTL: cache de invite válido e fresco E contagem fresca → pula.
-      const inviteFresco =
-        g.inviteCache?.valido === true &&
-        g.inviteCache.lidoEm.getTime() >= agora - inviteTtlMs;
-      const membrosFresco =
-        g.membrosCountLidoEm != null &&
-        g.membrosCountLidoEm.getTime() >= agora - membrosTtlMs;
-      if (inviteFresco && membrosFresco) continue;
+      const inviteFresh =
+        g.inviteCache?.valid === true &&
+        g.inviteCache.readAt.getTime() >= now - inviteTtlMs;
+      const membersFresh =
+        g.membersCountReadAt != null &&
+        g.membersCountReadAt.getTime() >= now - membersTtlMs;
+      if (inviteFresh && membersFresh) continue;
 
       try {
-        const adm = await resolverLeitorAdmin(opts.contaId, g.id, g.jid, opts.registryChips);
+        const adm = await resolveAdminReader(opts.accountId, g.id, g.jid, opts.chipsRegistry);
         if (!adm) {
           // Sem chip admin vivo → tombstone (inelegível até reaparecer) + notif.
-          await withConta(
-            opts.contaId,
+          await withAccount(
+            opts.accountId,
             (tx) =>
-              tx.grupoInviteCache.upsert({
-                where: { grupoId: g.id },
-                update: { valido: false },
-                create: { grupoId: g.id, inviteCode: "", lidoEm: new Date(), valido: false },
+              tx.groupInviteCache.upsert({
+                where: { groupId: g.id },
+                update: { valid: false },
+                create: { groupId: g.id, inviteCode: "", readAt: new Date(), valid: false },
               }),
             prisma,
           );
-          await notif.emitir({ tipo: "grupo_sem_chip_admin", entidadeRef: g.id });
+          await notif.emit({ type: "grupo_sem_chip_admin", entityRef: g.id });
           continue;
         }
 
-        const md = await adm.lerMetadataGrupo(g.jid as Jid);
-        if (!md.souAdmin) {
+        const md = await adm.readGroupMetadata(g.jid as Jid);
+        if (!md.amAdmin) {
           // O resolvedor já tenta admins; cair aqui = corrida (perdeu admin). Pula.
           continue;
         }
-        const code = await adm.lerCodigoConvite(g.jid as Jid);
+        const code = await adm.readInviteCode(g.jid as Jid);
 
         const ts = new Date();
-        await withConta(
-          opts.contaId,
+        await withAccount(
+          opts.accountId,
           async (tx) => {
-            await tx.grupoInviteCache.upsert({
-              where: { grupoId: g.id },
-              update: { inviteCode: code, lidoEm: ts, valido: true },
-              create: { grupoId: g.id, inviteCode: code, lidoEm: ts, valido: true },
+            await tx.groupInviteCache.upsert({
+              where: { groupId: g.id },
+              update: { inviteCode: code, readAt: ts, valid: true },
+              create: { groupId: g.id, inviteCode: code, readAt: ts, valid: true },
             });
-            await tx.grupo.update({
+            await tx.group.update({
               where: { id: g.id },
-              data: { membrosCount: md.membros, membrosCountLidoEm: ts },
+              data: { membersCount: md.members, membersCountReadAt: ts },
             });
           },
           prisma,
@@ -1379,12 +1379,12 @@ export function iniciarSchedulerInviteCache(opts: {
 
         // Reconcilia o espaço estimado de cada link que serve este grupo (a partir
         // do snapshot fresco de membros). Idempotente; fora do caminho do clique.
-        const links = await prisma.conviteLinkGrupo.findMany({
-          where: { grupoId: g.id },
-          select: { conviteLinkId: true },
+        const links = await prisma.inviteLinkGroup.findMany({
+          where: { groupId: g.id },
+          select: { inviteLinkId: true },
         });
-        for (const { conviteLinkId } of links) {
-          await roteador.reconciliarEspaco(opts.contaId, conviteLinkId);
+        for (const { inviteLinkId } of links) {
+          await router.reconcileSpace(opts.accountId, inviteLinkId);
         }
       } catch (e) {
         // Um grupo quebrado não trava o tick.
@@ -1394,17 +1394,17 @@ export function iniciarSchedulerInviteCache(opts: {
   };
 
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
         await tick();
       } catch (e) {
         console.error(`[${APP_NAME}] scheduler-invite-cache`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1414,68 +1414,68 @@ export function iniciarSchedulerInviteCache(opts: {
 // @divulga/domain); aqui só a AGENDA + persistência. A curva avança no máx. 1×/dia
 // → tick barato (~60s). Best-effort; chip sem rampa ligada é ignorado.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarRampaAquecimento(opts: {
-  contaId: string;
-  fusoConta: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-  registryChips: RegistryChips;
-}): { parar: () => void } {
+export function startWarmupRamp(opts: {
+  accountId: string;
+  accountTz: string;
+  intervalMs: number;
+  signal: AbortSignal;
+  chipsRegistry: ChipsRegistry;
+}): { stop: () => void } {
   const tick = async (): Promise<void> => {
-    const agora = new Date();
-    const dia = diaNoFuso(agora, opts.fusoConta);
-    const janela = (await prisma.conta.findUnique({ where: { id: opts.contaId } }))
-      ?.janelaAtivaChips as { hora_ini: number; hora_fim: number } | undefined;
-    const janelaHoras = janelaHorasDaConta(janela);
+    const now = new Date();
+    const day = dayInTz(now, opts.accountTz);
+    const window = (await prisma.account.findUnique({ where: { id: opts.accountId } }))
+      ?.chipsActiveWindow as { hour_start: number; hour_end: number } | undefined;
+    const windowHours = windowHoursOfAccount(window);
 
     const chips = await prisma.chip.findMany({
-      where: { contaId: opts.contaId, estado: "ativo", aquecimentoLigado: true },
+      where: { accountId: opts.accountId, state: "ativo", warmupOn: true },
     });
     for (const chip of chips) {
-      if (!chip.rampaInicio) continue; // rampa ligada mas sem início → ignora.
-      const dias = diasDecorridos(chip.rampaInicio, agora, opts.fusoConta);
-      const aquecido = dias >= 7;
-      const limiteNovo = aquecido
-        ? chip.limiteDiario
-        : curvaAquecimento(dias, chip.limiteDiario);
+      if (!chip.rampStart) continue; // rampa ligada mas sem início → ignora.
+      const days = daysElapsed(chip.rampStart, now, opts.accountTz);
+      const warmed = days >= 7;
+      const newLimit = warmed
+        ? chip.dailyLimit
+        : warmupCurve(days, chip.dailyLimit);
 
       // Só persiste/recomputa quando o limite efetivo muda (idempotente).
-      if (limiteNovo === chip.limiteEfetivoHoje && (!aquecido || chip.estadoRampa === "aquecido")) {
+      if (newLimit === chip.effectiveLimitToday && (!warmed || chip.rampState === "aquecido")) {
         continue;
       }
-      await withConta(
-        opts.contaId,
+      await withAccount(
+        opts.accountId,
         (tx) =>
           tx.chip.update({
             where: { id: chip.id },
             data: {
-              limiteEfetivoHoje: limiteNovo,
-              estadoRampa: aquecido ? "aquecido" : "aquecendo",
+              effectiveLimitToday: newLimit,
+              rampState: warmed ? "aquecido" : "aquecendo",
             },
           }),
         prisma,
       );
       // Reflete no saldo do dia (preserva consumido — só atualiza limite_efetivo).
-      await garantirSaldoDia({ db: prisma }, opts.contaId, chip.id as ChipId, dia, limiteNovo);
+      await ensureDayBalance({ db: prisma }, opts.accountId, chip.id as ChipId, day, newLimit);
       // A7 — recomputa a cadência do chip vivo (o piso depende do limite do dia).
-      opts.registryChips
+      opts.chipsRegistry
         .handle(chip.id)
-        ?.reconfigurarCadencia(cadenciaConfigDeChip(chip, janelaHoras, limiteNovo));
+        ?.reconfigureCadence(cadenceConfigOfChip(chip, windowHours, newLimit));
     }
   };
 
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
         await tick();
       } catch (e) {
         console.error(`[${APP_NAME}] rampa`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1485,51 +1485,51 @@ export function iniciarRampaAquecimento(opts: {
 // (estado em memória `ultimoDia`). O loop do runner reavalia saldo a cada tick,
 // então basta a linha existir p/ "acordar consumo". Granularidade de minuto basta.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarResetDiario(opts: {
-  contaId: string;
-  fusoConta: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-  registryChips: RegistryChips;
-}): { parar: () => void } {
-  let ultimoDia = diaNoFuso(new Date(), opts.fusoConta).toISOString().slice(0, 10);
+export function startDailyReset(opts: {
+  accountId: string;
+  accountTz: string;
+  intervalMs: number;
+  signal: AbortSignal;
+  chipsRegistry: ChipsRegistry;
+}): { stop: () => void } {
+  let lastDay = dayInTz(new Date(), opts.accountTz).toISOString().slice(0, 10);
 
   const tick = async (): Promise<void> => {
-    const dia = diaNoFuso(new Date(), opts.fusoConta);
-    const diaStr = dia.toISOString().slice(0, 10);
-    if (diaStr === ultimoDia) return; // mesmo dia → no-op.
+    const day = dayInTz(new Date(), opts.accountTz);
+    const dayStr = day.toISOString().slice(0, 10);
+    if (dayStr === lastDay) return; // mesmo dia → no-op.
 
-    const janela = (await prisma.conta.findUnique({ where: { id: opts.contaId } }))
-      ?.janelaAtivaChips as { hora_ini: number; hora_fim: number } | undefined;
-    const janelaHoras = janelaHorasDaConta(janela);
+    const window = (await prisma.account.findUnique({ where: { id: opts.accountId } }))
+      ?.chipsActiveWindow as { hour_start: number; hour_end: number } | undefined;
+    const windowHours = windowHoursOfAccount(window);
 
     const chips = await prisma.chip.findMany({
-      where: { contaId: opts.contaId, estado: "ativo" },
+      where: { accountId: opts.accountId, state: "ativo" },
     });
     for (const chip of chips) {
       // Usa o limiteEfetivoHoje corrente (já reflete o passo de rampa do dia).
-      const limite = chip.limiteEfetivoHoje;
-      await garantirSaldoDia({ db: prisma }, opts.contaId, chip.id as ChipId, dia, limite);
+      const limit = chip.effectiveLimitToday;
+      await ensureDayBalance({ db: prisma }, opts.accountId, chip.id as ChipId, day, limit);
       // A7 — recomputa a cadência do chip vivo p/ o limite do novo dia.
-      opts.registryChips
+      opts.chipsRegistry
         .handle(chip.id)
-        ?.reconfigurarCadencia(cadenciaConfigDeChip(chip, janelaHoras, limite));
+        ?.reconfigureCadence(cadenceConfigOfChip(chip, windowHours, limit));
     }
-    ultimoDia = diaStr;
+    lastDay = dayStr;
   };
 
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
         await tick();
       } catch (e) {
         console.error(`[${APP_NAME}] reset-diario`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1538,23 +1538,23 @@ export function iniciarResetDiario(opts: {
 // relay re-deposita sem duplicar. Rede de segurança por tick; LISTEN/NOTIFY na
 // outbox daria latência baixa. DESIGN producers §4. Honra o AbortSignal raiz.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarRelayOutbox(opts: {
-  contaId: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-  fila: Fila;
+export function startRelayOutbox(opts: {
+  accountId: string;
+  intervalMs: number;
+  signal: AbortSignal;
+  queue: Queue;
 }): () => void {
-  const parar = iniciarRelay(
-    { db: prisma, fila: opts.fila },
+  const stop = startRelay(
+    { db: prisma, queue: opts.queue },
     {
-      intervaloMs: opts.intervaloMs,
-      contas: async () => [opts.contaId],
-      onErro: (e) => console.error(`[${APP_NAME}] relay`, e),
+      intervalMs: opts.intervalMs,
+      accounts: async () => [opts.accountId],
+      onError: (e) => console.error(`[${APP_NAME}] relay`, e),
     },
   );
   // Propaga o abort raiz ao loop interno do relay (que só expõe `parar`).
-  opts.sinal.addEventListener("abort", parar, { once: true });
-  return parar;
+  opts.signal.addEventListener("abort", stop, { once: true });
+  return stop;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1563,34 +1563,34 @@ export function iniciarRelayOutbox(opts: {
 // próprio FeedbackTerminal (batch_id = disparo_id p/ origem disparo_rapido) +
 // o grupoId do pedido. Singleton por processo (NÃO por chip).
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarFeedbackDisparo(opts: {
-  contaId: string;
-  publicador: PublicadorSse;
-  fila: Fila;
+export function startBlastFeedback(opts: {
+  accountId: string;
+  publisher: SsePublisher;
+  queue: Queue;
 }): Unsubscribe {
-  return opts.fila.onTerminal((f: FeedbackTerminal) => {
-    void resolverEpublicarDisparo(opts.publicador, f);
+  return opts.queue.onTerminal((f: TerminalFeedback) => {
+    void resolveAndPublishBlast(opts.publisher, f);
   });
 }
 
-async function resolverEpublicarDisparo(
-  pub: PublicadorSse,
-  f: FeedbackTerminal,
+async function resolveAndPublishBlast(
+  pub: SsePublisher,
+  f: TerminalFeedback,
 ): Promise<void> {
-  if (f.origem.tipo !== "disparo_rapido") return; // só disparo rápido tem /stream/disparos/:id.
-  const pedido = await prisma.pedido.findUnique({
-    where: { idPedido: f.id_pedido as string },
-    select: { grupoId: true },
+  if (f.source.type !== "disparo_rapido") return; // só disparo rápido tem /stream/disparos/:id.
+  const job = await prisma.job.findUnique({
+    where: { jobId: f.job_id as string },
+    select: { groupId: true },
   });
-  if (!pedido) return;
+  if (!job) return;
   // (a) publica o terminal por-grupo no SSE (a web agrega N/M ao vivo).
-  pub.disparoTerminal(f.batch_id as string, pedido.grupoId, f.estado);
+  pub.blastTerminal(f.batch_id as string, job.groupId, f.state);
   // (b) A4 — AGREGA e FECHA o lote: recomputa o `disparo.statusAgregado` a partir
   //     dos pedidos do batch e fixa ✅/⚠️/❌ quando TODOS terminam (irmão da
   //     campanha). Sem isto o disparo ficava `enviando` p/ sempre. Idempotente.
-  await contabilizarTerminalDisparo(
+  await countBlastTerminal(
     { db: prisma },
-    { contaId: f.conta_id as string, disparoId: f.batch_id as string },
+    { accountId: f.account_id as string, blastId: f.batch_id as string },
   );
 }
 
@@ -1605,66 +1605,66 @@ async function resolverEpublicarDisparo(
 // evita parsear o id_pedido ou estender o envelope FeedbackTerminal. Singleton
 // por processo (NÃO por chip). `aplicarReacao` aplica o react no zap (best-effort).
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarFeedbackCampanha(opts: {
-  contaId: string;
-  fila: Fila;
+export function startCampaignFeedback(opts: {
+  accountId: string;
+  queue: Queue;
   /** Aplica a reação final ⌛→✅/⚠️/❌ no grupo de entrada (best-effort). Opcional. */
-  aplicarReacao?: (linkStatusId: string, reacao: "check" | "warn" | "x") => void;
+  applyReaction?: (linkStatusId: string, reaction: "check" | "warn" | "x") => void;
 }): Unsubscribe {
-  return opts.fila.onTerminal((f: FeedbackTerminal) => {
-    void reagirTerminalCampanha(opts, f).catch((e) =>
+  return opts.queue.onTerminal((f: TerminalFeedback) => {
+    void reactCampaignTerminal(opts, f).catch((e) =>
       console.error(`[${APP_NAME}] feedback campanha`, e),
     );
   });
 }
 
-async function reagirTerminalCampanha(
+async function reactCampaignTerminal(
   opts: {
-    contaId: string;
-    aplicarReacao?: (linkStatusId: string, reacao: "check" | "warn" | "x") => void;
+    accountId: string;
+    applyReaction?: (linkStatusId: string, reaction: "check" | "warn" | "x") => void;
   },
-  f: FeedbackTerminal,
+  f: TerminalFeedback,
 ): Promise<void> {
-  if (f.origem.tipo !== "campanha") return; // disparo rápido tem outro handler.
+  if (f.source.type !== "campanha") return; // disparo rápido tem outro handler.
 
   // Resolve produto+ciclo pelo id_pedido (a reserva_cooldown já os carrega; índice
   // @@index([idPedido])). Imutáveis — lidos UMA vez no início.
-  const reserva = await prisma.reservaCooldown.findFirst({
-    where: { idPedido: f.id_pedido as string },
-    select: { produtoCanonicoId: true, cicloCooldown: true },
+  const reservation = await prisma.cooldownReservation.findFirst({
+    where: { jobId: f.job_id as string },
+    select: { canonicalProductId: true, cooldownCycle: true },
   });
-  if (!reserva) return; // sem reserva (não é campanha cooldown) → nada a fechar.
+  if (!reservation) return; // sem reserva (não é campanha cooldown) → nada a fechar.
 
-  const contaId = f.conta_id as string;
-  const entregue = f.estado === "entregue";
+  const accountId = f.account_id as string;
+  const delivered = f.state === "entregue";
 
   // (a) PRIMEIRO resolve o ciclo da reserva (CAS idempotente).
-  await resolverReservaTerminal({ db: prisma }, {
-    contaId,
-    idPedido: f.id_pedido as string,
-    entregue,
+  await resolveTerminalReservation({ db: prisma }, {
+    accountId,
+    jobId: f.job_id as string,
+    delivered,
   });
 
   // (b) DEPOIS contabiliza o terminal e fecha o link-status por agregação.
-  const { fechou } = await contabilizarTerminalCampanha({ db: prisma }, {
-    contaId,
-    campanhaId: f.batch_id as string,
-    produtoCanonicoId: reserva.produtoCanonicoId,
-    ciclo: reserva.cicloCooldown,
-    entregue,
+  const { closed } = await countCampaignTerminal({ db: prisma }, {
+    accountId,
+    campaignId: f.batch_id as string,
+    canonicalProductId: reservation.canonicalProductId,
+    cycle: reservation.cooldownCycle,
+    delivered,
   });
 
   // Reação final no zap (best-effort): só quando ESTE terminal FECHOU o link.
-  if (fechou && opts.aplicarReacao) {
-    const cls = await prisma.campanhaLinkStatus.findFirst({
+  if (closed && opts.applyReaction) {
+    const cls = await prisma.campaignLinkStatus.findFirst({
       where: {
-        campanhaId: f.batch_id as string,
-        produtoCanonicoId: reserva.produtoCanonicoId,
-        cicloCooldown: reserva.cicloCooldown,
+        campaignId: f.batch_id as string,
+        canonicalProductId: reservation.canonicalProductId,
+        cooldownCycle: reservation.cooldownCycle,
       },
       select: { id: true },
     });
-    if (cls) opts.aplicarReacao(cls.id, fechou);
+    if (cls) opts.applyReaction(cls.id, closed);
   }
 }
 
@@ -1673,72 +1673,72 @@ async function reagirTerminalCampanha(
 // PRECISA de runner quando está `ativo` OU em pareamento (`qr_pendente`). PROD:
 // trocar o poll por LISTEN/NOTIFY do `connect` — // WIRE-PROD.
 // ───────────────────────────────────────────────────────────────────────────
-export function iniciarSupervisorChips(opts: {
-  contaId: string;
-  fusoConta: string;
+export function startChipsSupervisor(opts: {
+  accountId: string;
+  accountTz: string;
   keys: KeyProvider;
-  intervaloMs: number;
-  sinal: AbortSignal;
-  publicador: PublicadorSse;
-  fila: Fila;
-}): { parar: () => Promise<void>; registry: RegistryChips } {
-  const ativos = new Map<string, RunnerHandle>();
+  intervalMs: number;
+  signal: AbortSignal;
+  publisher: SsePublisher;
+  queue: Queue;
+}): { stop: () => Promise<void>; registry: ChipsRegistry } {
+  const active = new Map<string, RunnerHandle>();
 
   // Registry exposto p/ os schedulers (rampa/reset → recompute cadência; reverter
   // → revoke pelo número que despachou). Lê o Map vivo por closure.
-  const registry: RegistryChips = {
-    handle: (chipId) => ativos.get(chipId),
-    transporteDe: (chipId) => ativos.get(chipId)?.transport ?? null,
-    todos: () => [...ativos.entries()].map(([chipId, handle]) => ({ chipId, handle })),
+  const registry: ChipsRegistry = {
+    handle: (chipId) => active.get(chipId),
+    transportOf: (chipId) => active.get(chipId)?.transport ?? null,
+    all: () => [...active.entries()].map(([chipId, handle]) => ({ chipId, handle })),
   };
 
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
-      let querSet: Set<string> | undefined;
+    while (!opts.signal.aborted) {
+      let wantSet: Set<string> | undefined;
       try {
-        const querem = await prisma.chip.findMany({
+        const want = await prisma.chip.findMany({
           where: {
-            contaId: opts.contaId,
-            OR: [{ estado: "ativo" }, { estadoSessao: "qr_pendente" }],
+            accountId: opts.accountId,
+            OR: [{ state: "ativo" }, { sessionState: "qr_pendente" }],
           },
-          select: { id: true, estadoSessao: true },
+          select: { id: true, sessionState: true },
         });
-        querSet = new Set(querem.map((c) => c.id));
+        wantSet = new Set(want.map((c) => c.id));
 
         // SOBE os que faltam. Cada boot em seu PRÓPRIO try/catch: um chip
         // quebrado (auth corrompido etc.) NÃO bloqueia o boot dos demais nem a
         // fase DESCE deste tick.
-        for (const c of querem) {
-          const existente = ativos.get(c.id);
-          if (existente) {
+        for (const c of want) {
+          const existing = active.get(c.id);
+          if (existing) {
             // Runner VIVO mas em estado TERMINAL (deslogado/estacionado) = ZUMBI:
             // não recupera sozinho. Só o derruba p/ recriar fresco (que emite QR
             // novo) QUANDO o usuário pediu re-pareamento (DB=qr_pendente, via
             // botão Connect). Senão (deslogado parado, sem pedido) deixa quieto —
             // "não auto-resolve". Sem isto, logout→Connect nunca mostra QR: o
             // zumbi fica no mapa e o `continue` bloqueia o re-boot.
-            const st = existente.sessao.estadoAtual();
-            const zumbiPedindoQr =
+            const st = existing.session.currentState();
+            const zombieRequestingQr =
               (st === "deslogado" || st === "estacionado") &&
-              c.estadoSessao === "qr_pendente";
-            if (!zumbiPedindoQr) continue;
-            ativos.delete(c.id);
-            await existente.parar();
+              c.sessionState === "qr_pendente";
+            if (!zombieRequestingQr) continue;
+            active.delete(c.id);
+            await existing.stop();
           }
           try {
-            ativos.set(
+            active.set(
               c.id,
-              await iniciarChip({
-                contaId: opts.contaId,
+              await startChip({
+                accountId: opts.accountId,
                 chipId: c.id as ChipId,
-                fusoConta: opts.fusoConta,
+                accountTz: opts.accountTz,
                 keys: opts.keys,
-                sinal: opts.sinal,
-                fila: opts.fila,
-                publicador: opts.publicador,
+                signal: opts.signal,
+                queue: opts.queue,
+                publisher: opts.publisher,
                 // C12 — reverter resolve o transporte do número que despachou
                 // pelo registry vivo (pode não ser o chip que recebeu o ack).
-                transportePorChip: (chipId) => registry.transporteDe(chipId),
+                transportByChip: (chipId) => registry.transportOf(chipId),
               }),
             );
           } catch (e) {
@@ -1751,24 +1751,24 @@ export function iniciarSupervisorChips(opts: {
       // DESCE os que saíram (disable/archive/logout terminal). FORA do try da
       // fase SOBE: o teardown de um chip que saiu nunca depende do sucesso do
       // boot/poll. Só roda se o poll deste tick teve sucesso (querSet definido).
-      if (querSet) {
-        for (const [id, h] of [...ativos]) {
-          if (!querSet.has(id)) {
-            ativos.delete(id);
-            await h.parar();
+      if (wantSet) {
+        for (const [id, h] of [...active]) {
+          if (!wantSet.has(id)) {
+            active.delete(id);
+            await h.stop();
           }
         }
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
   return {
     registry,
-    parar: async () => {
-      const handles = [...ativos.values()];
-      ativos.clear();
-      await Promise.all(handles.map((h) => h.parar()));
+    stop: async () => {
+      const handles = [...active.values()];
+      active.clear();
+      await Promise.all(handles.map((h) => h.stop()));
     },
   };
 }
@@ -1776,45 +1776,45 @@ export function iniciarSupervisorChips(opts: {
 // SCHEDULER DE GC — janela rolante de 30 dias dos eventos de métrica (LGPD +
 // escala). DELETE simples (volume modesto; partição só se a escala exigir). NÃO
 // toca grupo_membro (é estado atual, não série temporal). Conta-escopado.
-const RETENCAO_MS = 30 * 24 * 60 * 60 * 1000;
-export function iniciarSchedulerGc(opts: {
-  contaId: string;
-  intervaloMs: number;
-  sinal: AbortSignal;
-}): { parar: () => void } {
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export function startGcScheduler(opts: {
+  accountId: string;
+  intervalMs: number;
+  signal: AbortSignal;
+}): { stop: () => void } {
   const tick = async (): Promise<void> => {
-    const corte = new Date(Date.now() - RETENCAO_MS);
-    await withConta(
-      opts.contaId,
+    const cutoff = new Date(Date.now() - RETENTION_MS);
+    await withAccount(
+      opts.accountId,
       async (tx) => {
-        await tx.cliqueEvento.deleteMany({
-          where: { contaId: opts.contaId, ts: { lt: corte } },
+        await tx.clickEvent.deleteMany({
+          where: { accountId: opts.accountId, ts: { lt: cutoff } },
         });
-        await tx.conviteCliqueEvento.deleteMany({
-          where: { contaId: opts.contaId, ts: { lt: corte } },
+        await tx.inviteClickEvent.deleteMany({
+          where: { accountId: opts.accountId, ts: { lt: cutoff } },
         });
-        await tx.reciboLeitura.deleteMany({
-          where: { contaId: opts.contaId, criadoEm: { lt: corte } },
+        await tx.readReceipt.deleteMany({
+          where: { accountId: opts.accountId, createdAt: { lt: cutoff } },
         });
-        await tx.membroEvento.deleteMany({
-          where: { contaId: opts.contaId, ts: { lt: corte } },
+        await tx.memberEvent.deleteMany({
+          where: { accountId: opts.accountId, ts: { lt: cutoff } },
         });
       },
       prisma,
     );
   };
   const loop = async (): Promise<void> => {
-    while (!opts.sinal.aborted) {
+    while (!opts.signal.aborted) {
       try {
         await tick();
       } catch (e) {
         console.error(`[${APP_NAME}] scheduler-gc`, e);
       }
-      await sleep(opts.intervaloMs, opts.sinal);
+      await sleep(opts.intervalMs, opts.signal);
     }
   };
   void loop();
-  return { parar: () => {} };
+  return { stop: () => {} };
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1823,137 +1823,137 @@ export function iniciarSchedulerGc(opts: {
 //   1. relay (outbox→fila)  2. feedback (onTerminal)  3. reaper  4. supervisor.
 // Desligamento em ordem inversa. DESIGN §4.
 // ───────────────────────────────────────────────────────────────────────────
-export async function iniciarOrquestracao(opts: {
-  sinal: AbortSignal;
-  publicador?: PublicadorSse;
-  contaId?: string;
-}): Promise<{ parar: () => Promise<void>; fila: Fila }> {
-  const contaId = opts.contaId ?? CONTA_PADRAO;
-  const publicador = opts.publicador ?? PUBLICADOR_NOOP;
-  const sinal = opts.sinal;
+export async function startOrchestration(opts: {
+  signal: AbortSignal;
+  publisher?: SsePublisher;
+  accountId?: string;
+}): Promise<{ stop: () => Promise<void>; queue: Queue }> {
+  const accountId = opts.accountId ?? DEFAULT_ACCOUNT;
+  const publisher = opts.publisher ?? PUBLISHER_NOOP;
+  const signal = opts.signal;
 
-  const conta = await prisma.conta.findUnique({ where: { id: contaId } });
-  const fusoConta = conta?.fuso ?? "America/Sao_Paulo";
+  const account = await prisma.account.findUnique({ where: { id: accountId } });
+  const accountTz = account?.timezone ?? "America/Sao_Paulo";
   const keys = keyProviderFromEnv();
 
   // UMA Fila p/ todos (onTerminal in-memory por instância: ack do chip e o
   // feedback de disparo TÊM de compartilhar a mesma instância).
-  const fila = criarFila({ db: prisma });
+  const queue = createQueue({ db: prisma });
 
   // SUPERVISOR primeiro: os schedulers (rampa/reset) e o adaptador de reação (A6)
   // dependem do seu `registry` p/ alcançar um chip vivo. O loop interno só começa
   // a subir chips de forma assíncrona, então criá-lo aqui é seguro.
-  const sup = iniciarSupervisorChips({
-    contaId,
-    fusoConta,
+  const sup = startChipsSupervisor({
+    accountId,
+    accountTz,
     keys,
-    intervaloMs: 2_500,
-    sinal,
-    publicador,
-    fila,
+    intervalMs: 2_500,
+    signal,
+    publisher,
+    queue,
   });
 
   // C11/C12 — PUBLICA os handles vivos (Fila real + registry de chips) p/ a borda
   // da api alcançar no all-in-one (reverter: cancelar pendentes + revoke enviados).
-  publicarRuntimeControles(contaId, fila, sup.registry);
+  publishRuntimeControls(accountId, queue, sup.registry);
 
   // A6 — adaptador de REAÇÃO compartilhado: linkStatusId → (messageId,key,jid de
   // entrada) → react ✅/⚠️/❌ pelo transporte de QUALQUER chip vivo no grupo de
   // entrada (todos veem o mesmo grupo). Best-effort: nunca propaga throw.
-  const aplicarReacao = (linkStatusId: string, reacao: ReacaoFinal): void => {
-    void aplicarReacaoFinal(contaId, sup.registry, linkStatusId, reacao).catch((e) =>
+  const applyReaction = (linkStatusId: string, reaction: FinalReaction): void => {
+    void applyFinalReaction(accountId, sup.registry, linkStatusId, reaction).catch((e) =>
       console.error(`[${APP_NAME}] aplicar-reacao ${linkStatusId}`, e),
     );
   };
 
   // 1. RELAY — pedidos já gravados pela api fluem p/ a fila.
-  const pararRelay = iniciarRelayOutbox({ contaId, intervaloMs: 1_000, sinal, fila });
+  const stopRelay = startRelayOutbox({ accountId, intervalMs: 1_000, signal, queue });
 
   // 2. FEEDBACK DISPARO — registra onTerminal ANTES de qualquer envio.
-  const pararFeedback = iniciarFeedbackDisparo({ contaId, publicador, fila });
+  const stopFeedback = startBlastFeedback({ accountId, publisher, queue });
 
   // 2b. FEEDBACK CAMPANHA — MESMA Fila/onTerminal, filtra origem=campanha: fecha
   //     reserva_cooldown (definitiva|liberada) + agrega o campanha_link_status
   //     (✅ só quando TODOS entregam, ⚠️ parcial, ❌ nenhum) e aplica a reação
   //     final no grupo de entrada (A6).
-  const pararFeedbackCampanha = iniciarFeedbackCampanha({ contaId, fila, aplicarReacao });
+  const stopCampaignFeedback = startCampaignFeedback({ accountId, queue, applyReaction });
 
   // 3. REAPER — recupera leases órfãos / fecha incertos + varre cobertura
   //    (aguardando_cobertura → grupo_descoberto; A5 JÁ ligado dentro de reaper.tick).
-  const reaper = iniciarReaper({ contaId, fusoConta, intervaloMs: 5_000, sinal, fila });
+  const reaper = startReaper({ accountId, accountTz, intervalMs: 5_000, signal, queue });
 
   // 4. GATING (C3) — promove aguardando_janela → elegivel (latência baixa).
-  const pararGating = iniciarGating({ contaId, fila, intervaloMs: 1_000, sinal });
+  const stopGating = startGating({ accountId, queue, intervalMs: 1_000, signal });
 
   // 5. RAMPA (C5/A7) — avança a curva de aquecimento + recomputa limite/cadência.
-  const pararRampa = iniciarRampaAquecimento({
-    contaId,
-    fusoConta,
-    intervaloMs: 60_000,
-    sinal,
-    registryChips: sup.registry,
+  const stopRamp = startWarmupRamp({
+    accountId,
+    accountTz,
+    intervalMs: 60_000,
+    signal,
+    chipsRegistry: sup.registry,
   });
 
   // 6. RESET DIÁRIO (C6/A7) — cria a linha de saldo na virada do dia + cadência.
-  const pararReset = iniciarResetDiario({
-    contaId,
-    fusoConta,
-    intervaloMs: 60_000,
-    sinal,
-    registryChips: sup.registry,
+  const stopReset = startDailyReset({
+    accountId,
+    accountTz,
+    intervalMs: 60_000,
+    signal,
+    chipsRegistry: sup.registry,
   });
 
   // 7. HEALTH-CHECK SHOPEE (C8) — sonda periódica das chaves da conta (~6h).
-  const pararHealthShopee = iniciarHealthCheckShopee({
-    contaId,
-    intervaloMs: 6 * 60 * 60 * 1000,
-    sinal,
+  const stopHealthShopee = startShopeeHealthCheck({
+    accountId,
+    intervalMs: 6 * 60 * 60 * 1000,
+    signal,
   });
 
   // 8. SCHEDULER DE COMISSÃO (C9) — puxa relatório + reconcilia (~30min).
-  const pararComissao = iniciarSchedulerComissao({
-    contaId,
-    intervaloMs: 30 * 60 * 1000,
-    sinal,
+  const stopCommission = startCommissionScheduler({
+    accountId,
+    intervalMs: 30 * 60 * 1000,
+    signal,
   });
 
   // 9. SCHEDULER DO INVITE-CACHE (C14a) — popula grupo_invite_cache + membros via
   //    chip admin vivo e reconcilia o espaço estimado dos links (~5min; debounce
   //    real é por-grupo via TTL). Depende do registry vivo do supervisor.
-  const pararInviteCache = iniciarSchedulerInviteCache({
-    contaId,
-    intervaloMs: 5 * 60 * 1000,
-    sinal,
-    registryChips: sup.registry,
+  const stopInviteCache = startInviteCacheScheduler({
+    accountId,
+    intervalMs: 5 * 60 * 1000,
+    signal,
+    chipsRegistry: sup.registry,
   });
 
   // GC — janela rolante de 30d dos eventos de métrica (LGPD + escala). Roda no
   // boot e a cada 6h.
-  const pararGc = iniciarSchedulerGc({
-    contaId,
-    intervaloMs: 6 * 60 * 60 * 1000,
-    sinal,
+  const stopGc = startGcScheduler({
+    accountId,
+    intervalMs: 6 * 60 * 60 * 1000,
+    signal,
   });
 
-  console.log(`[${APP_NAME}] orquestração iniciada (conta=${contaId}, fuso=${fusoConta})`);
+  console.log(`[${APP_NAME}] orquestração iniciada (conta=${accountId}, fuso=${accountTz})`);
 
   return {
-    fila,
-    parar: async () => {
+    queue,
+    stop: async () => {
       // ordem inversa do boot.
-      limparRuntimeControles(contaId); // C11 — handles vivos saem do registro.
-      await sup.parar();
-      pararGc.parar();
-      pararInviteCache.parar();
-      pararComissao.parar();
-      pararHealthShopee.parar();
-      pararReset.parar();
-      pararRampa.parar();
-      pararGating.parar();
-      reaper.parar();
-      pararFeedbackCampanha();
-      pararFeedback();
-      pararRelay();
+      clearRuntimeControls(accountId); // C11 — handles vivos saem do registro.
+      await sup.stop();
+      stopGc.stop();
+      stopInviteCache.stop();
+      stopCommission.stop();
+      stopHealthShopee.stop();
+      stopReset.stop();
+      stopRamp.stop();
+      stopGating.stop();
+      reaper.stop();
+      stopCampaignFeedback();
+      stopFeedback();
+      stopRelay();
     },
   };
 }
@@ -1964,38 +1964,38 @@ export async function iniciarOrquestracao(opts: {
 // campanha_link_status + conta/fonteConfig; reage pelo transporte de QUALQUER
 // chip vivo (todos veem o mesmo grupo de entrada). Best-effort.
 // ───────────────────────────────────────────────────────────────────────────
-async function aplicarReacaoFinal(
-  contaId: string,
-  registry: RegistryChips,
+async function applyFinalReaction(
+  accountId: string,
+  registry: ChipsRegistry,
   linkStatusId: string,
-  reacao: ReacaoFinal,
+  reaction: FinalReaction,
 ): Promise<void> {
-  const cls = await prisma.campanhaLinkStatus.findUnique({
+  const cls = await prisma.campaignLinkStatus.findUnique({
     where: { id: linkStatusId },
-    select: { messageId: true, key: true, campanha: { select: { fonteConfig: true } } },
+    select: { messageId: true, key: true, campaign: { select: { sourceConfig: true } } },
   });
   if (!cls) return;
 
   // jid do grupo de entrada: por-campanha (fonteConfig) ?? central (conta).
-  const cfg = cls.campanha.fonteConfig as { grupo_entrada_jid?: string } | null;
-  let jidEntrada = cfg?.grupo_entrada_jid;
-  if (!jidEntrada) {
-    const conta = await prisma.conta.findUnique({
-      where: { id: contaId },
-      select: { grupoEntradaJid: true },
+  const cfg = cls.campaign.sourceConfig as { entry_group_jid?: string } | null;
+  let entryJid = cfg?.entry_group_jid;
+  if (!entryJid) {
+    const account = await prisma.account.findUnique({
+      where: { id: accountId },
+      select: { entryGroupJid: true },
     });
-    jidEntrada = conta?.grupoEntradaJid ?? undefined;
+    entryJid = account?.entryGroupJid ?? undefined;
   }
-  if (!jidEntrada) return; // sem grupo de entrada conhecido → nada a reagir.
+  if (!entryJid) return; // sem grupo de entrada conhecido → nada a reagir.
 
   // Qualquer chip vivo serve (todos no mesmo grupo de entrada).
-  const vivo = registry.todos()[0];
-  if (!vivo) return; // nenhum chip vivo p/ reagir agora.
+  const live = registry.all()[0];
+  if (!live) return; // nenhum chip vivo p/ reagir agora.
 
-  await vivo.handle.transport.react(
-    jidEntrada as Jid,
+  await live.handle.transport.react(
+    entryJid as Jid,
     cls.messageId as MessageId,
-    EMOJI[reacao],
+    EMOJI[reaction],
     cls.key, // key crua inteira (fromMe+participant exatos p/ a web)
   );
 }
@@ -2008,15 +2008,15 @@ async function aplicarReacaoFinal(
 // ───────────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   const ac = new AbortController();
-  const orq = await iniciarOrquestracao({ sinal: ac.signal });
+  const orq = await startOrchestration({ signal: ac.signal });
 
-  const desligar = async (): Promise<void> => {
+  const shutdown = async (): Promise<void> => {
     ac.abort();
-    await orq.parar();
+    await orq.stop();
     process.exit(0);
   };
-  process.on("SIGINT", () => void desligar());
-  process.on("SIGTERM", () => void desligar());
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -32,4 +32,4 @@ export {
 
 export { encryptChipAuth, decryptChipAuth } from "./chip-auth.js";
 
-export { hashPseudonimo } from "./hash.js";
+export { hashPseudonym } from "./hash.js";

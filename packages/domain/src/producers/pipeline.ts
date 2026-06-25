@@ -16,44 +16,44 @@
 //  - o pedido NÃO vai à fila aqui — só à outbox; o RELAY (§4) o deposita.
 
 import { Prisma } from "@divulga/db";
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import {
-  getOrCreateProdutoCanonico,
-  getOrCreateLinkAfiliado,
-  gravarResolucao,
-  lerResolucao,
-  reconstruirLinkProduto,
-  registrarSubidMapa,
-  registrarSubidCampanhaMapa,
+  getOrCreateCanonicalProduct,
+  getOrCreateAffiliateLink,
+  saveResolution,
+  readResolution,
+  rebuildProductLink,
+  registerSubidMap,
+  registerSubidCampaignMap,
   ShopeeError,
 } from "@divulga/shopee";
-import type { ProdutoCanonico as ShopeeProduto } from "@divulga/shopee";
-import type { Pedido } from "@divulga/contracts";
+import type { CanonicalProduct as ShopeeProduto } from "@divulga/shopee";
+import type { Job } from "@divulga/contracts";
 
 import { NOTIF_NOOP } from "../notificacoes/port.js";
-import { montarPost } from "../montagem/montar.js";
-import type { ProdutoCanonico as MontagemProduto } from "../montagem/tipos.js";
-import { cicloCooldown, idPedidoCampanha } from "./ids.js";
+import { buildPost } from "../montagem/montar.js";
+import type { CanonicalProduct as MontagemProduto } from "../montagem/tipos.js";
+import { cooldownCycle, campaignJobId } from "./ids.js";
 import type {
   PipelineDeps,
-  ProcessarLinkEntrada,
-  ProcessarLinkResultado,
+  ProcessLinkInput,
+  ProcessLinkResult,
 } from "./tipos.js";
 
 /** subId Shopee aceita só alfanum, ≤50 — derivamos um namespace seguro do id. */
-function subIdSeguro(id: string): string {
+function safeSubId(id: string): string {
   return id.replace(/[^A-Za-z0-9]/g, "").slice(0, 50) || "x";
 }
 
 /** Traduz o produto canônico da Shopee p/ o produto da montagem (pura). */
-function paraMontagem(prod: ShopeeProduto): MontagemProduto {
+function toAssembly(prod: ShopeeProduto): MontagemProduto {
   return {
     shopId: prod.shopId,
     itemId: prod.itemId,
-    nome: prod.nome,
-    preco: prod.precoMin,
-    imagemSegura: prod.imagemUrl,
-    degradado: prod.degradado,
+    name: prod.name,
+    price: prod.priceMin,
+    safeImage: prod.imageUrl,
+    degraded: prod.degraded,
   };
 }
 
@@ -61,24 +61,24 @@ function paraMontagem(prod: ShopeeProduto): MontagemProduto {
  * Resolve o link (cache-first) e devolve o produto canônico + id, ou um desfecho
  * de borda. Roda FORA de qualquer TX de grupo (faz rede).
  */
-async function resolver(
+async function resolve(
   deps: PipelineDeps,
-  contaId: string,
-  linkCru: string,
+  accountId: string,
+  rawLink: string,
 ): Promise<
-  | { ok: true; produtoCanonicoId: string; produto: ShopeeProduto }
-  | { ok: false; desfecho: "link_invalido" | "erro_transitorio" }
+  | { ok: true; canonicalProductId: string; product: ShopeeProduto }
+  | { ok: false; outcome: "link_invalido" | "erro_transitorio" }
 > {
-  const agora = (deps.now ?? (() => new Date()))();
+  const now = (deps.now ?? (() => new Date()))();
 
   // A.1 — cache HIT recente?
-  const cache = await lerResolucao(contaId, linkCru, deps.db);
+  const cache = await readResolution(accountId, rawLink, deps.db);
   if (cache) {
-    if (cache.desfecho === "invalido_definitivo") {
-      return { ok: false, desfecho: "link_invalido" };
+    if (cache.outcome === "invalido_definitivo") {
+      return { ok: false, outcome: "link_invalido" };
     }
-    if (cache.desfecho === "falha_transitoria") {
-      return { ok: false, desfecho: "erro_transitorio" };
+    if (cache.outcome === "falha_transitoria") {
+      return { ok: false, outcome: "erro_transitorio" };
     }
     // resolvido: precisamos do produto p/ montar. Mesmo com HIT, re-resolvemos
     // p/ o snapshot do produto (barato no fake; no real o produto_canonico já
@@ -86,35 +86,35 @@ async function resolver(
   }
 
   // A.2 — miss/resolvido: resolve via chave central (3 desfechos).
-  const desf = await deps.shopee.central.resolver(linkCru, contaId);
+  const desf = await deps.shopee.central.resolve(rawLink, accountId);
 
-  if (desf.tipo === "invalido_definitivo") {
-    await gravarResolucao(contaId, linkCru, { desfecho: "invalido_definitivo" }, deps.db);
-    return { ok: false, desfecho: "link_invalido" };
+  if (desf.type === "invalido_definitivo") {
+    await saveResolution(accountId, rawLink, { outcome: "invalido_definitivo" }, deps.db);
+    return { ok: false, outcome: "link_invalido" };
   }
-  if (desf.tipo === "falha_transitoria") {
-    await gravarResolucao(
-      contaId,
-      linkCru,
+  if (desf.type === "falha_transitoria") {
+    await saveResolution(
+      accountId,
+      rawLink,
       {
-        desfecho: "falha_transitoria",
-        tentativas: (cache?.tentativas ?? 0) + 1,
-        proximaTentativaEm: new Date(agora.getTime() + 60_000),
+        outcome: "falha_transitoria",
+        attempts: (cache?.attempts ?? 0) + 1,
+        nextAttemptAt: new Date(now.getTime() + 60_000),
       },
       deps.db,
     );
-    return { ok: false, desfecho: "erro_transitorio" };
+    return { ok: false, outcome: "erro_transitorio" };
   }
 
   // resolvido → get-or-create do produto canônico (cross-conta, sem RLS).
-  const { id: produtoCanonicoId } = await getOrCreateProdutoCanonico(desf.produto, deps.db);
-  await gravarResolucao(
-    contaId,
-    linkCru,
-    { desfecho: "resolvido", produtoCanonicoId },
+  const { id: canonicalProductId } = await getOrCreateCanonicalProduct(desf.product, deps.db);
+  await saveResolution(
+    accountId,
+    rawLink,
+    { outcome: "resolvido", canonicalProductId },
     deps.db,
   );
-  return { ok: true, produtoCanonicoId, produto: desf.produto };
+  return { ok: true, canonicalProductId, product: desf.product };
 }
 
 /**
@@ -124,21 +124,21 @@ async function resolver(
  * (campanha×grupo). Sem `deps.wrapper` (default), devolve o link cru inalterado
  * (degradação graciosa). batch_id = campanha_id (metricas.md §atribuição).
  */
-async function embrulharParaTracking(
+async function wrapForTracking(
   deps: PipelineDeps,
-  e: ProcessarLinkEntrada,
-  produtoCanonicoId: string,
-  grupoId: string,
-  linkReal: string,
+  e: ProcessLinkInput,
+  canonicalProductId: string,
+  groupId: string,
+  realLink: string,
 ): Promise<string> {
-  if (!deps.wrapper) return linkReal;
+  if (!deps.wrapper) return realLink;
   return deps.wrapper({
-    contaId: e.contaId,
-    batchId: e.campanha.campanhaId,
-    grupoId,
+    accountId: e.accountId,
+    batchId: e.campaign.campaignId,
+    groupId,
     // chave POR PRODUTO: cada produto da campanha tem seu wrapper (destino/slug).
-    produtoCanonicoId,
-    destino: linkReal,
+    canonicalProductId,
+    destination: realLink,
   });
 }
 
@@ -149,16 +149,16 @@ async function embrulharParaTracking(
  * (a URL `/r/` é o que vai no post). Faz rede no MISS — roda ANTES da TX do
  * grupo (o cache + o get-or-create do wrapper cobrem o replay).
  */
-async function linkDoGrupo(
+async function groupLink(
   deps: PipelineDeps,
-  e: ProcessarLinkEntrada,
-  produtoCanonicoId: string,
-  produto: ShopeeProduto,
-  grupoId: string,
+  e: ProcessLinkInput,
+  canonicalProductId: string,
+  product: ShopeeProduto,
+  groupId: string,
 ): Promise<string> {
-  const generico = reconstruirLinkProduto({ shopId: produto.shopId, itemId: produto.itemId });
-  if (!e.campanha.converterAfiliado || !deps.shopee.conta) {
-    return embrulharParaTracking(deps, e, produtoCanonicoId, grupoId, generico);
+  const generic = rebuildProductLink({ shopId: product.shopId, itemId: product.itemId });
+  if (!e.campaign.convertAffiliate || !deps.shopee.account) {
+    return wrapForTracking(deps, e, canonicalProductId, groupId, generic);
   }
   try {
     // subId2 = a MESMA derivação que vai no link (subIdSeguro do grupoId). O
@@ -166,36 +166,36 @@ async function linkDoGrupo(
     // lerSubidMapa(contaId, subId2) p/ recuperar o grupo. Sem registrar o mapa,
     // TODA comissão de campanha própria cai em "não atribuído". Registramos
     // ANTES de gerar o link (append-only/idempotente; ON CONFLICT DO NOTHING).
-    const subId2Grupo = subIdSeguro(grupoId);
-    const subId1Campanha = subIdSeguro(e.campanha.campanhaId);
-    await registrarSubidMapa(e.contaId, subId2Grupo, grupoId, deps.db);
+    const subId2Group = safeSubId(groupId);
+    const subId1Campaign = safeSubId(e.campaign.campaignId);
+    await registerSubidMap(e.accountId, subId2Group, groupId, deps.db);
     // subId1 = subIdSeguro(campanha_id) é namespaced/lossy → grava o mapa inverso
     // subId1→campanha_id (append-only) p/ a reconciliação resolver a campanha do
     // relatório Shopee. Sem isto a comissão atribuiria pelo subId cru. (C9)
-    await registrarSubidCampanhaMapa(e.contaId, subId1Campanha, e.campanha.campanhaId, deps.db);
-    const { shortLink } = await getOrCreateLinkAfiliado(
+    await registerSubidCampaignMap(e.accountId, subId1Campaign, e.campaign.campaignId, deps.db);
+    const { shortLink } = await getOrCreateAffiliateLink(
       {
-        contaId: e.contaId,
-        produtoCanonicoId,
-        campanhaId: e.campanha.campanhaId,
-        grupoId,
+        accountId: e.accountId,
+        canonicalProductId,
+        campaignId: e.campaign.campaignId,
+        groupId,
       },
       () =>
-        deps.shopee.conta!.gerarLinkAfiliado(
-          { shopId: produto.shopId, itemId: produto.itemId },
-          { campanha: subId1Campanha, grupo: subId2Grupo },
+        deps.shopee.account!.generateAffiliateLink(
+          { shopId: product.shopId, itemId: product.itemId },
+          { campaign: subId1Campaign, group: subId2Group },
         ),
       deps.db,
     );
-    return embrulharParaTracking(deps, e, produtoCanonicoId, grupoId, shortLink);
+    return wrapForTracking(deps, e, canonicalProductId, groupId, shortLink);
   } catch (err) {
     // CHAVES DA CONTA falharam EM OPERAÇÃO (era ativa) → avisa o usuário e pausa a
     // campanha (nunca cai pra genérico em silêncio). Efeito colateral aditivo: a
     // notificação é best-effort e o throw original PROPAGA inalterado (rollback).
     if (err instanceof ShopeeError && err.kind === "chaves_invalidas") {
-      await (deps.notif ?? NOTIF_NOOP).emitir({
-        tipo: "chaves_shopee_falharam",
-        entidadeRef: e.contaId,
+      await (deps.notif ?? NOTIF_NOOP).emit({
+        type: "chaves_shopee_falharam",
+        entityRef: e.accountId,
       });
     }
     throw err;
@@ -203,21 +203,21 @@ async function linkDoGrupo(
 }
 
 /** Um post já montado p/ um grupo (sem reserva/pedido gravados). */
-export interface PostPreparado {
-  grupoId: string;
-  post: Pedido["post"];
+export interface PreparedPost {
+  groupId: string;
+  post: Job["post"];
   templateVersion: number;
   link: string;
   rateKey: string;
 }
 
-export type PrepararResultado =
-  | { desfecho: "link_invalido" | "erro_transitorio" }
+export type PrepareResult =
+  | { outcome: "link_invalido" | "erro_transitorio" }
   | {
-      desfecho: "resolvido";
-      produtoCanonicoId: string;
-      ciclo: bigint;
-      posts: PostPreparado[];
+      outcome: "resolvido";
+      canonicalProductId: string;
+      cycle: bigint;
+      posts: PreparedPost[];
     };
 
 /**
@@ -230,42 +230,42 @@ export type PrepararResultado =
  * `gruposIds`, quando dado, restringe aos grupos pedidos QUE TAMBÉM são alvo
  * elegíveis da campanha (interseção com o snapshot); ausente = todos os alvos.
  */
-export async function prepararPostsCampanha(
+export async function prepareCampaignPosts(
   deps: PipelineDeps,
-  e: ProcessarLinkEntrada,
-  gruposIds?: readonly string[],
-): Promise<PrepararResultado> {
-  const agora = (deps.now ?? (() => new Date()))();
+  e: ProcessLinkInput,
+  groupIds?: readonly string[],
+): Promise<PrepareResult> {
+  const now = (deps.now ?? (() => new Date()))();
 
-  const res = await resolver(deps, e.contaId, e.linkCru);
-  if (!res.ok) return { desfecho: res.desfecho };
-  const { produtoCanonicoId, produto } = res;
+  const res = await resolve(deps, e.accountId, e.rawLink);
+  if (!res.ok) return { outcome: res.outcome };
+  const { canonicalProductId, product } = res;
 
-  const alvo = e.campanha.grupos as readonly string[];
-  const grupos = gruposIds
-    ? alvo.filter((g) => gruposIds.includes(g))
-    : alvo;
+  const target = e.campaign.groups as readonly string[];
+  const groups = groupIds
+    ? target.filter((g) => groupIds.includes(g))
+    : target;
 
-  const ciclo = cicloCooldown(agora.getTime(), e.campanha.cooldownDuracaoMs);
-  const posts: PostPreparado[] = [];
+  const cycle = cooldownCycle(now.getTime(), e.campaign.cooldownDurationMs);
+  const posts: PreparedPost[] = [];
 
-  for (const grupoId of grupos) {
-    const idPedido = idPedidoCampanha({ contaId: e.contaId, produtoCanonicoId, grupoId, ciclo });
-    const link = await linkDoGrupo(deps, e, produtoCanonicoId, produto, grupoId);
-    const { post, templateVersion } = montarPost({
-      idPedido,
-      produto: paraMontagem(produto),
+  for (const groupId of groups) {
+    const jobId = campaignJobId({ accountId: e.accountId, canonicalProductId, groupId, cycle });
+    const link = await groupLink(deps, e, canonicalProductId, product, groupId);
+    const { post, templateVersion } = buildPost({
+      jobId,
+      product: toAssembly(product),
       link,
-      template: e.campanha.template,
-      variaveis: e.campanha.variaveis,
-      cupom: e.campanha.cupom ?? null,
-      preview: e.campanha.preview,
-      modo: e.campanha.previewModo === "midia" ? "midia" : "card",
+      template: e.campaign.template,
+      variables: e.campaign.variables,
+      coupon: e.campaign.coupon ?? null,
+      preview: e.campaign.preview,
+      mode: e.campaign.previewMode === "midia" ? "midia" : "card",
     });
-    posts.push({ grupoId, post, templateVersion, link, rateKey: grupoId });
+    posts.push({ groupId, post, templateVersion, link, rateKey: groupId });
   }
 
-  return { desfecho: "resolvido", produtoCanonicoId, ciclo, posts };
+  return { outcome: "resolvido", canonicalProductId, cycle, posts };
 }
 
 /**
@@ -273,39 +273,39 @@ export async function prepararPostsCampanha(
  * fan-out por grupo (reserva→monta→pedido+outbox). Idêntico p/ ingestão e
  * colagem.
  */
-export async function processarLink(
+export async function processLink(
   deps: PipelineDeps,
-  e: ProcessarLinkEntrada,
-): Promise<ProcessarLinkResultado> {
-  const agora = (deps.now ?? (() => new Date()))();
-  const vazio: ProcessarLinkResultado = {
-    desfecho: "resolvido",
-    gruposEsperados: 0,
-    gruposDisparados: 0,
-    gruposEmCooldown: 0,
-    jaProcessado: false,
+  e: ProcessLinkInput,
+): Promise<ProcessLinkResult> {
+  const now = (deps.now ?? (() => new Date()))();
+  const empty: ProcessLinkResult = {
+    outcome: "resolvido",
+    expectedGroups: 0,
+    firedGroups: 0,
+    groupsInCooldown: 0,
+    alreadyProcessed: false,
   };
 
   // Etapa A — resolver.
-  const res = await resolver(deps, e.contaId, e.linkCru);
+  const res = await resolve(deps, e.accountId, e.rawLink);
   if (!res.ok) {
     // NOTIFICAÇÃO (efeito colateral aditivo): falha transitória da Shopee = o link
     // não resolveu agora → "resolução indisponível" (entidade=campanha; reenfileire
     // manual). Coalesce na janela do catálogo. `link_invalido` é desfecho normal de
     // borda (link ruim do usuário) e NÃO notifica.
-    if (res.desfecho === "erro_transitorio") {
-      await (deps.notif ?? NOTIF_NOOP).emitir({
-        tipo: "resolucao_indisponivel",
-        entidadeRef: e.campanha.campanhaId,
+    if (res.outcome === "erro_transitorio") {
+      await (deps.notif ?? NOTIF_NOOP).emit({
+        type: "resolucao_indisponivel",
+        entityRef: e.campaign.campaignId,
       });
     }
-    return { ...vazio, desfecho: res.desfecho };
+    return { ...empty, outcome: res.outcome };
   }
-  const { produtoCanonicoId, produto } = res;
+  const { canonicalProductId, product } = res;
 
   // Etapa C — grupos-alvo (já filtrados no snapshot).
-  const grupos = e.campanha.grupos;
-  if (grupos.length === 0) {
+  const groups = e.campaign.groups;
+  if (groups.length === 0) {
     // resolvido mas sem cobertura → reação ❌ "sem cobertura".
     // NOTIF: `grupo_descoberto` NÃO é fiado aqui. O gate do catálogo exige um
     // PEDIDO já `aguardando_cobertura` no grupo, que só nasce quando a campanha
@@ -314,28 +314,28 @@ export async function processarLink(
     // nem chega a gravar pedido por não ter grupo). Fiar na borda da fila que
     // marca `aguardando_cobertura`, chamando emitir({tipo:'grupo_descoberto',
     // entidadeRef: grupoId}) — o próprio emitir() reconfere o gate. Deferido.
-    return { ...vazio, desfecho: "resolvido", produtoCanonicoId, gruposEsperados: 0 };
+    return { ...empty, outcome: "resolvido", canonicalProductId, expectedGroups: 0 };
   }
 
-  const ciclo = cicloCooldown(agora.getTime(), e.campanha.cooldownDuracaoMs);
+  const cycle = cooldownCycle(now.getTime(), e.campaign.cooldownDurationMs);
 
-  let gruposDisparados = 0;
-  let gruposEmCooldown = 0;
+  let firedGroups = 0;
+  let groupsInCooldown = 0;
 
   // Etapa D — por grupo: reserva → monta → pedido+outbox (uma TX por grupo).
-  for (const grupoId of grupos) {
-    const idPedido = idPedidoCampanha({
-      contaId: e.contaId,
-      produtoCanonicoId,
-      grupoId,
-      ciclo,
+  for (const groupId of groups) {
+    const jobId = campaignJobId({
+      accountId: e.accountId,
+      canonicalProductId,
+      groupId,
+      cycle,
     });
 
     // Link gerado FORA da TX (faz rede; idempotente por cache).
-    const link = await linkDoGrupo(deps, e, produtoCanonicoId, produto, grupoId);
+    const link = await groupLink(deps, e, canonicalProductId, product, groupId);
 
-    const disparou = await withConta(
-      e.contaId,
+    const fired = await withAccount(
+      e.accountId,
       async (tx) => {
         // (1) RESERVA ATÔMICA — INSERT ... ON CONFLICT DO UPDATE quando `liberada`.
         // Reserva `tentativa`/`definitiva` no ciclo → DO NOTHING (dedup natural: o
@@ -343,68 +343,68 @@ export async function processarLink(
         // (terminal não-entregue do ciclo anterior) é VAGA LIVRE → re-arma p/ a
         // re-tentativa no mesmo ciclo (sem isto `liberada` seria beco sem saída).
         // O WHERE no DO UPDATE devolve 1 só quando de fato re-armou.
-        const reservou = await tx.$executeRaw`
+        const reserved = await tx.$executeRaw`
           INSERT INTO reserva_cooldown
             (conta_id, produto_canonico_id, grupo_id, ciclo_cooldown, forcado_seq,
              id_pedido, estado, criado_em, atualizado_em)
-          VALUES (${e.contaId}, ${produtoCanonicoId}, ${grupoId},
-                  ${ciclo}, '', ${idPedido}, 'tentativa'::"ReservaCooldownEstado",
-                  ${agora}, ${agora})
+          VALUES (${e.accountId}, ${canonicalProductId}, ${groupId},
+                  ${cycle}, '', ${jobId}, 'tentativa'::"ReservaCooldownEstado",
+                  ${now}, ${now})
           ON CONFLICT (conta_id, produto_canonico_id, grupo_id, ciclo_cooldown, forcado_seq)
           DO UPDATE SET
             estado = 'tentativa'::"ReservaCooldownEstado",
             id_pedido = EXCLUDED.id_pedido,
-            atualizado_em = ${agora}
+            atualizado_em = ${now}
           WHERE reserva_cooldown.estado = 'liberada'::"ReservaCooldownEstado"
         `;
-        if (reservou === 0) {
+        if (reserved === 0) {
           return false; // já reservado (tentativa/definitiva) neste ciclo → PULA.
         }
 
         // (2) MONTA — função pura (zero I/O). Lança → rollback (reserva incluída).
-        const { post, templateVersion } = montarPost({
-          idPedido,
-          produto: paraMontagem(produto),
+        const { post, templateVersion } = buildPost({
+          jobId,
+          product: toAssembly(product),
           link,
-          template: e.campanha.template,
-          variaveis: e.campanha.variaveis,
-          cupom: e.campanha.cupom ?? null,
-          preview: e.campanha.preview,
-          modo: e.campanha.previewModo === "midia" ? "midia" : "card",
+          template: e.campaign.template,
+          variables: e.campaign.variables,
+          coupon: e.campaign.coupon ?? null,
+          preview: e.campaign.preview,
+          mode: e.campaign.previewMode === "midia" ? "midia" : "card",
         });
 
         // (3) PEDIDO + OUTBOX na MESMA TX.
-        const envelope: Pedido = {
-          id_pedido: idPedido,
-          conta_id: e.contaId as Pedido["conta_id"],
-          grupo_id: grupoId as Pedido["grupo_id"],
-          origem: { tipo: "campanha", campanha_id: e.campanha.campanhaId as never },
-          batch_id: e.campanha.campanhaId as Pedido["batch_id"],
-          rate_key: grupoId as string as Pedido["rate_key"], // campanha: rate_key = grupo
+        const envelope: Job = {
+          job_id: jobId,
+          account_id: e.accountId as Job["conta_id"],
+          group_id: groupId as Job["grupo_id"],
+          source: { type: "campanha", campaign_id: e.campaign.campaignId as never },
+          batch_id: e.campaign.campaignId as Job["batch_id"],
+          rate_key: groupId as string as Job["rate_key"], // campanha: rate_key = grupo
           post,
           template_version: templateVersion,
-          ...(e.campanha.politica
+          ...(e.campaign.policy
             ? {
-                politica_disparo: {
-                  janela: e.campanha.politica.janela,
-                  dias_semana: e.campanha.politica.dias_semana,
-                  intervalo_seg: e.campanha.politica.intervalo_seg,
+                blast_policy: {
+                  window: e.campaign.policy.window,
+                  week_days: e.campaign.policy.week_days,
+                  interval_sec: e.campaign.policy.interval_sec,
                 },
               }
             : {}),
         };
 
-        await tx.pedido.createMany({
-          data: [pedidoRow(envelope, agora)],
+        await tx.job.createMany({
+          data: [jobRow(envelope, now)],
           skipDuplicates: true,
         });
         await tx.outbox.createMany({
           data: [
             {
-              contaId: e.contaId,
-              idPedido,
+              accountId: e.accountId,
+              jobId,
               payload: envelope as unknown as Prisma.InputJsonValue,
-              entregueAFila: false,
+              deliveredToQueue: false,
             },
           ],
           skipDuplicates: true,
@@ -414,18 +414,18 @@ export async function processarLink(
       deps.db,
     );
 
-    if (disparou) gruposDisparados++;
-    else gruposEmCooldown++;
+    if (fired) firedGroups++;
+    else groupsInCooldown++;
   }
 
   return {
-    desfecho: "resolvido",
-    produtoCanonicoId,
-    gruposEsperados: grupos.length,
-    gruposDisparados,
-    gruposEmCooldown,
-    jaProcessado: gruposDisparados === 0 && gruposEmCooldown === grupos.length,
-    ciclo,
+    outcome: "resolvido",
+    canonicalProductId,
+    expectedGroups: groups.length,
+    firedGroups,
+    groupsInCooldown,
+    alreadyProcessed: firedGroups === 0 && groupsInCooldown === groups.length,
+    cycle,
   };
 }
 
@@ -441,23 +441,23 @@ export async function processarLink(
  *    `tickGating` da fila promove a `elegivel` respeitando janela/dias/intervalo
  *    por rate_key (a posse do gating fino fica na fila).
  */
-export function pedidoRow(envelope: Pedido, agora: Date): Prisma.PedidoCreateManyInput {
-  const passagemLivre = !envelope.politica_disparo;
+export function jobRow(envelope: Job, now: Date): Prisma.PedidoCreateManyInput {
+  const freePass = !envelope.blast_policy;
   return {
-    idPedido: envelope.id_pedido,
-    contaId: envelope.conta_id,
-    grupoId: envelope.grupo_id,
-    origem: envelope.origem.tipo as Prisma.PedidoCreateManyInput["origem"],
+    jobId: envelope.job_id,
+    accountId: envelope.account_id,
+    groupId: envelope.group_id,
+    source: envelope.source.type as Prisma.PedidoCreateManyInput["origem"],
     batchId: envelope.batch_id,
     rateKey: envelope.rate_key,
     post: envelope.post as Prisma.InputJsonValue,
     templateVersion: envelope.template_version ?? null,
-    politicaDisparo: envelope.politica_disparo
-      ? (envelope.politica_disparo as Prisma.InputJsonValue)
+    blastPolicy: envelope.blast_policy
+      ? (envelope.blast_policy as Prisma.InputJsonValue)
       : Prisma.JsonNull,
-    estado: "pendente",
-    subEstado: passagemLivre ? "elegivel" : "aguardando_janela",
-    disponivelEm: agora,
-    depositadoEm: agora,
+    state: "pendente",
+    subState: freePass ? "elegivel" : "aguardando_janela",
+    availableAt: now,
+    depositedAt: now,
   };
 }

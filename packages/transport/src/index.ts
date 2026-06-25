@@ -8,10 +8,10 @@
 export const PACKAGE_NAME = "@divulga/transport";
 
 // Factory + deps.
-export { criarTransporte } from "./factory.js";
+export { createTransport } from "./factory.js";
 export type {
-  CriarTransporteDeps,
-  TransporteEtiquetado,
+  CreateTransportDeps,
+  LabeledTransport,
 } from "./factory.js";
 
 // Implementação REAL.
@@ -21,7 +21,7 @@ export type { BaileysTransportDeps } from "./baileys.js";
 // Echo-guard durável + stores. A impl Postgres mora em "@divulga/transport/prisma"
 // (subpath) p/ não arrastar @divulga/db a quem só usa o store in-memory.
 export {
-  criarEchoGuard,
+  createEchoGuard,
   InMemoryOutboundStore,
 } from "./echo-guard.js";
 export type { EchoGuard, OutboundStore } from "./echo-guard.js";
@@ -38,8 +38,8 @@ export type {
   AuthStore,
   TransportConfig,
   // Port irmão p/ o roteador-de-convite (leituras de grupo via chip admin).
-  LeitorGrupoTransport,
-  GrupoMetadata,
-  GrupoLeituraErro,
-  GrupoLeituraErroResultado,
+  GroupReaderTransport,
+  GroupMetadata,
+  GroupReadError,
+  GroupReadErrorResult,
 } from "@divulga/contracts";

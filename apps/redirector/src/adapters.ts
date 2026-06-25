@@ -9,39 +9,39 @@
 // negócio, e a chave já é única globalmente. A GRAVAÇÃO do evento roda dentro de
 // withConta(conta_resolvida) p/ respeitar a policy de INSERT.
 
-import { prisma, withConta, type PrismaClient } from "@divulga/db";
-import type { CliquePort, WrapperPort } from "@divulga/domain/redirect";
-import { Roteador, type LeitorConviteTransporte } from "@divulga/domain";
+import { prisma, withAccount, type PrismaClient } from "@divulga/db";
+import type { ClickPort, WrapperPort } from "@divulga/domain/redirect";
+import { Router, type InviteTransportReader } from "@divulga/domain";
 
 export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
   return {
-    async resolver(slug) {
+    async resolve(slug) {
       // Resolução PÚBLICA pelo slug (= id, PK). Prisma cru (sem withConta): o
       // clicante não traz conta e o slug é global/inadivinhável — seguindo o
       // mesmo padrão de resolverContaDoLink. A conta sai do próprio wrapper.
       const w = await db.redirectWrapper.findUnique({
         where: { id: slug },
-        select: { contaId: true, batchId: true, grupoId: true, destino: true },
+        select: { accountId: true, batchId: true, groupId: true, destination: true },
       });
       return w ?? null;
     },
   };
 }
 
-export function cliqueAdapter(db: PrismaClient = prisma): CliquePort {
+export function cliqueAdapter(db: PrismaClient = prisma): ClickPort {
   return {
-    async gravarProduto(ev) {
+    async saveProduct(ev) {
       // APPEND-ONLY: create puro (nunca upsert) → 2 cliques = 2 linhas.
-      await withConta(
-        ev.contaId,
+      await withAccount(
+        ev.accountId,
         (tx) =>
-          tx.cliqueEvento.create({
+          tx.clickEvent.create({
             data: {
-              contaId: ev.contaId,
+              accountId: ev.accountId,
               batchId: ev.batchId,
-              grupoId: ev.grupoId,
+              groupId: ev.groupId,
               ts: ev.ts,
-              tipo: "produto",
+              type: "produto",
             },
           }),
         db,
@@ -72,11 +72,11 @@ export function cliqueAdapter(db: PrismaClient = prisma): CliquePort {
 // o registro do clique ficam no próprio Roteador. (DESIGN C14b)
 
 /** Leitor que NÃO fala com o zap (redirector público). Força inelegível no miss. */
-const leitorCacheOnly: LeitorConviteTransporte = {
-  async lerInviteCode() {
+const leitorCacheOnly: InviteTransportReader = {
+  async readInviteCode() {
     throw new Error("redirector é cache-only (sem chip admin no processo público)");
   },
-  async lerContagemMembros() {
+  async readMemberCount() {
     throw new Error("redirector é cache-only (sem chip admin no processo público)");
   },
 };
@@ -85,10 +85,10 @@ const leitorCacheOnly: LeitorConviteTransporte = {
  * Roteador cache-only do redirector. `inviteTtlMs` alinhado ao scheduler C14a
  * (24h): o clique normalmente acerta o cache e nunca chama o leitor ao-vivo.
  */
-export function criarRoteador(db: PrismaClient = prisma): Roteador {
-  return new Roteador({
+export function criarRoteador(db: PrismaClient = prisma): Router {
+  return new Router({
     db,
-    transporte: leitorCacheOnly,
+    transport: leitorCacheOnly,
     inviteTtlMs: 24 * 60 * 60 * 1000,
   });
 }
@@ -102,13 +102,13 @@ export function criarRoteador(db: PrismaClient = prisma): Roteador {
  * depende do row-lock funcionar sob RLS).
  */
 export async function resolverContaDoLink(
-  conviteLinkId: string,
+  inviteLinkId: string,
   db: PrismaClient = prisma,
-): Promise<{ contaId: string; origemLabel: string | null } | null> {
-  const link = await db.conviteLink.findUnique({
-    where: { id: conviteLinkId },
-    select: { contaId: true, estado: true, origemLabel: true },
+): Promise<{ accountId: string; sourceLabel: string | null } | null> {
+  const link = await db.inviteLink.findUnique({
+    where: { id: inviteLinkId },
+    select: { accountId: true, state: true, sourceLabel: true },
   });
-  if (!link || link.estado !== "ativo") return null;
-  return { contaId: link.contaId, origemLabel: link.origemLabel };
+  if (!link || link.state !== "ativo") return null;
+  return { accountId: link.accountId, sourceLabel: link.sourceLabel };
 }

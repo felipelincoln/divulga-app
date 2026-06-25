@@ -12,17 +12,17 @@
 //    no `depositar`).
 
 import { Prisma } from "@divulga/db";
-import { withConta } from "@divulga/db";
-import type { Pedido } from "@divulga/contracts";
+import { withAccount } from "@divulga/db";
+import type { Job } from "@divulga/contracts";
 
-import { idPedidoDisparo } from "./ids.js";
-import { pedidoRow } from "./pipeline.js";
-import type { DisparoRapidoEntrada, PipelineDeps } from "./tipos.js";
+import { blastJobId } from "./ids.js";
+import { jobRow } from "./pipeline.js";
+import type { QuickBlastInput, PipelineDeps } from "./tipos.js";
 
 /** Erro de validação do disparo rápido (→ 400 na API; nada gravado). */
-export class DisparoInvalidoError extends Error {
-  constructor(motivo: string) {
-    super(`disparo rápido inválido: ${motivo}`);
+export class InvalidBlastError extends Error {
+  constructor(reason: string) {
+    super(`disparo rápido inválido: ${reason}`);
     this.name = "DisparoInvalidoError";
   }
 }
@@ -31,88 +31,88 @@ export class DisparoInvalidoError extends Error {
  * §3 — dispara rápido. Idempotente por `disparoId`: replay/double-click reusa os
  * mesmos id_pedido (no-op). Retorna quantos grupos viraram pedido novo agora.
  */
-export async function dispararRapido(
+export async function blastQuick(
   deps: PipelineDeps,
-  e: DisparoRapidoEntrada,
-): Promise<{ aceitos: number }> {
-  const agora = (deps.now ?? (() => new Date()))();
+  e: QuickBlastInput,
+): Promise<{ accepted: number }> {
+  const now = (deps.now ?? (() => new Date()))();
 
   // 1. Validação. Mensagem não-vazia (ou mídia) e grupos não-vazio.
-  const temConteudo = e.mensagem.trim().length > 0 || e.midia !== undefined;
-  if (!temConteudo) {
-    throw new DisparoInvalidoError("mensagem vazia e sem mídia");
+  const hasContent = e.message.trim().length > 0 || e.media !== undefined;
+  if (!hasContent) {
+    throw new InvalidBlastError("mensagem vazia e sem mídia");
   }
-  if (e.grupos.length === 0) {
-    throw new DisparoInvalidoError("nenhum grupo selecionado");
+  if (e.groups.length === 0) {
+    throw new InvalidBlastError("nenhum grupo selecionado");
   }
 
-  let aceitos = 0;
+  let accepted = 0;
 
-  await withConta(
-    e.contaId,
+  await withAccount(
+    e.accountId,
     async (tx) => {
       // 2. Idempotência do LOTE. Replay → skipDuplicates no-op; segue mesmo assim.
-      await tx.disparo.createMany({
+      await tx.blast.createMany({
         data: [
           {
-            disparoId: e.disparoId,
-            contaId: e.contaId,
-            mensagem: e.mensagem,
-            statusAgregado: "enviando",
-            criadoEm: agora,
+            blastId: e.blastId,
+            accountId: e.accountId,
+            message: e.message,
+            aggregateStatus: "enviando",
+            createdAt: now,
           },
         ],
         skipDuplicates: true,
       });
 
       // 3. Fan-out — sem reserva de cooldown (PASSAGEM-LIVRE).
-      for (const grupoId of e.grupos) {
-        const idPedido = idPedidoDisparo({
-          contaId: e.contaId,
-          disparoId: e.disparoId,
-          grupoId,
+      for (const groupId of e.groups) {
+        const jobId = blastJobId({
+          accountId: e.accountId,
+          blastId: e.blastId,
+          groupId,
         });
 
-        const post: Pedido["post"] = e.midia
-          ? { tipo: "midia", texto: e.mensagem, midia: e.midia }
-          : { tipo: "card", texto: e.mensagem }; // raw, sem prévia/montagem
+        const post: Job["post"] = e.media
+          ? { type: "midia", text: e.message, media: e.media }
+          : { type: "card", text: e.message }; // raw, sem prévia/montagem
 
-        const envelope: Pedido = {
-          id_pedido: idPedido,
-          conta_id: e.contaId as Pedido["conta_id"],
-          grupo_id: grupoId as Pedido["grupo_id"],
-          origem: { tipo: "disparo_rapido", disparo_id: e.disparoId as never },
-          batch_id: e.disparoId as string as Pedido["batch_id"],
-          rate_key: `rapido:${e.disparoId}` as Pedido["rate_key"], // DISJUNTO
+        const envelope: Job = {
+          job_id: jobId,
+          account_id: e.accountId as Job["conta_id"],
+          group_id: groupId as Job["grupo_id"],
+          source: { type: "disparo_rapido", blast_id: e.blastId as never },
+          batch_id: e.blastId as string as Job["batch_id"],
+          rate_key: `rapido:${e.blastId}` as Job["rate_key"], // DISJUNTO
           post,
           // SEM template_version, SEM politica_disparo → nasce elegivel na fila.
         };
 
-        await tx.disparoGrupo.createMany({
-          data: [{ disparoId: e.disparoId, grupoId }],
+        await tx.blastGroup.createMany({
+          data: [{ blastId: e.blastId, groupId }],
           skipDuplicates: true,
         });
-        const insPedido = await tx.pedido.createMany({
-          data: [pedidoRow(envelope, agora)],
+        const insJob = await tx.job.createMany({
+          data: [jobRow(envelope, now)],
           skipDuplicates: true,
         });
         await tx.outbox.createMany({
           data: [
             {
-              contaId: e.contaId,
-              idPedido,
+              accountId: e.accountId,
+              jobId,
               payload: envelope as unknown as Prisma.InputJsonValue,
-              entregueAFila: false,
+              deliveredToQueue: false,
             },
           ],
           skipDuplicates: true,
         });
 
-        if (insPedido.count > 0) aceitos++;
+        if (insJob.count > 0) accepted++;
       }
     },
     deps.db,
   );
 
-  return { aceitos };
+  return { accepted };
 }

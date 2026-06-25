@@ -7,20 +7,20 @@
 // opcionais e injetadas por chamada quando a conta as cadastra — aqui montamos a
 // fachada central que sempre existe.
 
-import { criarRealShopeeClient } from "./real-client.js";
+import { createRealShopeeClient } from "./real-client.js";
 import type { RealClientDeps } from "./real-client.js";
 import type { ShopeeClient } from "./client.js";
-import type { ChaveCentral, ChavesConta } from "./types.js";
+import type { CentralKey, AccountKeys } from "./types.js";
 import { TokenBucket } from "./token-bucket.js";
 import {
-  transporteFetch,
+  transportFetch,
   dnsResolverNode,
-  fetcherImagemSeguro,
-  resolvedorEncurtadoSeguro,
+  secureImageFetcher,
+  secureShortlinkResolver,
 } from "./rede.js";
 
 /** Lê a chave CENTRAL (só-leitura) do ambiente. Lança se ausente — real-only. */
-export function chaveCentralDoEnv(env: NodeJS.ProcessEnv = process.env): ChaveCentral {
+export function centralKeyFromEnv(env: NodeJS.ProcessEnv = process.env): CentralKey {
   const appId = env.SHOPEE_CENTRAL_APP_ID;
   const appSecret = env.SHOPEE_CENTRAL_APP_SECRET;
   if (!appId || !appSecret) {
@@ -32,19 +32,19 @@ export function chaveCentralDoEnv(env: NodeJS.ProcessEnv = process.env): ChaveCe
 }
 
 /** Token-bucket default da chave central (teto global + por conta). */
-export function tokenBucketCentralPadrao(): TokenBucket {
+export function defaultCentralTokenBucket(): TokenBucket {
   return new TokenBucket({
-    capacidadeGlobal: 20,
-    refillGlobalPorSeg: 10,
-    capacidadePorConta: 5,
-    refillPorContaPorSeg: 2,
+    globalCapacity: 20,
+    globalRefillPerSec: 10,
+    perAccountCapacity: 5,
+    perAccountRefillPerSec: 2,
   });
 }
 
-export interface CriarShopeeDoEnvOpts {
+export interface CreateShopeeFromEnvOpts {
   /** Chaves DA CONTA (habilita conversão de afiliado) — opcional. */
-  chavesConta?: ChavesConta;
-  estadoChavesConta?: RealClientDeps["estadoChavesConta"];
+  accountKeys?: AccountKeys;
+  accountKeysState?: RealClientDeps["estadoChavesConta"];
   /** Permite injetar env/token-bucket em teste; default = process.env + padrão. */
   env?: NodeJS.ProcessEnv;
   tokenBucket?: TokenBucket;
@@ -55,16 +55,16 @@ export interface CriarShopeeDoEnvOpts {
  * caminho fake. A central (só-leitura) vem do env; o I/O de rede é o real
  * (transporteFetch + node:dns + anti-SSRF).
  */
-export function criarShopeeDoEnv(opts: CriarShopeeDoEnvOpts = {}): ShopeeClient {
+export function createShopeeFromEnv(opts: CreateShopeeFromEnvOpts = {}): ShopeeClient {
   const env = opts.env ?? process.env;
-  return criarRealShopeeClient({
-    central: chaveCentralDoEnv(env),
-    chavesConta: opts.chavesConta,
-    estadoChavesConta: opts.estadoChavesConta,
-    transporte: transporteFetch(),
-    tokenBucket: opts.tokenBucket ?? tokenBucketCentralPadrao(),
+  return createRealShopeeClient({
+    central: centralKeyFromEnv(env),
+    accountKeys: opts.accountKeys,
+    accountKeysState: opts.accountKeysState,
+    transport: transportFetch(),
+    tokenBucket: opts.tokenBucket ?? defaultCentralTokenBucket(),
     dns: dnsResolverNode,
-    fetchImagem: fetcherImagemSeguro,
-    resolverEncurtado: resolvedorEncurtadoSeguro(dnsResolverNode),
+    fetchImage: secureImageFetcher,
+    resolveShortlink: secureShortlinkResolver(dnsResolverNode),
   });
 }

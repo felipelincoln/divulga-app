@@ -65,8 +65,8 @@ describe("rotação de chave", () => {
 
   it("falha se a chave do blob foi removida do provider", () => {
     const blob = encrypt("perdido", provider({ k1 }, "k1"));
-    const semK1 = provider({ k2 }, "k2");
-    expect(() => decrypt(blob, semK1)).toThrow(/keyId desconhecido/);
+    const withoutK1 = provider({ k2 }, "k2");
+    expect(() => decrypt(blob, withoutK1)).toThrow(/keyId desconhecido/);
   });
 });
 
@@ -74,8 +74,8 @@ describe("falhas de autenticação (GCM)", () => {
   it("falha com a chave errada (mesmo keyId, bytes diferentes)", () => {
     const blob = encrypt("segredo", provider({ k1 }, "k1"));
     // Outro provider mapeia "k1" pra uma chave diferente.
-    const errada = provider({ k1: randomBytes(KEY_BYTES) }, "k1");
-    expect(() => decrypt(blob, errada)).toThrow();
+    const wrong = provider({ k1: randomBytes(KEY_BYTES) }, "k1");
+    expect(() => decrypt(blob, wrong)).toThrow();
   });
 
   it("falha se o ciphertext foi adulterado", () => {
@@ -106,11 +106,11 @@ describe("StaticKeyProvider validação", () => {
   });
 
   it("rejeita mapa vazio", () => {
-    expect(() => new StaticKeyProvider(new Map(), "x")).toThrow(/ao menos uma chave/);
+    expect(() => new StaticKeyProvider(new Map(), "x")).toThrow(/ao menos uma key/);
   });
 
   it("rejeita currentKeyId ausente do mapa", () => {
-    expect(() => provider({ k1 }, "k9")).toThrow(/não está no mapa/);
+    expect(() => provider({ k1 }, "k9")).toThrow(/não está no map/);
   });
 
   it("lista os keyIds conhecidos", () => {

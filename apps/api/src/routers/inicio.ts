@@ -6,33 +6,33 @@
 //  - total de membros (soma do membros_count dos grupos cobertos ativos).
 // O membros_count é o snapshot do discovery (reconciliarMembership).
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 
 import { router, publicProcedure } from "../trpc.js";
 
-export const inicioRouter = router({
-  resumo: publicProcedure.query(async ({ ctx }) => {
-    return withConta(
-      ctx.contaId,
+export const homeRouter = router({
+  summary: publicProcedure.query(async ({ ctx }) => {
+    return withAccount(
+      ctx.accountId,
       async (tx) => {
-        const [chipsConectados, gruposAg] = await Promise.all([
+        const [connectedChips, groupsAgg] = await Promise.all([
           tx.chip.count({
-            where: { contaId: ctx.contaId, estadoSessao: "aberto" },
+            where: { accountId: ctx.accountId, sessionState: "aberto" },
           }),
-          tx.grupo.aggregate({
+          tx.group.aggregate({
             where: {
-              contaId: ctx.contaId,
-              estado: "ativo",
+              accountId: ctx.accountId,
+              state: "ativo",
               membership: { in: ["ativo", "curado", "cheio"] },
             },
             _count: { _all: true },
-            _sum: { membrosCount: true },
+            _sum: { membersCount: true },
           }),
         ]);
         return {
-          chipsConectados,
-          gruposCobertosAtivos: gruposAg._count._all,
-          totalMembros: gruposAg._sum.membrosCount ?? 0,
+          connectedChips,
+          activeCoveredGroups: groupsAgg._count._all,
+          totalMembers: groupsAgg._sum.membersCount ?? 0,
         };
       },
       ctx.db,

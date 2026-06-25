@@ -33,7 +33,7 @@ const SLUG_BYTES = 8;
  * INSERT por par é get-or-create; uma colisão de slug entre PARES distintos
  * lançaria no INSERT e a chamada seria reexecutada pelo replay do producer).
  */
-export function gerarSlugCurto(): string {
+export function generateShortSlug(): string {
   const buf = randomBytes(SLUG_BYTES);
   let out = "";
   for (const b of buf) out += BASE62[b % 62];
@@ -42,28 +42,28 @@ export function gerarSlugCurto(): string {
 
 export interface WrapperRow {
   id: string;
-  contaId: string;
+  accountId: string;
   batchId: string;
-  grupoId: string;
-  produtoCanonicoId: string;
-  destino: string;
+  groupId: string;
+  canonicalProductId: string;
+  destination: string;
 }
 
 export interface WrapperStore {
   /** Lê o wrapper da tripla (batch, grupo, produto), se já existe. */
-  buscar(
+  find(
     batchId: string,
-    grupoId: string,
-    produtoCanonicoId: string,
+    groupId: string,
+    canonicalProductId: string,
   ): Promise<WrapperRow | null>;
   /**
    * Insere o wrapper; ON CONFLICT (batch_id, grupo_id, produto_canonico_id) NÃO
    * recria — retorna o existente. Idempotente sob concorrência.
    */
-  inserir(row: WrapperRow): Promise<WrapperRow>;
+  insert(row: WrapperRow): Promise<WrapperRow>;
 }
 
-export interface GerarSlug {
+export interface GenerateSlug {
   (): string;
 }
 
@@ -72,15 +72,15 @@ export interface WrapperRepoDeps {
   /** Base pública do redirector (ex. https://r.divulga.app). Sem barra final. */
   baseUrl: string;
   /** Gera o slug curto (PK pública) do wrapper. Default na borda = gerarSlugCurto. */
-  gerarSlug: GerarSlug;
+  generateSlug: GenerateSlug;
 }
 
-export interface WrapperPublico {
+export interface PublicWrapper {
   /** Slug curto (PK) — o identificador PÚBLICO na rota /r/:slug. */
   id: string;
   /** URL completa /r/:slug pronta pra ir na mensagem. */
   url: string;
-  destino: string;
+  destination: string;
 }
 
 /**
@@ -90,43 +90,43 @@ export interface WrapperPublico {
  * `destino` é exigido só na criação (link real do produto). Em chamadas
  * subsequentes o destino persistido é mantido (estável no link já postado).
  */
-export async function obterOuCriarWrapper(
+export async function getOrCreateWrapper(
   deps: WrapperRepoDeps,
   p: {
-    contaId: string;
+    accountId: string;
     batchId: string;
-    grupoId: string;
-    produtoCanonicoId: string;
-    destino: string;
+    groupId: string;
+    canonicalProductId: string;
+    destination: string;
   },
-): Promise<WrapperPublico> {
-  const existente = await deps.store.buscar(
+): Promise<PublicWrapper> {
+  const existing = await deps.store.find(
     p.batchId,
-    p.grupoId,
-    p.produtoCanonicoId,
+    p.groupId,
+    p.canonicalProductId,
   );
   const row =
-    existente ??
-    (await deps.store.inserir({
-      id: deps.gerarSlug(),
-      contaId: p.contaId,
+    existing ??
+    (await deps.store.insert({
+      id: deps.generateSlug(),
+      accountId: p.accountId,
       batchId: p.batchId,
-      grupoId: p.grupoId,
-      produtoCanonicoId: p.produtoCanonicoId,
-      destino: p.destino,
+      groupId: p.groupId,
+      canonicalProductId: p.canonicalProductId,
+      destination: p.destination,
     }));
 
-  return montarPublico(deps, row);
+  return buildPublic(deps, row);
 }
 
-function montarPublico(
+function buildPublic(
   deps: Pick<WrapperRepoDeps, "baseUrl">,
   row: WrapperRow,
-): WrapperPublico {
+): PublicWrapper {
   const base = deps.baseUrl.replace(/\/+$/, "");
   return {
     id: row.id,
     url: `${base}/r/${encodeURIComponent(row.id)}`,
-    destino: row.destino,
+    destination: row.destination,
   };
 }

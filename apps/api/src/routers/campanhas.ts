@@ -20,64 +20,64 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withConta } from "@divulga/db";
-import { reverter as reverterDominio } from "@divulga/domain";
+import { withAccount } from "@divulga/db";
+import { revert as revertDomain } from "@divulga/domain";
 
-import { router, publicProcedure, efeitoExternoProcedure } from "../trpc.js";
-import { acionarColagem, depsReverter, forcarLink } from "../acionar.js";
+import { router, publicProcedure, externalEffectProcedure } from "../trpc.js";
+import { triggerPaste, revertDeps, forceLink } from "../acionar.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
 const cursorInput = z.object({
   cursor: z.string().uuid().optional(),
-  limite: z.number().int().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
 });
 
-const statusCampanha = z.enum(["rascunho", "ativa", "pausada", "arquivada"]);
+const campaignStatus = z.enum(["rascunho", "ativa", "pausada", "arquivada"]);
 
 const previewInput = z
   .object({
-    titulo: z.boolean().optional(),
-    descricao: z.boolean().optional(),
-    imagem: z.enum(["original", "paisagem"]).optional(),
-    corFundo: z
+    title: z.boolean().optional(),
+    description: z.boolean().optional(),
+    image: z.enum(["original", "paisagem"]).optional(),
+    backgroundColor: z
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/)
       .optional(),
-    modo: z.enum(["card", "midia"]).optional(),
+    mode: z.enum(["card", "midia"]).optional(),
   })
   .optional();
 
-const criarCampanhaInput = z.object({
-  nome: z.string().min(1),
+const createCampaignInput = z.object({
+  name: z.string().min(1),
   templateId: z.string().uuid().optional(),
-  cupomId: z.string().uuid().optional(),
-  fonte: z.enum(["grupo_entrada", "colagem"]).optional(),
-  fonteConfig: z.record(z.unknown()).optional(),
-  gruposAlvoIds: z.array(z.string().uuid()).optional(),
-  janela: z.object({ inicio: z.string(), fim: z.string() }).optional(),
-  diasSemana: z.array(z.number().int().min(0).max(6)).optional(),
-  intervaloMs: z.number().int().positive().optional(),
-  cooldownDuracaoOverrideMs: z.number().int().positive().optional(),
-  converterAfiliado: z.boolean().optional(),
+  couponId: z.string().uuid().optional(),
+  source: z.enum(["grupo_entrada", "colagem"]).optional(),
+  sourceConfig: z.record(z.unknown()).optional(),
+  targetGroupIds: z.array(z.string().uuid()).optional(),
+  window: z.object({ start: z.string(), end: z.string() }).optional(),
+  daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
+  intervalMs: z.number().int().positive().optional(),
+  cooldownDurationOverrideMs: z.number().int().positive().optional(),
+  convertAffiliate: z.boolean().optional(),
   preview: previewInput,
 });
 
-const editarCampanhaInput = criarCampanhaInput.partial().extend({
+const editCampaignInput = createCampaignInput.partial().extend({
   id: z.string().uuid(),
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Aplica os campos de preview (achatados no schema da tabela). */
-function camposPreview(p?: z.infer<typeof previewInput>) {
+function previewFields(p?: z.infer<typeof previewInput>) {
   if (!p) return {};
   return {
-    ...(p.titulo !== undefined && { previewTitulo: p.titulo }),
-    ...(p.descricao !== undefined && { previewDescricao: p.descricao }),
-    ...(p.imagem !== undefined && { previewImagem: p.imagem }),
-    ...(p.corFundo !== undefined && { previewCorFundo: p.corFundo }),
-    ...(p.modo !== undefined && { previewModo: p.modo }),
+    ...(p.title !== undefined && { previewTitle: p.title }),
+    ...(p.description !== undefined && { previewDescription: p.description }),
+    ...(p.image !== undefined && { previewImage: p.image }),
+    ...(p.backgroundColor !== undefined && { previewBackgroundColor: p.backgroundColor }),
+    ...(p.mode !== undefined && { previewMode: p.mode }),
   };
 }
 
@@ -85,32 +85,32 @@ function camposPreview(p?: z.infer<typeof previewInput>) {
 // Router
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const campanhasRouter = router({
+export const campaignsRouter = router({
   // ── LISTA ──────────────────────────────────────────────────────────────────
   list: publicProcedure
-    .input(cursorInput.extend({ status: statusCampanha.optional() }).optional())
+    .input(cursorInput.extend({ status: campaignStatus.optional() }).optional())
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanha.findMany({
+          tx.campaign.findMany({
             where: {
-              contaId: ctx.contaId,
-              estado: { not: "arquivado" },
+              accountId: ctx.accountId,
+              state: { not: "arquivado" },
               ...(input?.status ? { status: input.status } : {}),
             },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = temMais ? rows.slice(0, limite) : rows;
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
       return {
         items,
-        nextCursor: temMais ? items[items.length - 1]!.id : undefined,
+        nextCursor: hasMore ? items[items.length - 1]!.id : undefined,
       };
     }),
 
@@ -118,12 +118,12 @@ export const campanhasRouter = router({
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const c = await withConta(
-        ctx.contaId,
+      const c = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanha.findUnique({
+          tx.campaign.findUnique({
             where: { id: input.id },
-            include: { grupos: true, template: true, cupom: true },
+            include: { groups: true, template: true, coupon: true },
           }),
         ctx.db,
       );
@@ -133,29 +133,29 @@ export const campanhasRouter = router({
 
   // ── CRIA ────────────────────────────────────────────────────────────────────
   create: publicProcedure
-    .input(criarCampanhaInput)
+    .input(createCampaignInput)
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanha.create({
+          tx.campaign.create({
             data: {
-              contaId: ctx.contaId,
-              nome: input.nome,
+              accountId: ctx.accountId,
+              name: input.name,
               templateId: input.templateId,
-              cupomId: input.cupomId,
-              fonte: input.fonte ?? "grupo_entrada",
-              fonteConfig: input.fonteConfig as never,
-              janela: input.janela as never,
-              diasSemana: input.diasSemana ?? [],
-              intervaloMs: input.intervaloMs,
-              cooldownDuracaoOverrideMs: input.cooldownDuracaoOverrideMs,
-              converterAfiliado: input.converterAfiliado ?? false,
-              ...camposPreview(input.preview),
-              ...(input.gruposAlvoIds && input.gruposAlvoIds.length > 0
+              couponId: input.couponId,
+              source: input.source ?? "grupo_entrada",
+              sourceConfig: input.sourceConfig as never,
+              window: input.window as never,
+              daysOfWeek: input.daysOfWeek ?? [],
+              intervalMs: input.intervalMs,
+              cooldownDurationOverrideMs: input.cooldownDurationOverrideMs,
+              convertAffiliate: input.convertAffiliate ?? false,
+              ...previewFields(input.preview),
+              ...(input.targetGroupIds && input.targetGroupIds.length > 0
                 ? {
-                    grupos: {
-                      create: input.gruposAlvoIds.map((grupoId) => ({ grupoId })),
+                    groups: {
+                      create: input.targetGroupIds.map((groupId) => ({ groupId })),
                     },
                   }
                 : {}),
@@ -167,39 +167,39 @@ export const campanhasRouter = router({
 
   // ── EDITA ───────────────────────────────────────────────────────────────────
   update: publicProcedure
-    .input(editarCampanhaInput)
+    .input(editCampaignInput)
     .mutation(async ({ ctx, input }) => {
-      const { id, gruposAlvoIds, preview, ...rest } = input;
-      return withConta(
-        ctx.contaId,
+      const { id, targetGroupIds, preview, ...rest } = input;
+      return withAccount(
+        ctx.accountId,
         async (tx) => {
           // re-sincroniza grupos-alvo se vier no input (substitui o set).
-          if (gruposAlvoIds) {
-            await tx.campanhaGrupo.deleteMany({ where: { campanhaId: id } });
-            if (gruposAlvoIds.length > 0) {
-              await tx.campanhaGrupo.createMany({
-                data: gruposAlvoIds.map((grupoId) => ({ campanhaId: id, grupoId })),
+          if (targetGroupIds) {
+            await tx.campaignGroup.deleteMany({ where: { campaignId: id } });
+            if (targetGroupIds.length > 0) {
+              await tx.campaignGroup.createMany({
+                data: targetGroupIds.map((groupId) => ({ campaignId: id, groupId })),
               });
             }
           }
-          return tx.campanha.update({
+          return tx.campaign.update({
             where: { id },
             data: {
-              ...(rest.nome !== undefined && { nome: rest.nome }),
+              ...(rest.name !== undefined && { name: rest.name }),
               ...(rest.templateId !== undefined && { templateId: rest.templateId }),
-              ...(rest.cupomId !== undefined && { cupomId: rest.cupomId }),
-              ...(rest.fonte !== undefined && { fonte: rest.fonte }),
-              ...(rest.fonteConfig !== undefined && { fonteConfig: rest.fonteConfig as never }),
-              ...(rest.janela !== undefined && { janela: rest.janela as never }),
-              ...(rest.diasSemana !== undefined && { diasSemana: rest.diasSemana }),
-              ...(rest.intervaloMs !== undefined && { intervaloMs: rest.intervaloMs }),
-              ...(rest.cooldownDuracaoOverrideMs !== undefined && {
-                cooldownDuracaoOverrideMs: rest.cooldownDuracaoOverrideMs,
+              ...(rest.couponId !== undefined && { couponId: rest.couponId }),
+              ...(rest.source !== undefined && { source: rest.source }),
+              ...(rest.sourceConfig !== undefined && { sourceConfig: rest.sourceConfig as never }),
+              ...(rest.window !== undefined && { window: rest.window as never }),
+              ...(rest.daysOfWeek !== undefined && { daysOfWeek: rest.daysOfWeek }),
+              ...(rest.intervalMs !== undefined && { intervalMs: rest.intervalMs }),
+              ...(rest.cooldownDurationOverrideMs !== undefined && {
+                cooldownDurationOverrideMs: rest.cooldownDurationOverrideMs,
               }),
-              ...(rest.converterAfiliado !== undefined && {
-                converterAfiliado: rest.converterAfiliado,
+              ...(rest.convertAffiliate !== undefined && {
+                convertAffiliate: rest.convertAffiliate,
               }),
-              ...camposPreview(preview),
+              ...previewFields(preview),
             },
           });
         },
@@ -211,10 +211,10 @@ export const campanhasRouter = router({
   pause: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanha.update({ where: { id: input.id }, data: { status: "pausada" } }),
+          tx.campaign.update({ where: { id: input.id }, data: { status: "pausada" } }),
         ctx.db,
       );
     }),
@@ -222,10 +222,10 @@ export const campanhasRouter = router({
   resume: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanha.update({ where: { id: input.id }, data: { status: "ativa" } }),
+          tx.campaign.update({ where: { id: input.id }, data: { status: "ativa" } }),
         ctx.db,
       );
     }),
@@ -234,12 +234,12 @@ export const campanhasRouter = router({
   archive: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanha.update({
+          tx.campaign.update({
             where: { id: input.id },
-            data: { estado: "arquivado", status: "arquivada", arquivadoEm: new Date() },
+            data: { state: "arquivado", status: "arquivada", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -259,70 +259,70 @@ export const campanhasRouter = router({
       // carrega as chaves DA CONTA (estado=ativa → conversão de afiliado real).
       // NÃO passamos ctx.shopee (fachada só-central da request); deixar acionar
       // resolver via depsPadraoDaConta.
-      const resultadoPorLinha: Array<{
+      const resultPerLine: Array<{
         link: string;
         status: "valido" | "invalido" | "loja_nao_suportada" | "resolucao_indisponivel";
-        produtoId?: string;
-        gruposDisparados?: number;
-        motivo?: string;
+        productId?: string;
+        firedGroups?: number;
+        reason?: string;
       }> = [];
 
       for (const link of input.links) {
         try {
-          const r = await acionarColagem(ctx.contaId, input.id, link);
-          resultadoPorLinha.push({
+          const r = await triggerPaste(ctx.accountId, input.id, link);
+          resultPerLine.push({
             link,
             status:
-              r.desfecho === "resolvido"
+              r.outcome === "resolvido"
                 ? "valido"
-                : r.desfecho === "link_invalido"
+                : r.outcome === "link_invalido"
                   ? "invalido"
                   : "resolucao_indisponivel",
-            produtoId: r.produtoCanonicoId,
-            gruposDisparados: r.gruposDisparados,
-            ...(r.desfecho !== "resolvido" && { motivo: r.desfecho }),
+            productId: r.canonicalProductId,
+            firedGroups: r.firedGroups,
+            ...(r.outcome !== "resolvido" && { reason: r.outcome }),
           });
         } catch (err) {
-          resultadoPorLinha.push({
+          resultPerLine.push({
             link,
             status: "resolucao_indisponivel",
-            motivo: err instanceof Error ? err.message : "erro",
+            reason: err instanceof Error ? err.message : "erro",
           });
         }
       }
-      return { resultadoPorLinha };
+      return { resultPerLine };
     }),
 
   // ── LOG (status por link postado) ───────────────────────────────────────────
   log: publicProcedure
     .input(z.object({ id: z.string().uuid() }).merge(cursorInput))
     .query(async ({ ctx, input }) => {
-      const limite = input.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.campanhaLinkStatus.findMany({
-            where: { contaId: ctx.contaId, campanhaId: input.id },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+          tx.campaignLinkStatus.findMany({
+            where: { accountId: ctx.accountId, campaignId: input.id },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = temMais ? rows.slice(0, limite) : rows;
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
       return {
         items: items.map((r) => ({
           linkId: r.id,
-          link: r.linkCru,
-          recebidoEm: r.criadoEm,
+          link: r.rawLink,
+          receivedAt: r.createdAt,
           status: r.status,
-          motivo: r.motivo ?? undefined,
-          reacao: r.reacaoAplicada,
-          gruposEsperados: r.gruposEsperados,
-          gruposTerminais: r.gruposTerminais,
+          reason: r.reason ?? undefined,
+          reaction: r.reactionApplied,
+          expectedGroups: r.expectedGroups,
+          terminalGroups: r.terminalGroups,
         })),
-        nextCursor: temMais ? items[items.length - 1]!.id : undefined,
+        nextCursor: hasMore ? items[items.length - 1]!.id : undefined,
       };
     }),
 
@@ -330,30 +330,30 @@ export const campanhasRouter = router({
   // batch_id = campanha_id por disparo da campanha. Expõe os lotes p/ a UI de
   // reverter descobrir o que pode ser desfeito. A agregação fina (estado por
   // lote) é runtime da fila/producer. WIRE-RUNTIME: por ora derivamos do pedido.
-  lotes: publicProcedure
+  batches: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       // batch_id de uma campanha = o próprio id (origem=campanha). Agregamos os
       // pedidos por estado p/ a UI saber se há o que reverter.
-      const agregado = await withConta(
-        ctx.contaId,
+      const aggregate = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.pedido.groupBy({
+          tx.job.groupBy({
             by: ["estado"],
-            where: { contaId: ctx.contaId, batchId: input.id },
+            where: { accountId: ctx.accountId, batchId: input.id },
             _count: { _all: true },
           }),
         ctx.db,
       );
-      const porEstado = Object.fromEntries(
-        agregado.map((a) => [a.estado, a._count._all]),
+      const perState = Object.fromEntries(
+        aggregate.map((a) => [a.state, a._count._all]),
       );
       return {
         items: [
           {
             batchId: input.id,
-            porEstado,
-            revertivel: (porEstado["pendente"] ?? 0) > 0 || (porEstado["entregue"] ?? 0) > 0,
+            perState,
+            revertible: (perState["pendente"] ?? 0) > 0 || (perState["entregue"] ?? 0) > 0,
           },
         ],
       };
@@ -365,38 +365,38 @@ export const campanhasRouter = router({
   // link→produto (shopeeDaConta), carrega o snapshot, monta o `post` por grupo e
   // chama o domínio `forcar` (reserva forçada + auditoria + bloqueio-por-original-
   // em-voo). O relay deposita os pedidos forçados na fila.
-  forcar: efeitoExternoProcedure
+  force: externalEffectProcedure
     .input(
       z.object({
         id: z.string().uuid(), // campanhaId
         link: z.string().min(1),
-        gruposIds: z.array(z.string().uuid()).optional(),
+        groupIds: z.array(z.string().uuid()).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const r = await forcarLink({
-        contaId: ctx.contaId,
-        campanhaId: input.id,
-        linkCru: input.link,
-        gruposIds: input.gruposIds,
+      const r = await forceLink({
+        accountId: ctx.accountId,
+        campaignId: input.id,
+        rawLink: input.link,
+        groupIds: input.groupIds,
         idempotencyKey: ctx.idempotencyKey,
-        quem: "operador",
+        who: "operador",
       });
-      if (r.desfecho !== "resolvido") {
+      if (r.outcome !== "resolvido") {
         // link inválido (não é produto) ou resolução transitória indisponível.
         throw new TRPCError({
-          code: r.desfecho === "link_invalido" ? "BAD_REQUEST" : "TIMEOUT",
+          code: r.outcome === "link_invalido" ? "BAD_REQUEST" : "TIMEOUT",
           message:
-            r.desfecho === "link_invalido"
+            r.outcome === "link_invalido"
               ? "link não resolve em produto (forçar só vale p/ produto da campanha)"
               : "resolução do produto indisponível agora — tente de novo",
         });
       }
       return {
-        produtoCanonicoId: r.produtoCanonicoId,
-        forcados: r.forcados,
-        bloqueados: r.bloqueados,
-        itens: r.itens,
+        canonicalProductId: r.canonicalProductId,
+        forced: r.forced,
+        blocked: r.blocked,
+        items: r.items,
       };
     }),
 
@@ -405,11 +405,11 @@ export const campanhasRouter = router({
   // revoke (enviado) + revogar-ao-confirmar (em voo). Os hooks vivos (fila.cancelar
   // + transportePorChip) vêm da orquestração via `runtimeControlesDaConta` — no
   // all-in-one (api+workers no mesmo processo) FUNCIONA de verdade.
-  reverter: efeitoExternoProcedure
+  revert: externalEffectProcedure
     .input(z.object({ batchId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const deps = depsReverter(ctx);
-      const r = await reverterDominio(deps, ctx.contaId, input.batchId);
+      const deps = revertDeps(ctx);
+      const r = await revertDomain(deps, ctx.accountId, input.batchId);
       return r;
     }),
 });

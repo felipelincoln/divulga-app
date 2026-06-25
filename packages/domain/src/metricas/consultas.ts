@@ -16,20 +16,20 @@
 //   - recibo casa por messageId→envio (aqui: messageId do despacho).
 
 import type { PrismaClient } from "@divulga/db";
-import { prisma as prismaSingleton, withConta } from "@divulga/db";
+import { prisma as prismaSingleton, withAccount } from "@divulga/db";
 
 import type {
-  Funil,
-  Janela,
-  LinhaCampanha,
-  LinhaCaptacao,
-  LinhaGrupo,
-  LinhaLeitor,
-  RelatorioCaptacao,
-  RelatorioLeitores,
-  RelatorioPorCampanha,
-  RelatorioPorGrupo,
-  VisaoGeral,
+  Funnel,
+  Window,
+  CampaignRow,
+  CaptureRow,
+  GroupRow,
+  ReaderRow,
+  CaptureReport,
+  ReadersReport,
+  ReportByCampaign,
+  ReportByGroup,
+  Overview,
 } from "./tipos.js";
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -37,13 +37,13 @@ import type {
 // ────────────────────────────────────────────────────────────────────────────
 
 interface Args {
-  readonly desde: Date;
-  readonly ate: Date;
+  readonly since: Date;
+  readonly until: Date;
   readonly client?: PrismaClient;
 }
 
-function janela(desde: Date, ate: Date): Janela {
-  return { desde, ate };
+function window(since: Date, until: Date): Window {
+  return { since, until };
 }
 
 /**
@@ -52,52 +52,52 @@ function janela(desde: Date, ate: Date): Janela {
  * `(batch_id, grupo_id)`. Sem envio correspondente = ÓRFÃO → "não atribuído"
  * (metricas.md §Atribuição "Órfão ... contabilizado, nunca descartado calado").
  */
-async function contarCliques(
-  contaId: string,
+async function countClicks(
+  accountId: string,
   args: Args,
-  filtro?: { batchId?: string; grupoId?: string },
-): Promise<{ atribuidos: number; naoAtribuidos: number; porChave: Map<string, number> }> {
+  filter?: { batchId?: string; groupId?: string },
+): Promise<{ attributed: number; unattributed: number; byKey: Map<string, number> }> {
   const client = args.client ?? prismaSingleton;
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const cliques = await tx.cliqueEvento.findMany({
+      const clicks = await tx.clickEvent.findMany({
         where: {
-          contaId,
-          tipo: "produto",
-          ts: { gte: args.desde, lt: args.ate },
-          ...(filtro?.batchId ? { batchId: filtro.batchId } : {}),
-          ...(filtro?.grupoId ? { grupoId: filtro.grupoId } : {}),
+          accountId,
+          type: "produto",
+          ts: { gte: args.since, lt: args.until },
+          ...(filter?.batchId ? { batchId: filter.batchId } : {}),
+          ...(filter?.groupId ? { groupId: filter.groupId } : {}),
         },
-        select: { batchId: true, grupoId: true },
+        select: { batchId: true, groupId: true },
       });
 
       // Conjunto de pares (batch,grupo) que TÊM envio — o pedido é o registro do
       // producer que carrega batch_id×grupo (a base "entregas" do funil também).
-      const pedidos = await tx.pedido.findMany({
+      const jobs = await tx.job.findMany({
         where: {
-          contaId,
-          ...(filtro?.batchId ? { batchId: filtro.batchId } : {}),
-          ...(filtro?.grupoId ? { grupoId: filtro.grupoId } : {}),
+          accountId,
+          ...(filter?.batchId ? { batchId: filter.batchId } : {}),
+          ...(filter?.groupId ? { groupId: filter.groupId } : {}),
         },
-        select: { batchId: true, grupoId: true },
+        select: { batchId: true, groupId: true },
         distinct: ["batchId", "grupoId"],
       });
-      const comEnvio = new Set(pedidos.map((p) => `${p.batchId}::${p.grupoId}`));
+      const withSend = new Set(jobs.map((p) => `${p.batchId}::${p.groupId}`));
 
-      let atribuidos = 0;
-      let naoAtribuidos = 0;
-      const porChave = new Map<string, number>();
-      for (const c of cliques) {
-        const chave = `${c.batchId}::${c.grupoId}`;
-        if (comEnvio.has(chave)) {
-          atribuidos++;
-          porChave.set(chave, (porChave.get(chave) ?? 0) + 1);
+      let attributed = 0;
+      let unattributed = 0;
+      const byKey = new Map<string, number>();
+      for (const c of clicks) {
+        const key = `${c.batchId}::${c.groupId}`;
+        if (withSend.has(key)) {
+          attributed++;
+          byKey.set(key, (byKey.get(key) ?? 0) + 1);
         } else {
-          naoAtribuidos++;
+          unattributed++;
         }
       }
-      return { atribuidos, naoAtribuidos, porChave };
+      return { attributed, unattributed, byKey };
     },
     client,
   );
@@ -114,51 +114,51 @@ async function contarCliques(
  *  - leitores distintos → PISO
  * `nao_atribuido` = cliques órfãos (sem envio), contabilizado à parte.
  */
-export async function visaoGeral(contaId: string, args: Args): Promise<VisaoGeral> {
+export async function overview(accountId: string, args: Args): Promise<Overview> {
   const client = args.client ?? prismaSingleton;
-  const j = janela(args.desde, args.ate);
+  const j = window(args.since, args.until);
 
-  const cli = await contarCliques(contaId, args);
+  const cli = await countClicks(accountId, args);
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
       // Comissão DEFASADA: estimada = soma ao-vivo de não-canceladas; confirmada
       // = soma validada. cancelada NÃO soma (estorno).
-      const comAgg = await tx.comissao.aggregate({
-        where: { contaId, estado: { not: "cancelada" }, janelaEm: { gte: args.desde, lte: args.ate } },
-        _sum: { receitaAoVivo: true, receitaValidada: true },
+      const comAgg = await tx.commission.aggregate({
+        where: { accountId, state: { not: "cancelada" }, windowAt: { gte: args.since, lte: args.until } },
+        _sum: { liveRevenue: true, validatedRevenue: true },
       });
 
       // Entregas = pedidos terminados em `entregue` (producer conhece batch×grupo).
-      const entregas = await tx.pedido.count({
-        where: { contaId, estado: "entregue", depositadoEm: { gte: args.desde, lt: args.ate } },
+      const deliveries = await tx.job.count({
+        where: { accountId, state: "entregue", depositedAt: { gte: args.since, lt: args.until } },
       });
 
       // Leitores distintos PISO: pseudônimos distintos (cota inferior, nunca taxa).
-      const lids = await tx.reciboLeitura.findMany({
-        where: { contaId, criadoEm: { gte: args.desde, lt: args.ate } },
+      const lids = await tx.readReceipt.findMany({
+        where: { accountId, createdAt: { gte: args.since, lt: args.until } },
         select: { userHash: true },
         distinct: ["userHash"],
       });
 
       return {
-        janela: j,
-        cliques: { valor: cli.atribuidos, fonte_confiabilidade: "firme", janela: j },
-        comissao_estimada: {
-          valor: Number(comAgg._sum.receitaAoVivo ?? 0),
-          fonte_confiabilidade: "defasada",
-          janela: j,
+        window: j,
+        clicks: { value: cli.attributed, source_reliability: "firme", window: j },
+        estimated_commission: {
+          value: Number(comAgg._sum.liveRevenue ?? 0),
+          source_reliability: "defasada",
+          window: j,
         },
-        comissao_confirmada: {
-          valor: Number(comAgg._sum.receitaValidada ?? 0),
-          fonte_confiabilidade: "defasada",
-          janela: j,
+        confirmed_commission: {
+          value: Number(comAgg._sum.validatedRevenue ?? 0),
+          source_reliability: "defasada",
+          window: j,
         },
-        entregas: { valor: entregas, fonte_confiabilidade: "firme", janela: j },
-        leitores_distintos: { valor: lids.length, fonte_confiabilidade: "piso", janela: j },
-        nao_atribuido: cli.naoAtribuidos,
-      } satisfies VisaoGeral;
+        deliveries: { value: deliveries, source_reliability: "firme", window: j },
+        distinct_readers: { value: lids.length, source_reliability: "piso", window: j },
+        unattributed: cli.unattributed,
+      } satisfies Overview;
     },
     client,
   );
@@ -168,72 +168,72 @@ export async function visaoGeral(contaId: string, args: Args): Promise<VisaoGera
 // 2) POR CAMPANHA
 // ────────────────────────────────────────────────────────────────────────────
 
-export async function porCampanha(contaId: string, args: Args): Promise<RelatorioPorCampanha> {
+export async function byCampaign(accountId: string, args: Args): Promise<ReportByCampaign> {
   const client = args.client ?? prismaSingleton;
-  const j = janela(args.desde, args.ate);
-  const cli = await contarCliques(contaId, args);
+  const j = window(args.since, args.until);
+  const cli = await countClicks(accountId, args);
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
       // cliques por campanha (batch_id) — só os ATRIBUÍDOS (têm envio).
-      const cliquesPorCampanha = new Map<string, number>();
-      for (const [chave, n] of cli.porChave) {
-        const batch = chave.split("::")[0]!;
-        cliquesPorCampanha.set(batch, (cliquesPorCampanha.get(batch) ?? 0) + n);
+      const clicksByCampaign = new Map<string, number>();
+      for (const [key, n] of cli.byKey) {
+        const batch = key.split("::")[0]!;
+        clicksByCampaign.set(batch, (clicksByCampaign.get(batch) ?? 0) + n);
       }
 
       // entregas por campanha (batch_id) = pedidos entregues.
-      const entregasRows = await tx.pedido.groupBy({
+      const entregasRows = await tx.job.groupBy({
         by: ["batchId"],
-        where: { contaId, estado: "entregue", depositadoEm: { gte: args.desde, lt: args.ate } },
+        where: { accountId, state: "entregue", depositedAt: { gte: args.since, lt: args.until } },
         _count: { _all: true },
       });
-      const entregasPorCampanha = new Map(entregasRows.map((r) => [r.batchId, r._count._all]));
+      const deliveriesByCampaign = new Map(entregasRows.map((r) => [r.batchId, r._count._all]));
 
       // comissão por campanha (estado≠cancelada).
-      const comissoes = await tx.comissao.findMany({
-        where: { contaId, estado: { not: "cancelada" }, janelaEm: { gte: args.desde, lte: args.ate } },
-        select: { campanhaId: true, receitaAoVivo: true, receitaValidada: true },
+      const commissions = await tx.commission.findMany({
+        where: { accountId, state: { not: "cancelada" }, windowAt: { gte: args.since, lte: args.until } },
+        select: { campaignId: true, liveRevenue: true, validatedRevenue: true },
       });
-      const comPorCampanha = new Map<
+      const commByCampaign = new Map<
         string,
-        { estimada: number; confirmada: number; conversoes: number }
+        { estimated: number; confirmed: number; conversions: number }
       >();
-      for (const c of comissoes) {
-        const cur = comPorCampanha.get(c.campanhaId) ?? { estimada: 0, confirmada: 0, conversoes: 0 };
-        cur.estimada += Number(c.receitaAoVivo);
-        cur.confirmada += Number(c.receitaValidada ?? 0);
-        cur.conversoes += 1;
-        comPorCampanha.set(c.campanhaId, cur);
+      for (const c of commissions) {
+        const cur = commByCampaign.get(c.campaignId) ?? { estimated: 0, confirmed: 0, conversions: 0 };
+        cur.estimated += Number(c.liveRevenue);
+        cur.confirmed += Number(c.validatedRevenue ?? 0);
+        cur.conversions += 1;
+        commByCampaign.set(c.campaignId, cur);
       }
 
-      const campanhas = new Set<string>([
-        ...cliquesPorCampanha.keys(),
-        ...entregasPorCampanha.keys(),
-        ...comPorCampanha.keys(),
+      const campaigns = new Set<string>([
+        ...clicksByCampaign.keys(),
+        ...deliveriesByCampaign.keys(),
+        ...commByCampaign.keys(),
       ]);
 
-      const linhas: LinhaCampanha[] = [...campanhas].map((campanha_id) => {
-        const com = comPorCampanha.get(campanha_id);
+      const rows: CampaignRow[] = [...campaigns].map((campaign_id) => {
+        const com = commByCampaign.get(campaign_id);
         return {
-          campanha_id,
-          cliques: cliquesPorCampanha.get(campanha_id) ?? 0,
-          conversoes: com?.conversoes ?? 0,
-          comissao_estimada: com?.estimada ?? 0,
-          comissao_confirmada: com?.confirmada ?? 0,
-          entregas: entregasPorCampanha.get(campanha_id) ?? 0,
+          campaign_id,
+          clicks: clicksByCampaign.get(campaign_id) ?? 0,
+          conversions: com?.conversions ?? 0,
+          estimated_commission: com?.estimated ?? 0,
+          confirmed_commission: com?.confirmed ?? 0,
+          deliveries: deliveriesByCampaign.get(campaign_id) ?? 0,
         };
       });
-      linhas.sort((a, b) => b.cliques - a.cliques);
+      rows.sort((a, b) => b.clicks - a.clicks);
 
       return {
-        janela: j,
-        linhas,
-        fonte_cliques: "firme",
-        fonte_comissao: "defasada",
-        nao_atribuido: cli.naoAtribuidos,
-      } satisfies RelatorioPorCampanha;
+        window: j,
+        rows,
+        clicks_source: "firme",
+        commission_source: "defasada",
+        unattributed: cli.unattributed,
+      } satisfies ReportByCampaign;
     },
     client,
   );
@@ -243,89 +243,89 @@ export async function porCampanha(contaId: string, args: Args): Promise<Relatori
 // 3) POR GRUPO (de uma campanha) — detecção de grupo morto pelo clique
 // ────────────────────────────────────────────────────────────────────────────
 
-export async function porGrupo(
-  contaId: string,
-  campanhaId: string,
+export async function byGroup(
+  accountId: string,
+  campaignId: string,
   args: Args,
-): Promise<RelatorioPorGrupo> {
+): Promise<ReportByGroup> {
   const client = args.client ?? prismaSingleton;
-  const j = janela(args.desde, args.ate);
-  const cli = await contarCliques(contaId, args, { batchId: campanhaId });
+  const j = window(args.since, args.until);
+  const cli = await countClicks(accountId, args, { batchId: campaignId });
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const cliquesPorGrupo = new Map<string, number>();
-      for (const [chave, n] of cli.porChave) {
-        const grupo = chave.split("::")[1]!;
-        cliquesPorGrupo.set(grupo, (cliquesPorGrupo.get(grupo) ?? 0) + n);
+      const clicksByGroup = new Map<string, number>();
+      for (const [key, n] of cli.byKey) {
+        const group = key.split("::")[1]!;
+        clicksByGroup.set(group, (clicksByGroup.get(group) ?? 0) + n);
       }
 
-      const entregasRows = await tx.pedido.groupBy({
+      const entregasRows = await tx.job.groupBy({
         by: ["grupoId"],
         where: {
-          contaId,
-          batchId: campanhaId,
-          estado: "entregue",
-          depositadoEm: { gte: args.desde, lt: args.ate },
+          accountId,
+          batchId: campaignId,
+          state: "entregue",
+          depositedAt: { gte: args.since, lt: args.until },
         },
         _count: { _all: true },
       });
-      const entregasPorGrupo = new Map(entregasRows.map((r) => [r.grupoId, r._count._all]));
+      const deliveriesByGroup = new Map(entregasRows.map((r) => [r.groupId, r._count._all]));
 
-      const comissoes = await tx.comissao.findMany({
+      const commissions = await tx.commission.findMany({
         where: {
-          contaId,
-          campanhaId,
-          estado: { not: "cancelada" },
-          janelaEm: { gte: args.desde, lte: args.ate },
+          accountId,
+          campaignId,
+          state: { not: "cancelada" },
+          windowAt: { gte: args.since, lte: args.until },
         },
-        select: { grupoId: true, receitaAoVivo: true, receitaValidada: true },
+        select: { groupId: true, liveRevenue: true, validatedRevenue: true },
       });
-      const comPorGrupo = new Map<
+      const commByGroup = new Map<
         string,
-        { estimada: number; confirmada: number; conversoes: number }
+        { estimated: number; confirmed: number; conversions: number }
       >();
-      for (const c of comissoes) {
-        const cur = comPorGrupo.get(c.grupoId) ?? { estimada: 0, confirmada: 0, conversoes: 0 };
-        cur.estimada += Number(c.receitaAoVivo);
-        cur.confirmada += Number(c.receitaValidada ?? 0);
-        cur.conversoes += 1;
-        comPorGrupo.set(c.grupoId, cur);
+      for (const c of commissions) {
+        const cur = commByGroup.get(c.groupId) ?? { estimated: 0, confirmed: 0, conversions: 0 };
+        cur.estimated += Number(c.liveRevenue);
+        cur.confirmed += Number(c.validatedRevenue ?? 0);
+        cur.conversions += 1;
+        commByGroup.set(c.groupId, cur);
       }
 
-      const grupos = new Set<string>([
-        ...cliquesPorGrupo.keys(),
-        ...entregasPorGrupo.keys(),
-        ...comPorGrupo.keys(),
+      const groups = new Set<string>([
+        ...clicksByGroup.keys(),
+        ...deliveriesByGroup.keys(),
+        ...commByGroup.keys(),
       ]);
 
-      const linhas: LinhaGrupo[] = [...grupos].map((grupo_id) => {
-        const com = comPorGrupo.get(grupo_id);
-        const cliques = cliquesPorGrupo.get(grupo_id) ?? 0;
-        const entregas = entregasPorGrupo.get(grupo_id) ?? 0;
+      const rows: GroupRow[] = [...groups].map((group_id) => {
+        const com = commByGroup.get(group_id);
+        const clicks = clicksByGroup.get(group_id) ?? 0;
+        const deliveries = deliveriesByGroup.get(group_id) ?? 0;
         return {
-          grupo_id,
-          cliques,
-          conversoes: com?.conversoes ?? 0,
-          comissao_estimada: com?.estimada ?? 0,
-          comissao_confirmada: com?.confirmada ?? 0,
-          entregas,
+          group_id,
+          clicks,
+          conversions: com?.conversions ?? 0,
+          estimated_commission: com?.estimated ?? 0,
+          confirmed_commission: com?.confirmed ?? 0,
+          deliveries,
           // GRUPO MORTO: entregou mas não houve clique (detecção pelo clique,
           // tempo real, antes de qualquer venda).
-          grupo_morto: entregas > 0 && cliques === 0,
+          dead_group: deliveries > 0 && clicks === 0,
         };
       });
-      linhas.sort((a, b) => b.cliques - a.cliques);
+      rows.sort((a, b) => b.clicks - a.clicks);
 
       return {
-        janela: j,
-        campanha_id: campanhaId,
-        linhas,
-        fonte_cliques: "firme",
-        fonte_comissao: "defasada",
-        nao_atribuido: cli.naoAtribuidos,
-      } satisfies RelatorioPorGrupo;
+        window: j,
+        campaign_id: campaignId,
+        rows,
+        clicks_source: "firme",
+        commission_source: "defasada",
+        unattributed: cli.unattributed,
+      } satisfies ReportByGroup;
     },
     client,
   );
@@ -340,54 +340,54 @@ export async function porGrupo(
  * (DEFASADA). `sem_afiliado` = conta sem chaves Shopee ativas → funil PARA no
  * clique (o zero na comissão é ausência de afiliado, não venda perdida).
  */
-export async function funil(
-  contaId: string,
-  campanhaId: string,
+export async function funnel(
+  accountId: string,
+  campaignId: string,
   args: Args,
-): Promise<Funil> {
+): Promise<Funnel> {
   const client = args.client ?? prismaSingleton;
-  const j = janela(args.desde, args.ate);
-  const cli = await contarCliques(contaId, args, { batchId: campanhaId });
+  const j = window(args.since, args.until);
+  const cli = await countClicks(accountId, args, { batchId: campaignId });
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const envio = await tx.pedido.count({
+      const send = await tx.job.count({
         where: {
-          contaId,
-          batchId: campanhaId,
-          estado: "entregue",
-          depositadoEm: { gte: args.desde, lt: args.ate },
+          accountId,
+          batchId: campaignId,
+          state: "entregue",
+          depositedAt: { gte: args.since, lt: args.until },
         },
       });
 
-      const comAgg = await tx.comissao.aggregate({
+      const comAgg = await tx.commission.aggregate({
         where: {
-          contaId,
-          campanhaId,
-          estado: { not: "cancelada" },
-          janelaEm: { gte: args.desde, lte: args.ate },
+          accountId,
+          campaignId,
+          state: { not: "cancelada" },
+          windowAt: { gte: args.since, lte: args.until },
         },
-        _sum: { receitaAoVivo: true, receitaValidada: true },
+        _sum: { liveRevenue: true, validatedRevenue: true },
         _count: { _all: true },
       });
 
       // Conta SEM chaves ativas → sem afiliado → funil para no clique. Chaves
       // "ativa" = único estado que gera afiliado/comissão.
-      const chaveAtiva = await tx.chaveShopeeConta.count({
-        where: { contaId, estado: "ativa" },
+      const activeKey = await tx.accountShopeeKey.count({
+        where: { accountId, state: "ativa" },
       });
 
       return {
-        janela: j,
-        campanha_id: campanhaId,
-        envio,
-        clique: cli.atribuidos,
-        conversao: comAgg._count._all,
-        comissao_estimada: Number(comAgg._sum.receitaAoVivo ?? 0),
-        comissao_confirmada: Number(comAgg._sum.receitaValidada ?? 0),
-        sem_afiliado: chaveAtiva === 0,
-      } satisfies Funil;
+        window: j,
+        campaign_id: campaignId,
+        send,
+        click: cli.attributed,
+        conversion: comAgg._count._all,
+        estimated_commission: Number(comAgg._sum.liveRevenue ?? 0),
+        confirmed_commission: Number(comAgg._sum.validatedRevenue ?? 0),
+        no_affiliate: activeKey === 0,
+      } satisfies Funnel;
     },
     client,
   );
@@ -402,64 +402,64 @@ export async function funil(
  * "≥N leram", NUNCA taxa/%/censo. Quando `campanhaId` é dado, casa o recibo por
  * messageId→envio (despacho daquela campanha).
  */
-export async function leitores(
-  contaId: string,
-  args: Args & { campanhaId?: string },
-): Promise<RelatorioLeitores> {
+export async function readers(
+  accountId: string,
+  args: Args & { campaignId?: string },
+): Promise<ReadersReport> {
   const client = args.client ?? prismaSingleton;
-  const j = janela(args.desde, args.ate);
+  const j = window(args.since, args.until);
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
       // Filtro por campanha: recibo casa por messageId→envio (NUNCA LID→envio).
       // O despacho é o mapa id_pedido↔messageId↔batch_id; pega os messageIds da
       // campanha e filtra os recibos por eles.
       let messageIds: string[] | undefined;
-      if (args.campanhaId) {
-        const desps = await tx.despacho.findMany({
-          where: { contaId, batchId: args.campanhaId },
+      if (args.campaignId) {
+        const dispatches = await tx.dispatch.findMany({
+          where: { accountId, batchId: args.campaignId },
           select: { messageId: true },
         });
-        messageIds = desps.map((d) => d.messageId);
+        messageIds = dispatches.map((d) => d.messageId);
         if (messageIds.length === 0) {
           return {
-            janela: j,
-            campanha_id: args.campanhaId,
-            leitores_distintos: { valor: 0, fonte_confiabilidade: "piso", janela: j },
+            window: j,
+            campaign_id: args.campaignId,
+            distinct_readers: { value: 0, source_reliability: "piso", window: j },
             ranking: [],
-            cobertura_baixa: 0,
-          } satisfies RelatorioLeitores;
+            low_coverage: 0,
+          } satisfies ReadersReport;
         }
       }
 
-      const recibos = await tx.reciboLeitura.findMany({
+      const receipts = await tx.readReceipt.findMany({
         where: {
-          contaId,
-          criadoEm: { gte: args.desde, lt: args.ate },
+          accountId,
+          createdAt: { gte: args.since, lt: args.until },
           ...(messageIds ? { messageId: { in: messageIds } } : {}),
         },
-        select: { userHash: true, cobertura: true },
+        select: { userHash: true, coverage: true },
       });
 
-      const porLid = new Map<string, number>();
-      let coberturaBaixa = 0;
-      for (const r of recibos) {
-        porLid.set(r.userHash, (porLid.get(r.userHash) ?? 0) + 1);
-        if (r.cobertura === "baixa") coberturaBaixa++;
+      const byLid = new Map<string, number>();
+      let lowCoverage = 0;
+      for (const r of receipts) {
+        byLid.set(r.userHash, (byLid.get(r.userHash) ?? 0) + 1);
+        if (r.coverage === "baixa") lowCoverage++;
       }
 
-      const ranking: LinhaLeitor[] = [...porLid.entries()]
-        .map(([lid, engajamento]) => ({ lid, engajamento }))
-        .sort((a, b) => b.engajamento - a.engajamento);
+      const ranking: ReaderRow[] = [...byLid.entries()]
+        .map(([lid, engagement]) => ({ lid, engagement }))
+        .sort((a, b) => b.engagement - a.engagement);
 
       return {
-        janela: j,
-        campanha_id: args.campanhaId,
-        leitores_distintos: { valor: porLid.size, fonte_confiabilidade: "piso", janela: j },
+        window: j,
+        campaign_id: args.campaignId,
+        distinct_readers: { value: byLid.size, source_reliability: "piso", window: j },
         ranking,
-        cobertura_baixa: coberturaBaixa,
-      } satisfies RelatorioLeitores;
+        low_coverage: lowCoverage,
+      } satisfies ReadersReport;
     },
     client,
   );
@@ -474,57 +474,57 @@ export async function leitores(
  * clique de produto. Expõe "clique sem grupo elegível" como sinal de capacidade
  * esgotada. FIRME (do redirector de convite, tempo real).
  */
-export async function captacao(contaId: string, args: Args): Promise<RelatorioCaptacao> {
+export async function acquisition(accountId: string, args: Args): Promise<CaptureReport> {
   const client = args.client ?? prismaSingleton;
-  const j = janela(args.desde, args.ate);
+  const j = window(args.since, args.until);
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const cliques = await tx.conviteCliqueEvento.findMany({
-        where: { contaId, ts: { gte: args.desde, lt: args.ate } },
+      const clicks = await tx.inviteClickEvent.findMany({
+        where: { accountId, ts: { gte: args.since, lt: args.until } },
         select: {
-          conviteLinkId: true,
-          origemLabel: true,
-          roteadoParaGrupoId: true,
-          semGrupoElegivel: true,
+          inviteLinkId: true,
+          sourceLabel: true,
+          routedToGroupId: true,
+          noEligibleGroup: true,
         },
       });
 
-      const porLink = new Map<
+      const byLink = new Map<
         string,
-        { origem_label: string | null; cliques: number; roteados: number; sem: number }
+        { source_label: string | null; clicks: number; routed: number; sem: number }
       >();
-      let semTotal = 0;
-      for (const c of cliques) {
+      let noneTotal = 0;
+      for (const c of clicks) {
         const cur =
-          porLink.get(c.conviteLinkId) ??
-          { origem_label: c.origemLabel, cliques: 0, roteados: 0, sem: 0 };
-        cur.cliques += 1;
-        if (c.roteadoParaGrupoId) cur.roteados += 1;
-        if (c.semGrupoElegivel) {
+          byLink.get(c.inviteLinkId) ??
+          { source_label: c.sourceLabel, clicks: 0, routed: 0, sem: 0 };
+        cur.clicks += 1;
+        if (c.routedToGroupId) cur.routed += 1;
+        if (c.noEligibleGroup) {
           cur.sem += 1;
-          semTotal += 1;
+          noneTotal += 1;
         }
-        porLink.set(c.conviteLinkId, cur);
+        byLink.set(c.inviteLinkId, cur);
       }
 
-      const linhas: LinhaCaptacao[] = [...porLink.entries()]
-        .map(([convite_link_id, v]) => ({
-          convite_link_id,
-          origem_label: v.origem_label,
-          cliques: v.cliques,
-          roteados: v.roteados,
-          sem_grupo_elegivel: v.sem,
+      const rows: CaptureRow[] = [...byLink.entries()]
+        .map(([invite_link_id, v]) => ({
+          invite_link_id,
+          source_label: v.source_label,
+          clicks: v.clicks,
+          routed: v.routed,
+          no_eligible_group: v.sem,
         }))
-        .sort((a, b) => b.cliques - a.cliques);
+        .sort((a, b) => b.clicks - a.clicks);
 
       return {
-        janela: j,
-        linhas,
-        fonte_confiabilidade: "firme",
-        cliques_sem_grupo_elegivel_total: semTotal,
-      } satisfies RelatorioCaptacao;
+        window: j,
+        rows,
+        source_reliability: "firme",
+        clicks_no_eligible_group_total: noneTotal,
+      } satisfies CaptureReport;
     },
     client,
   );

@@ -4,34 +4,34 @@
 // fora deste track). A borda apps/redirector importa daqui via subpath.
 
 export {
-  registrarCliqueProduto,
-  registrarCliqueConvite,
-  conviteUrl,
-  type CliqueProdutoDeps,
-  type CliqueProdutoParams,
-  type CliqueConviteDeps,
-  type CliqueConviteParams,
+  registerProductClick,
+  registerInviteClick,
+  inviteUrl,
+  type ProductClickDeps,
+  type ProductClickParams,
+  type InviteClickDeps,
+  type InviteClickParams,
 } from "./clique.js";
 
 export {
-  obterOuCriarWrapper,
-  gerarSlugCurto,
+  getOrCreateWrapper,
+  generateShortSlug,
   type WrapperRepoDeps,
   type WrapperStore,
   type WrapperRow,
-  type WrapperPublico,
-  type GerarSlug,
+  type PublicWrapper,
+  type GenerateSlug,
 } from "./wrapper-repo.js";
 
 export {
   type WrapperPort,
-  type CliquePort,
-  type ConvitePort,
-  type WrapperResolvido,
-  type ConviteResolvido,
-  type ConviteLinkResolvido,
-  type CliqueProdutoEvento,
-  type CliqueConviteEvento,
-  type CliqueAssinatura,
-  type Resultado,
+  type ClickPort,
+  type InvitePort,
+  type ResolvedWrapper,
+  type ResolvedInvite,
+  type ResolvedInviteLink,
+  type ProductClickEvent,
+  type InviteClickEvent,
+  type ClickSignature,
+  type Result,
 } from "./tipos.js";

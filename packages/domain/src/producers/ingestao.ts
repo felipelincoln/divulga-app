@@ -16,108 +16,108 @@
 // A COLAGEM pula 1–4: a UI chama direto `processarLink` (e opcionalmente abre um
 // link status sem messageId/react). O pipeline (§1) é o mesmo nas duas fontes.
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 
-import { processarLink } from "./pipeline.js";
+import { processLink } from "./pipeline.js";
 import {
-  abrirLinkStatus,
-  semearContagemLinkStatus,
-  type ReacaoFinal,
+  openLinkStatus,
+  seedLinkStatusCount,
+  type FinalReaction,
 } from "./link-status.js";
 import type {
-  CampanhaSnapshot,
+  CampaignSnapshot,
   InboundMsg,
   PipelineDeps,
 } from "./tipos.js";
 
 /** Regex de URL Shopee BR (longo, slug, afiliado e encurtado s.shopee). */
-const URL_SHOPEE_RE =
+const SHOPEE_URL_RE =
   /https?:\/\/(?:[a-z0-9-]+\.)*shopee\.com\.br\/[^\s]+|https?:\/\/s\.shopee\.com\.br\/[^\s]+/i;
 
 /** Extrai o 1º link Shopee do texto, ou `null`. */
-export function extrairLinkShopee(texto: string): string | null {
-  const m = texto.match(URL_SHOPEE_RE);
+export function extractShopeeLink(text: string): string | null {
+  const m = text.match(SHOPEE_URL_RE);
   return m ? m[0] : null;
 }
 
-export interface IngestaoDeps extends PipelineDeps {
+export interface IngestionDeps extends PipelineDeps {
   /** resolve a campanha que escuta um grupo de entrada → snapshot completo. */
-  carregarCampanhaPorGrupoEntrada: (
-    contaId: string,
-    grupoEntradaJid: string,
-  ) => Promise<CampanhaSnapshot | null>;
+  loadCampaignByEntryGroup: (
+    accountId: string,
+    entryGroupJid: string,
+  ) => Promise<CampaignSnapshot | null>;
   /** aplica o react no WhatsApp (best-effort, pós-commit). Opcional. */
-  aplicarReact?: (msg: InboundMsg, reacao: "ampulheta" | ReacaoFinal) => Promise<void>;
+  applyReact?: (msg: InboundMsg, reaction: "ampulheta" | FinalReaction) => Promise<void>;
   /** confere o echo-guard durável por messageId. Opcional (default: sem guard). */
-  ehEco?: (chipId: string, messageId: string) => Promise<boolean>;
+  isEcho?: (chipId: string, messageId: string) => Promise<boolean>;
 }
 
-export interface IngestaoResultado {
+export interface IngestionResult {
   /** por que o handler terminou. */
-  desfecho:
+  outcome:
     | "ignorado_eco"
     | "ignorado_sem_link"
     | "ignorado_duplicado"
     | "ignorado_sem_campanha"
     | "processado";
-  reacao?: ReacaoFinal | null;
+  reaction?: FinalReaction | null;
 }
 
 /** §5 — handler de uma mensagem inbound do grupo de entrada. */
 export async function onInbound(
-  deps: IngestaoDeps,
+  deps: IngestionDeps,
   m: InboundMsg,
-): Promise<IngestaoResultado> {
-  const agora = (deps.now ?? (() => new Date()))();
+): Promise<IngestionResult> {
+  const now = (deps.now ?? (() => new Date()))();
 
   // 1. Echo-guard.
-  if (deps.ehEco && (await deps.ehEco(m.chipId, m.messageId))) {
-    return { desfecho: "ignorado_eco" };
+  if (deps.isEcho && (await deps.isEcho(m.chipId, m.messageId))) {
+    return { outcome: "ignorado_eco" };
   }
 
   // 2. Extrai o link.
-  const linkCru = extrairLinkShopee(m.texto);
-  if (!linkCru) {
-    return { desfecho: "ignorado_sem_link" };
+  const rawLink = extractShopeeLink(m.text);
+  if (!rawLink) {
+    return { outcome: "ignorado_sem_link" };
   }
 
   // 3. DEDUP DURÁVEL cross-chip — exatamente 1 chip vence.
-  const venceu = await withConta(
-    m.contaId,
+  const won = await withAccount(
+    m.accountId,
     (tx) => tx.$executeRaw`
       INSERT INTO ingestao_dedup
         (conta_id, grupo_entrada_jid, message_id, vencedor_key, entregue_campanha, criado_em)
-      VALUES (${m.contaId}, ${m.grupoEntradaJid}, ${m.messageId},
-              ${JSON.stringify(m.key)}::jsonb, false, ${agora})
+      VALUES (${m.accountId}, ${m.entryGroupJid}, ${m.messageId},
+              ${JSON.stringify(m.key)}::jsonb, false, ${now})
       ON CONFLICT (conta_id, grupo_entrada_jid, message_id) DO NOTHING
     `,
     deps.db,
   );
-  if (venceu === 0) {
-    return { desfecho: "ignorado_duplicado" };
+  if (won === 0) {
+    return { outcome: "ignorado_duplicado" };
   }
 
   // 4. Resolve a campanha-alvo.
-  const campanha = await deps.carregarCampanhaPorGrupoEntrada(m.contaId, m.grupoEntradaJid);
-  if (!campanha) {
-    return { desfecho: "ignorado_sem_campanha" };
+  const campaign = await deps.loadCampaignByEntryGroup(m.accountId, m.entryGroupJid);
+  if (!campaign) {
+    return { outcome: "ignorado_sem_campanha" };
   }
 
   // 5. Abre o link status + react ⌛.
-  const linkStatusId = await abrirLinkStatus(deps, {
-    contaId: m.contaId,
-    campanhaId: campanha.campanhaId,
+  const linkStatusId = await openLinkStatus(deps, {
+    accountId: m.accountId,
+    campaignId: campaign.campaignId,
     messageId: m.messageId,
     key: m.key,
-    linkCru,
+    rawLink,
   });
-  await deps.aplicarReact?.(m, "ampulheta");
+  await deps.applyReact?.(m, "ampulheta");
 
   // 6. Pipeline (§1).
-  const resultado = await processarLink(deps, {
-    contaId: m.contaId,
-    campanha,
-    linkCru,
+  const result = await processLink(deps, {
+    accountId: m.accountId,
+    campaign,
+    rawLink,
     linkStatusId,
   });
 
@@ -125,31 +125,31 @@ export async function onInbound(
   //    real (✅/⚠️/❌) vem por agregação dos terminais de envio
   //    (contabilizarTerminalCampanha no handler de runtime). BORDA: se nada
   //    disparou (0 grupos), fecha já aqui (❌/⚠️) e devolve a reação p/ o react.
-  const reacao = await semearContagemLinkStatus(
+  const reaction = await seedLinkStatusCount(
     deps,
     linkStatusId,
-    m.contaId,
-    resultado,
-    resultado.ciclo ?? null,
+    m.accountId,
+    result,
+    result.cycle ?? null,
   );
-  if (reacao) await deps.aplicarReact?.(m, reacao);
+  if (reaction) await deps.applyReact?.(m, reaction);
 
   // 8. Marca o handoff concluído (telemetria do vencedor).
-  await withConta(
-    m.contaId,
+  await withAccount(
+    m.accountId,
     (tx) =>
-      tx.ingestaoDedup.update({
+      tx.ingestionDedup.update({
         where: {
           contaId_grupoEntradaJid_messageId: {
-            contaId: m.contaId,
-            grupoEntradaJid: m.grupoEntradaJid,
+            accountId: m.accountId,
+            entryGroupJid: m.entryGroupJid,
             messageId: m.messageId,
           },
         },
-        data: { entregueCampanha: true },
+        data: { deliveredCampaign: true },
       }),
     deps.db,
   );
 
-  return { desfecho: "processado", reacao };
+  return { outcome: "processado", reaction };
 }

@@ -15,15 +15,15 @@
 // interface, então os testes exercitam assinatura+classificação sem rede, e a
 // chamada de rede real é um detalhe trocável marcado abaixo.
 
-import { buscarThumbnailSegura } from "./anti-ssrf.js";
-import type { ThumbnailSegura, DnsResolver, Fetcher } from "./anti-ssrf.js";
-import { assinarRequisicao } from "./assinatura.js";
-import type { MaterialAssinatura } from "./assinatura.js";
+import { fetchSecureThumbnail } from "./anti-ssrf.js";
+import type { SecureThumbnail, DnsResolver, Fetcher } from "./anti-ssrf.js";
+import { signRequest } from "./assinatura.js";
+import type { SigningMaterial } from "./assinatura.js";
 import type {
-  ClienteCentral,
-  ClienteConta,
-  ConversionShopee,
-  ModoRelatorioComissao,
+  CentralClient,
+  AccountClient,
+  ShopeeConversion,
+  CommissionReportMode,
   ShopeeClient,
 } from "./client.js";
 import {
@@ -31,35 +31,35 @@ import {
   bodyGenerateShortLink,
   bodyProductOffer,
   bodyValidatedReport,
-  codigoErro,
+  errorCode,
   ENDPOINT_BR,
-  ERRO_RATE_LIMIT,
-  ERRO_SEM_ACESSO,
-  ERRO_SUBID,
-  ERROS_INVALID_SIGN,
+  ERR_RATE_LIMIT,
+  ERR_NO_ACCESS,
+  ERR_SUBID,
+  ERRS_INVALID_SIGN,
 } from "./graphql.js";
 import type {
   ProductOfferNode,
-  RelatorioRespostaGraphQL,
-  RespostaGraphQL,
+  ReportResponseGraphQL,
+  GraphQLResponse,
 } from "./graphql.js";
 import type { TokenBucket } from "./token-bucket.js";
-import { assertSubIdValido, ShopeeError } from "./types.js";
+import { assertSubIdValid, ShopeeError } from "./types.js";
 import type {
-  ChaveCentral,
-  ChavesConta,
-  DesfechoResolucao,
-  ParCanonico,
-  ProdutoCanonico,
+  CentralKey,
+  AccountKeys,
+  ResolutionOutcome,
+  CanonicalPair,
+  CanonicalProduct,
   SubIds,
 } from "./types.js";
-import { ehEncurtado, extrairParCanonico, reconstruirLinkProduto } from "./url.js";
+import { isShortlink, extractCanonicalPair, rebuildProductLink } from "./url.js";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Transporte HTTP injetável (a fronteira // VALIDAR-E2E)
 // ────────────────────────────────────────────────────────────────────────────
 
-export interface RespostaHttp {
+export interface HttpResponse {
   readonly status: number;
   readonly json: unknown;
 }
@@ -69,138 +69,138 @@ export interface RespostaHttp {
  * byte-a-byte (sem re-serializar). Em produção: fetch(ENDPOINT_BR, {method:POST,
  * headers, body: payload}). // VALIDAR-E2E o comportamento real do endpoint BR.
  */
-export type Transporte = (
+export type Transport = (
   endpoint: string,
   headers: Record<string, string>,
   payload: string,
-) => Promise<RespostaHttp>;
+) => Promise<HttpResponse>;
 
 /** Resolve um link cru → par canônico, seguindo encurtado via anti-SSRF. */
-export type ResolvedorEncurtado = (linkCru: string) => Promise<ParCanonico | null>;
+export type ShortlinkResolver = (rawLink: string) => Promise<CanonicalPair | null>;
 
 export interface RealClientDeps {
   /** Material da chave CENTRAL (só-leitura). */
-  readonly central: ChaveCentral;
+  readonly central: CentralKey;
   /** Chaves da conta (opcional) — habilita a conversão de afiliado. */
-  readonly chavesConta?: ChavesConta;
+  readonly accountKeys?: AccountKeys;
   /** Estado das chaves da conta — se não for `ativa`, a conversão lança. */
-  readonly estadoChavesConta?: "ativa" | "invalida" | "revogada" | "sem_acesso";
-  readonly transporte: Transporte;
+  readonly accountKeysState?: "ativa" | "invalida" | "revogada" | "sem_acesso";
+  readonly transport: Transport;
   readonly tokenBucket: TokenBucket;
   /** Anti-SSRF: DNS + fetch de imagem injetados. */
   readonly dns: DnsResolver;
-  readonly fetchImagem: Fetcher;
+  readonly fetchImage: Fetcher;
   /** Segue link encurtado → par (anti-SSRF). Default: extrai do formato longo. */
-  readonly resolverEncurtado?: ResolvedorEncurtado;
-  readonly agoraMs?: () => number;
+  readonly resolveShortlink?: ShortlinkResolver;
+  readonly nowMs?: () => number;
   /** Backoff p/ 10030: tentativas e base (ms). */
-  readonly backoff?: { tentativas: number; baseMs: number; sleep?: (ms: number) => Promise<void> };
+  readonly backoff?: { attempts: number; baseMs: number; sleep?: (ms: number) => Promise<void> };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
 // Central (só-leitura) — resolver + thumbnail
 // ────────────────────────────────────────────────────────────────────────────
 
-class RealCentral implements ClienteCentral {
-  readonly geraLink = false as const;
+class RealCentral implements CentralClient {
+  readonly generatesLink = false as const;
 
   constructor(private readonly d: RealClientDeps) {}
 
-  private agora(): number {
-    return (this.d.agoraMs ?? Date.now)();
+  private now(): number {
+    return (this.d.nowMs ?? Date.now)();
   }
 
-  async resolver(linkCru: string, contaId: string): Promise<DesfechoResolucao> {
+  async resolve(rawLink: string, accountId: string): Promise<ResolutionOutcome> {
     // 1. extrai o par canônico (seguindo encurtado se preciso).
-    let par = extrairParCanonico(linkCru);
-    if (!par && ehEncurtado(linkCru) && this.d.resolverEncurtado) {
+    let pair = extractCanonicalPair(rawLink);
+    if (!pair && isShortlink(rawLink) && this.d.resolveShortlink) {
       try {
-        par = await this.d.resolverEncurtado(linkCru);
+        pair = await this.d.resolveShortlink(rawLink);
       } catch (e) {
         // erro de rede/SSRF ao seguir → transitória (a campanha reagenda).
-        return { tipo: "falha_transitoria", motivo: `seguir encurtado: ${(e as Error).message}` };
+        return { type: "falha_transitoria", reason: `seguir encurtado: ${(e as Error).message}` };
       }
     }
-    if (!par) {
-      return { tipo: "invalido_definitivo", motivo: "link não é um produto Shopee resolvível" };
+    if (!pair) {
+      return { type: "invalido_definitivo", reason: "link não é um produto Shopee resolvível" };
     }
 
     // 2. token-bucket da chave central (teto global + por conta).
-    if (!this.d.tokenBucket.tentarConsumir(contaId)) {
+    if (!this.d.tokenBucket.tryConsume(accountId)) {
       // central degrada pra "sem dado de produto" → card só com link (resolvido
       // degradado), NUNCA aborta a divulgação. (integracao-shopee §Quota.)
-      return { tipo: "resolvido", produto: degradadoDe(par) };
+      return { type: "resolvido", product: degradedFrom(pair) };
     }
 
     // 3. chama productOfferV2 com a chave CENTRAL, com backoff no 10030.
-    const material: MaterialAssinatura = this.d.central;
-    const body = bodyProductOffer(par);
+    const material: SigningMaterial = this.d.central;
+    const body = bodyProductOffer(pair);
 
-    const desfecho = await this.comBackoff10030(async () => {
-      const ass = assinarRequisicao(material, body, this.agora());
+    const outcome = await this.withBackoff10030(async () => {
+      const ass = signRequest(material, body, this.now());
       // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
-      const resp = await this.d.transporte(ENDPOINT_BR, ass.headers, ass.payload);
+      const resp = await this.d.transport(ENDPOINT_BR, ass.headers, ass.payload);
       return resp;
     });
 
-    if (desfecho.tipo === "transitoria") {
-      return { tipo: "falha_transitoria", motivo: desfecho.motivo };
+    if (outcome.type === "transitoria") {
+      return { type: "falha_transitoria", reason: outcome.reason };
     }
-    if (desfecho.tipo === "rate_limit_esgotado") {
+    if (outcome.type === "rate_limit_esgotado") {
       // central: degrada pra card só com link (nunca aborta).
-      return { tipo: "resolvido", produto: degradadoDe(par) };
+      return { type: "resolvido", product: degradedFrom(pair) };
     }
 
-    const resp = desfecho.resp;
+    const resp = outcome.resp;
     if (resp.status >= 500) {
-      return { tipo: "falha_transitoria", motivo: `5xx Shopee (${resp.status})` };
+      return { type: "falha_transitoria", reason: `5xx Shopee (${resp.status})` };
     }
-    const gql = resp.json as RespostaGraphQL<{ productOfferV2?: { nodes?: ProductOfferNode[] } }>;
+    const gql = resp.json as GraphQLResponse<{ productOfferV2?: { nodes?: ProductOfferNode[] } }>;
 
     const nodes = gql.data?.productOfferV2?.nodes;
     if (!nodes || nodes.length === 0) {
       // "sem node" = item fora do programa → DEGRADA (card sem nome/preço),
       // segue enviando. NÃO é erro fatal. (integracao-shopee §Dado do produto.)
-      return { tipo: "resolvido", produto: degradadoDe(par) };
+      return { type: "resolvido", product: degradedFrom(pair) };
     }
 
-    return { tipo: "resolvido", produto: produtoDeNode(par, nodes[0]!) };
+    return { type: "resolvido", product: productFromNode(pair, nodes[0]!) };
   }
 
-  async buscarThumbnail(imagemUrl: string): Promise<ThumbnailSegura> {
-    return buscarThumbnailSegura(imagemUrl, { dns: this.d.dns, fetch: this.d.fetchImagem });
+  async fetchThumbnail(imageUrl: string): Promise<SecureThumbnail> {
+    return fetchSecureThumbnail(imageUrl, { dns: this.d.dns, fetch: this.d.fetchImage });
   }
 
   /** Backoff exponencial + jitter no 10030; demais erros classificam direto. */
-  private async comBackoff10030(
-    fazer: () => Promise<RespostaHttp>,
+  private async withBackoff10030(
+    perform: () => Promise<HttpResponse>,
   ): Promise<
-    | { tipo: "ok"; resp: RespostaHttp }
-    | { tipo: "transitoria"; motivo: string }
-    | { tipo: "rate_limit_esgotado"; motivo: string }
+    | { type: "ok"; resp: HttpResponse }
+    | { type: "transitoria"; reason: string }
+    | { type: "rate_limit_esgotado"; reason: string }
   > {
-    const cfg = this.d.backoff ?? { tentativas: 3, baseMs: 200 };
+    const cfg = this.d.backoff ?? { attempts: 3, baseMs: 200 };
     const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
-    for (let tent = 0; tent <= cfg.tentativas; tent++) {
-      let resp: RespostaHttp;
+    for (let attempt = 0; attempt <= cfg.attempts; attempt++) {
+      let resp: HttpResponse;
       try {
-        resp = await fazer();
+        resp = await perform();
       } catch (e) {
-        return { tipo: "transitoria", motivo: `rede: ${(e as Error).message}` };
+        return { type: "transitoria", reason: `rede: ${(e as Error).message}` };
       }
-      const gql = resp.json as RespostaGraphQL<unknown>;
-      if (codigoErro(gql) === ERRO_RATE_LIMIT) {
-        if (tent < cfg.tentativas) {
-          const espera = cfg.baseMs * 2 ** tent + Math.floor(Math.random() * cfg.baseMs);
-          await sleep(espera);
+      const gql = resp.json as GraphQLResponse<unknown>;
+      if (errorCode(gql) === ERR_RATE_LIMIT) {
+        if (attempt < cfg.attempts) {
+          const wait = cfg.baseMs * 2 ** attempt + Math.floor(Math.random() * cfg.baseMs);
+          await sleep(wait);
           continue;
         }
-        return { tipo: "rate_limit_esgotado", motivo: "10030 esgotou o backoff" };
+        return { type: "rate_limit_esgotado", reason: "10030 esgotou o backoff" };
       }
-      return { tipo: "ok", resp };
+      return { type: "ok", resp };
     }
-    return { tipo: "rate_limit_esgotado", motivo: "10030 esgotou o backoff" };
+    return { type: "rate_limit_esgotado", reason: "10030 esgotou o backoff" };
   }
 }
 
@@ -208,30 +208,30 @@ class RealCentral implements ClienteCentral {
 // Conta — gerarLinkAfiliado (ÚNICO portador da capacidade)
 // ────────────────────────────────────────────────────────────────────────────
 
-class RealConta implements ClienteConta {
-  readonly geraLink = true as const;
+class RealAccount implements AccountClient {
+  readonly generatesLink = true as const;
 
   constructor(
-    private readonly chaves: ChavesConta,
-    private readonly transporte: Transporte,
-    private readonly agora: () => number,
+    private readonly keys: AccountKeys,
+    private readonly transport: Transport,
+    private readonly now: () => number,
   ) {}
 
-  async gerarLinkAfiliado(produto: ParCanonico, subIds: SubIds): Promise<string> {
-    assertSubIdValido(subIds.campanha, "campanha (subId1)");
-    assertSubIdValido(subIds.grupo, "grupo (subId2)");
+  async generateAffiliateLink(product: CanonicalPair, subIds: SubIds): Promise<string> {
+    assertSubIdValid(subIds.campaign, "campanha (subId1)");
+    assertSubIdValid(subIds.group, "grupo (subId2)");
 
     // originUrl = link LIMPO reconstruído do par (NUNCA o originUrl colado).
-    const originUrl = reconstruirLinkProduto(produto);
+    const originUrl = rebuildProductLink(product);
     const body = bodyGenerateShortLink(originUrl, subIds);
 
     // Reassina IMEDIATAMENTE antes de enviar (timestamp fresco; nunca reusa
     // assinatura entre chamadas). Assina com as chaves DA CONTA.
-    const material: MaterialAssinatura = this.chaves;
-    const ass = assinarRequisicao(material, body, this.agora());
+    const material: SigningMaterial = this.keys;
+    const ass = signRequest(material, body, this.now());
 
     // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
-    const resp = await this.transporte(ENDPOINT_BR, ass.headers, ass.payload);
+    const resp = await this.transport(ENDPOINT_BR, ass.headers, ass.payload);
 
     // 5xx do gateway = falha transitória de rede, NÃO falha de chave — não
     // pausa a conta por um soluço do endpoint. Vira erro_transitorio (a campanha
@@ -240,10 +240,10 @@ class RealConta implements ClienteConta {
       throw new ShopeeError("erro_transitorio", `generateShortLink 5xx (${resp.status})`);
     }
 
-    const gql = resp.json as RespostaGraphQL<{ generateShortLink?: { shortLink?: string } }>;
-    const code = codigoErro(gql);
+    const gql = resp.json as GraphQLResponse<{ generateShortLink?: { shortLink?: string } }>;
+    const code = errorCode(gql);
     if (code != null) {
-      throw erroDeCodigoConversao(code);
+      throw errorFromConversionCode(code);
     }
     const short = gql.data?.generateShortLink?.shortLink;
     if (!short) {
@@ -252,12 +252,12 @@ class RealConta implements ClienteConta {
     return short;
   }
 
-  async puxarRelatorioComissao(p: {
-    desde: Date;
-    ate: Date;
-    modo: ModoRelatorioComissao;
-  }): Promise<readonly ConversionShopee[]> {
-    const out: ConversionShopee[] = [];
+  async pullCommissionReport(p: {
+    since: Date;
+    until: Date;
+    mode: CommissionReportMode;
+  }): Promise<readonly ShopeeConversion[]> {
+    const out: ShopeeConversion[] = [];
     let scrollId: string | undefined;
 
     do {
@@ -266,16 +266,16 @@ class RealConta implements ClienteConta {
       // por scrollId (desde/ate são ignorados aqui; a reconciliação é idempotente
       // por conversionId).
       const body =
-        p.modo === "validado"
+        p.mode === "validado"
           ? bodyValidatedReport(scrollId)
-          : bodyConversionReport(unixSeg(p.desde), unixSeg(p.ate), scrollId);
+          : bodyConversionReport(unixSec(p.since), unixSec(p.until), scrollId);
 
       // Reassina a CADA página (timestamp fresco). Assina com as chaves DA CONTA.
-      const material: MaterialAssinatura = this.chaves;
-      const ass = assinarRequisicao(material, body, this.agora());
+      const material: SigningMaterial = this.keys;
+      const ass = signRequest(material, body, this.now());
 
       // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
-      const resp = await this.transporte(ENDPOINT_BR, ass.headers, ass.payload);
+      const resp = await this.transport(ENDPOINT_BR, ass.headers, ass.payload);
 
       // 5xx do gateway = transitório (a campanha/scheduler reagenda), NÃO falha de
       // chave — não pausa a conta por um soluço do endpoint.
@@ -283,11 +283,11 @@ class RealConta implements ClienteConta {
         throw new ShopeeError("erro_transitorio", `relatório de comissão 5xx (${resp.status})`);
       }
 
-      const gql = resp.json as RespostaGraphQL<RelatorioRespostaGraphQL>;
-      const code = codigoErro(gql);
+      const gql = resp.json as GraphQLResponse<ReportResponseGraphQL>;
+      const code = errorCode(gql);
       if (code != null) {
         // erros de auth/sem-acesso → sinal de chaves (chaves_invalidas).
-        throw erroDeCodigoConversao(code);
+        throw errorFromConversionCode(code);
       }
 
       const pg = gql.data?.conversionReport ?? gql.data?.validatedReport;
@@ -295,12 +295,12 @@ class RealConta implements ClienteConta {
         out.push({
           conversionId: n.conversionId,
           utmContent: n.utmContent ?? "",
-          receitaAoVivo: numReais(n.totalCommission),
+          liveRevenue: numReais(n.totalCommission),
           // No validatedReport `totalCommission` JÁ É a comissão validada (o
           // relatório inteiro é o conjunto validado); não existe campo
           // `validatedCommission`. Ao-vivo não tem receita validada.
-          receitaValidada:
-            p.modo === "validado" ? numReais(n.totalCommission) : null,
+          validatedRevenue:
+            p.mode === "validado" ? numReais(n.totalCommission) : null,
         });
       }
       scrollId =
@@ -314,7 +314,7 @@ class RealConta implements ClienteConta {
 }
 
 /** Unix em SEGUNDOS (a Shopee usa segundos; a janela do relatório é em seg). */
-function unixSeg(d: Date): number {
+function unixSec(d: Date): number {
   return Math.floor(d.getTime() / 1000);
 }
 
@@ -341,47 +341,47 @@ function numReais(v: string | null | undefined): number {
  *  - 11001 subId = bug nosso de namespacing (não deveria passar do assert).
  *  - default = chave inválida.
  */
-function erroDeCodigoConversao(code: number): ShopeeError {
-  if (code === ERRO_RATE_LIMIT) {
+function errorFromConversionCode(code: number): ShopeeError {
+  if (code === ERR_RATE_LIMIT) {
     return new ShopeeError("chaves_invalidas", `Shopee rate-limit (10030) nas chaves da conta`);
   }
-  if (code === ERRO_SEM_ACESSO) {
+  if (code === ERR_NO_ACCESS) {
     return new ShopeeError("chaves_invalidas", `Shopee sem acesso à Open API (10035)`);
   }
-  if (ERROS_INVALID_SIGN.includes(code)) {
+  if (ERRS_INVALID_SIGN.includes(code)) {
     return new ShopeeError("chaves_invalidas", `Shopee assinatura inválida (${code})`);
   }
-  if (code === ERRO_SUBID) {
+  if (code === ERR_SUBID) {
     return new ShopeeError("subid_invalido", `Shopee rejeitou o subId (11001)`);
   }
   return new ShopeeError("chaves_invalidas", `Shopee falhou (código ${code})`);
 }
 
-function degradadoDe(par: ParCanonico): ProdutoCanonico {
+function degradedFrom(pair: CanonicalPair): CanonicalProduct {
   return {
-    shopId: par.shopId,
-    itemId: par.itemId,
-    nome: null,
-    precoMin: null,
-    imagemUrl: null,
-    comissaoRate: null,
+    shopId: pair.shopId,
+    itemId: pair.itemId,
+    name: null,
+    priceMin: null,
+    imageUrl: null,
+    commissionRate: null,
     shopName: null,
-    degradado: true,
+    degraded: true,
   };
 }
 
-function produtoDeNode(par: ParCanonico, node: ProductOfferNode): ProdutoCanonico {
-  const precoMin = node.priceMin != null ? Number.parseFloat(node.priceMin) : null;
-  const comissao = node.commissionRate != null ? Number.parseFloat(node.commissionRate) : null;
+function productFromNode(pair: CanonicalPair, node: ProductOfferNode): CanonicalProduct {
+  const priceMin = node.priceMin != null ? Number.parseFloat(node.priceMin) : null;
+  const commission = node.commissionRate != null ? Number.parseFloat(node.commissionRate) : null;
   return {
-    shopId: par.shopId,
-    itemId: par.itemId,
-    nome: node.productName ?? null,
-    precoMin: precoMin != null && Number.isFinite(precoMin) ? precoMin : null,
-    imagemUrl: node.imageUrl ?? null,
-    comissaoRate: comissao != null && Number.isFinite(comissao) ? comissao : null,
+    shopId: pair.shopId,
+    itemId: pair.itemId,
+    name: node.productName ?? null,
+    priceMin: priceMin != null && Number.isFinite(priceMin) ? priceMin : null,
+    imageUrl: node.imageUrl ?? null,
+    commissionRate: commission != null && Number.isFinite(commission) ? commission : null,
     shopName: node.shopName ?? null,
-    degradado: false,
+    degraded: false,
   };
 }
 
@@ -394,18 +394,18 @@ function produtoDeNode(par: ParCanonico, node: ProductOfferNode): ProdutoCanonic
  * há `chavesConta` E o estado é `ativa` — caso contrário, link genérico (a
  * fachada não expõe conversão). A central é sempre só-leitura.
  */
-export function criarRealShopeeClient(deps: RealClientDeps): ShopeeClient {
+export function createRealShopeeClient(deps: RealClientDeps): ShopeeClient {
   const central = new RealCentral(deps);
-  const agora = deps.agoraMs ?? Date.now;
+  const now = deps.nowMs ?? Date.now;
 
-  let conta: ClienteConta | undefined;
-  if (deps.chavesConta && (deps.estadoChavesConta ?? "sem_acesso") === "ativa") {
-    conta = new RealConta(deps.chavesConta, deps.transporte, agora);
+  let account: AccountClient | undefined;
+  if (deps.accountKeys && (deps.accountKeysState ?? "sem_acesso") === "ativa") {
+    account = new RealAccount(deps.accountKeys, deps.transport, now);
   }
 
   return {
     kind: "real",
     central,
-    ...(conta ? { conta } : {}),
+    ...(account ? { account } : {}),
   };
 }

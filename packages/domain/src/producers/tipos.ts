@@ -6,13 +6,13 @@
 
 import type { PrismaClient } from "@divulga/db";
 import type { ShopeeClient } from "@divulga/shopee";
-import type { ContaId, GrupoId } from "@divulga/queue";
-import type { DisparoId } from "@divulga/contracts";
-import type { NotificacoesPort } from "../notificacoes/port.js";
+import type { AccountId, GroupId } from "@divulga/queue";
+import type { BlastId } from "@divulga/contracts";
+import type { NotificationsPort } from "../notificacoes/port.js";
 import type {
-  Cupom,
+  Coupon,
   PreviewConfig,
-  VariavelLib,
+  VariableLib,
 } from "../montagem/tipos.js";
 
 /** Dependências compartilhadas por todo o pipeline de producers. */
@@ -28,7 +28,7 @@ export interface PipelineDeps {
    *    genérico em silêncio).
    * Best-effort; NÃO altera o retorno/throw do pipeline.
    */
-  notif?: NotificacoesPort;
+  notif?: NotificationsPort;
   /**
    * Porta de CLICK-TRACKING (efeito aditivo no link do post). Embrulha o link
    * REAL do produto (genérico OU afiliado) no redirect_wrapper e devolve a URL
@@ -54,11 +54,11 @@ export interface PipelineDeps {
  */
 export interface WrapperPort {
   (p: {
-    contaId: string;
+    accountId: string;
     batchId: string;
-    grupoId: string;
-    produtoCanonicoId: string;
-    destino: string;
+    groupId: string;
+    canonicalProductId: string;
+    destination: string;
   }): Promise<string>;
 }
 
@@ -66,88 +66,88 @@ export interface WrapperPort {
  * Snapshot da campanha JÁ carregado do banco — tudo que o pipeline precisa p/
  * resolver/montar/fan-out sem reabrir queries. A camada de API monta isto.
  */
-export interface CampanhaSnapshot {
-  campanhaId: string;
-  contaId: ContaId;
+export interface CampaignSnapshot {
+  campaignId: string;
+  accountId: AccountId;
   /** grupos-alvo elegíveis (já filtrados por membership/curadoria pela API). */
-  grupos: GrupoId[];
+  groups: GroupId[];
   /** corpo + version do template (já validado na edição; a montagem revalida). */
-  template: { corpo: string; version: number };
-  variaveis: readonly VariavelLib[];
-  cupom?: Cupom | null;
+  template: { body: string; version: number };
+  variables: readonly VariableLib[];
+  coupon?: Coupon | null;
   preview: PreviewConfig;
   /** card (preview de link) vs mídia (arquivo de imagem). */
-  previewModo: "card" | "midia";
+  previewMode: "card" | "midia";
   /** política de agendamento que viaja no pedido (janela/dias/intervalo). */
-  politica?: {
-    janela: { inicio: string; fim: string };
-    dias_semana: number[];
-    intervalo_seg: number;
+  policy?: {
+    window: { start: string; end: string };
+    week_days: number[];
+    interval_sec: number;
   };
   /** converter p/ link de afiliado da conta (só com chaves da conta). */
-  converterAfiliado: boolean;
+  convertAffiliate: boolean;
   /** duração do ciclo de cooldown em ms (override da campanha ?? conta). */
-  cooldownDuracaoMs: number;
+  cooldownDurationMs: number;
 }
 
 /** Entrada do pipeline de 1 link (compartilhado: ingestão ↔ colagem). */
-export interface ProcessarLinkEntrada {
-  contaId: ContaId;
-  campanha: CampanhaSnapshot;
-  linkCru: string;
+export interface ProcessLinkInput {
+  accountId: AccountId;
+  campaign: CampaignSnapshot;
+  rawLink: string;
   /** se veio da ingestão (p/ reação) — opcional. */
   linkStatusId?: string;
 }
 
 /** Saída do pipeline — contadores p/ a reação monotônica. */
-export interface ProcessarLinkResultado {
-  desfecho: "resolvido" | "link_invalido" | "erro_transitorio";
-  produtoCanonicoId?: string;
+export interface ProcessLinkResult {
+  outcome: "resolvido" | "link_invalido" | "erro_transitorio";
+  canonicalProductId?: string;
   /** alvos elegíveis (membership/curadoria ok). */
-  gruposEsperados: number;
+  expectedGroups: number;
   /** efetivamente viraram pedido+outbox. */
-  gruposDisparados: number;
+  firedGroups: number;
   /** pulados por reserva já existente no ciclo. */
-  gruposEmCooldown: number;
+  groupsInCooldown: number;
   /** dedup por produto canônico (no-op): todas as reservas já tomadas. */
-  jaProcessado: boolean;
+  alreadyProcessed: boolean;
   /**
    * Ciclo de cooldown do fan-out (= o `ciclo` das reservas geradas). O link-status
    * o grava p/ o handler terminal casar a linha por (campanha×produto×ciclo).
    * Ausente quando não houve resolução (link inválido / transitório / sem produto).
    */
-  ciclo?: bigint;
+  cycle?: bigint;
 }
 
 /** Entrada do disparo rápido (passagem-livre). */
-export interface DisparoRapidoEntrada {
-  contaId: ContaId;
+export interface QuickBlastInput {
+  accountId: AccountId;
   /** idempotency-key gerada NO CLIENTE (cobre double-click/replay). */
-  disparoId: DisparoId;
+  blastId: BlastId;
   /** crua → vira post.texto. */
-  mensagem: string;
+  message: string;
   /** opcional (imagem/vídeo/doc). */
-  midia?: {
-    tipo: "imagem" | "video" | "documento";
+  media?: {
+    type: "imagem" | "video" | "documento";
     ref: string;
     mimetype?: string;
     caption?: string;
   };
   /** grupos ad-hoc. */
-  grupos: GrupoId[];
+  groups: GroupId[];
 }
 
 /** Mensagem inbound do grupo de entrada (borda do transporte). */
 export interface InboundMsg {
-  contaId: ContaId;
+  accountId: AccountId;
   /** @g.us do grupo de entrada. */
-  grupoEntradaJid: string;
+  entryGroupJid: string;
   /** id do wire WhatsApp. */
   messageId: string;
   /** key p/ aplicar react depois (opaco). */
   key: unknown;
   /** corpo da mensagem (contém o link). */
-  texto: string;
+  text: string;
   /** qual chip recebeu (cross-chip dedup). */
   chipId: string;
 }

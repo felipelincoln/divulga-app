@@ -16,7 +16,7 @@ import type {
 import { BaileysTransport } from "./baileys.js";
 import type { EchoGuard } from "./echo-guard.js";
 
-export interface CriarTransporteDeps {
+export interface CreateTransportDeps {
   /** Persistência de auth — cripto+PG ficam FORA do transporte. */
   authStore: AuthStore;
   /** jitter_min/max — recebido de fora, nunca inventado. */
@@ -30,12 +30,12 @@ export interface CriarTransporteDeps {
 }
 
 /** Transport com a etiqueta `kind` exposta (sempre "baileys"). */
-export type TransporteEtiquetado = BaileysTransport;
+export type LabeledTransport = BaileysTransport;
 
 /** Constrói o Transport REAL (Baileys). Não há caminho fake. */
-export function criarTransporte(
-  deps: CriarTransporteDeps,
-): TransporteEtiquetado {
+export function createTransport(
+  deps: CreateTransportDeps,
+): LabeledTransport {
   return new BaileysTransport({
     authStore: deps.authStore,
     config: deps.config,

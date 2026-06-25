@@ -2,24 +2,24 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { IdPedido } from "@divulga/queue";
+import type { JobId } from "@divulga/queue";
 
-import { derivarMessageId } from "./message-id.js";
+import { deriveMessageId } from "./message-id.js";
 
 describe("derivarMessageId", () => {
   it("é determinístico: o mesmo id_pedido dá sempre o mesmo messageId", () => {
-    const id = "pedido-abc-123" as IdPedido;
-    expect(derivarMessageId(id)).toBe(derivarMessageId(id));
+    const id = "pedido-abc-123" as JobId;
+    expect(deriveMessageId(id)).toBe(deriveMessageId(id));
   });
 
   it("ids diferentes dão messageIds diferentes", () => {
-    const a = derivarMessageId("pedido-a" as IdPedido);
-    const b = derivarMessageId("pedido-b" as IdPedido);
+    const a = deriveMessageId("pedido-a" as JobId);
+    const b = deriveMessageId("pedido-b" as JobId);
     expect(a).not.toBe(b);
   });
 
   it("formato: 32 chars HEX uppercase", () => {
-    const m = derivarMessageId("qualquer-id" as IdPedido);
+    const m = deriveMessageId("qualquer-id" as JobId);
     expect(m).toMatch(/^[0-9A-F]{32}$/);
   });
 });

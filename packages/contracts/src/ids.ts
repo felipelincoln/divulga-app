@@ -20,13 +20,13 @@ type Brand<T, B extends string> = T & { readonly __brand: B };
  *   - disparo rápido: hash(conta × rota=rapido × disparo_id × grupo)
  *   - forçado:        + discriminador forcado_seq
  */
-export type IdPedido = Brand<string, "IdPedido">;
+export type JobId = Brand<string, "IdPedido">;
 
 /** `conta_id` — eixo multi-tenant; atravessa TODO contrato interno. */
-export type ContaId = Brand<string, "ContaId">;
+export type AccountId = Brand<string, "ContaId">;
 
 /** `grupo_id` — a raia da fila (unidade de ordenação). */
-export type GrupoId = Brand<string, "GrupoId">;
+export type GroupId = Brand<string, "GrupoId">;
 
 /** `batch_id` — = `campanha_id` (campanha) OU `disparo_id` (disparo rápido). */
 export type BatchId = Brand<string, "BatchId">;
@@ -45,18 +45,18 @@ export type MessageId = Brand<string, "MessageId">;
 export type Jid = Brand<string, "Jid">;
 
 /** `disparo_id` — idempotency-key do disparo rápido, gerada no cliente. */
-export type DisparoId = Brand<string, "DisparoId">;
+export type BlastId = Brand<string, "DisparoId">;
 
 /** `campanha_id` — id da campanha; = batch_id quando origem=campanha. */
-export type CampanhaId = Brand<string, "CampanhaId">;
+export type CampaignId = Brand<string, "CampanhaId">;
 
 // Schemas Zod — string crua na fronteira; o `.brand()` casa com os tipos acima.
-export const idPedidoSchema = z.string().min(1).brand<"IdPedido">();
-export const contaIdSchema = z.string().min(1).brand<"ContaId">();
-export const grupoIdSchema = z.string().min(1).brand<"GrupoId">();
+export const jobIdSchema = z.string().min(1).brand<"IdPedido">();
+export const accountIdSchema = z.string().min(1).brand<"ContaId">();
+export const groupIdSchema = z.string().min(1).brand<"GrupoId">();
 export const batchIdSchema = z.string().min(1).brand<"BatchId">();
 export const chipIdSchema = z.string().min(1).brand<"ChipId">();
 export const messageIdSchema = z.string().min(1).brand<"MessageId">();
 export const jidSchema = z.string().min(1).brand<"Jid">();
-export const disparoIdSchema = z.string().min(1).brand<"DisparoId">();
-export const campanhaIdSchema = z.string().min(1).brand<"CampanhaId">();
+export const blastIdSchema = z.string().min(1).brand<"DisparoId">();
+export const campaignIdSchema = z.string().min(1).brand<"CampanhaId">();

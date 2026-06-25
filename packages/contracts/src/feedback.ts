@@ -10,12 +10,12 @@ import { z } from "zod";
 import {
   batchIdSchema,
   chipIdSchema,
-  contaIdSchema,
-  idPedidoSchema,
+  accountIdSchema,
+  jobIdSchema,
   messageIdSchema,
 } from "./ids.js";
-import { origemSchema } from "./origem.js";
-import { estadoTerminalSchema } from "./enums.js";
+import { sourceSchema } from "./origem.js";
+import { terminalStateSchema } from "./enums.js";
 
 // ───────────────────────────────────────────────────────────────────────────
 // FEEDBACK chip → fila — o consumidor (chip) fecha o pedido na fila.
@@ -25,26 +25,26 @@ import { estadoTerminalSchema } from "./enums.js";
 // à raia (o ack/nack é só p/ desfecho terminal). (orquestracao-chips.md §Consumo)
 // ───────────────────────────────────────────────────────────────────────────
 export const chipAckSchema = z.object({
-  tipo: z.literal("ack"),
-  id_pedido: idPedidoSchema,
+  type: z.literal("ack"),
+  job_id: jobIdSchema,
   terminal: z.literal("entregue"),
 });
 export type ChipAck = z.infer<typeof chipAckSchema>;
 
 export const chipNackSchema = z.object({
-  tipo: z.literal("nack"),
-  id_pedido: idPedidoSchema,
+  type: z.literal("nack"),
+  job_id: jobIdSchema,
   terminal: z.literal("nao_entregue"),
-  motivo: z.string(), // falha definitiva de envio
+  reason: z.string(), // falha definitiva de envio
 });
 export type ChipNack = z.infer<typeof chipNackSchema>;
 
 /** O feedback terminal que o consumidor sinaliza à fila (ack | nack). */
-export const feedbackChipFilaSchema = z.discriminatedUnion("tipo", [
+export const feedbackChipQueueSchema = z.discriminatedUnion("tipo", [
   chipAckSchema,
   chipNackSchema,
 ]);
-export type FeedbackChipFila = z.infer<typeof feedbackChipFilaSchema>;
+export type FeedbackChipQueue = z.infer<typeof feedbackChipQueueSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // FEEDBACK fila → producer — a fila reporta o estado terminal a quem produziu,
@@ -57,27 +57,27 @@ export type FeedbackChipFila = z.infer<typeof feedbackChipFilaSchema>;
 //     cancelado        — nao_entregue por cancelamento do producer
 //     despacho_incerto — entregue fechado pelo reaper (caiu pós-send; provável)
 // ───────────────────────────────────────────────────────────────────────────
-export const FEEDBACK_CAUSA = [
+export const FEEDBACK_CAUSE = [
   "ack_consumidor",
   "nack_consumidor",
   "cancelado",
   "despacho_incerto",
 ] as const;
-export const feedbackCausaSchema = z.enum(FEEDBACK_CAUSA);
-export type FeedbackCausa = z.infer<typeof feedbackCausaSchema>;
+export const feedbackCauseSchema = z.enum(FEEDBACK_CAUSE);
+export type FeedbackCause = z.infer<typeof feedbackCauseSchema>;
 
-export const feedbackTerminalSchema = z.object({
-  id_pedido: idPedidoSchema,
-  conta_id: contaIdSchema,
+export const terminalFeedbackSchema = z.object({
+  job_id: jobIdSchema,
+  account_id: accountIdSchema,
   // batch_id + origem dão ao producer tudo p/ rotear/agregar o feedback.
   batch_id: batchIdSchema,
-  origem: origemSchema,
-  estado: estadoTerminalSchema,
-  causa: feedbackCausaSchema,
-  motivo: z.string().optional(),
-  terminalizado_em: z.date(),
+  source: sourceSchema,
+  state: terminalStateSchema,
+  cause: feedbackCauseSchema,
+  reason: z.string().optional(),
+  terminalized_at: z.date(),
 });
-export type FeedbackTerminal = z.infer<typeof feedbackTerminalSchema>;
+export type TerminalFeedback = z.infer<typeof terminalFeedbackSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // REGISTRO DE DESPACHO — o mapa DONO id_pedido ↔ messageId ↔ batch_id, gravado
@@ -85,33 +85,33 @@ export type FeedbackTerminal = z.infer<typeof feedbackTerminalSchema>;
 // a métricas (atribuição). send_chamado separa pré/pós-envio no reaper.
 // (orquestracao-chips.md §Consumo; 01-data-model.md §10 despacho)
 // ───────────────────────────────────────────────────────────────────────────
-export const registroDespachoSchema = z.object({
-  id_pedido: idPedidoSchema,
-  conta_id: contaIdSchema,
+export const dispatchRecordSchema = z.object({
+  job_id: jobIdSchema,
+  account_id: accountIdSchema,
   chip_id: chipIdSchema, // o NÚMERO que despachou — pedido preso a ele
   message_id: messageIdSchema, // derivado deterministicamente do id_pedido
   batch_id: batchIdSchema,
-  send_chamado: z.boolean(), // marcado logo antes de invocar o transporte
-  ack_recebido: z.boolean(),
-  despachado_em: z.date(),
+  send_called: z.boolean(), // marcado logo antes de invocar o transporte
+  ack_received: z.boolean(),
+  dispatched_at: z.date(),
 });
-export type RegistroDespacho = z.infer<typeof registroDespachoSchema>;
+export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // CANCELAMENTO (producer → fila) — cancel(id_pedido) ou lote por batch_id.
 // Transição pendente → cancelado → terminal nao_entregue (compare-and-set).
 // (fila-de-envios.md §Cancelamento)
 // ───────────────────────────────────────────────────────────────────────────
-export const cancelPedidoSchema = z.object({
-  tipo: z.literal("id_pedido"),
-  id_pedido: idPedidoSchema,
+export const cancelJobSchema = z.object({
+  type: z.literal("id_pedido"),
+  job_id: jobIdSchema,
 });
 export const cancelBatchSchema = z.object({
-  tipo: z.literal("batch_id"),
+  type: z.literal("batch_id"),
   batch_id: batchIdSchema,
 });
-export const cancelamentoSchema = z.discriminatedUnion("tipo", [
-  cancelPedidoSchema,
+export const cancellationSchema = z.discriminatedUnion("tipo", [
+  cancelJobSchema,
   cancelBatchSchema,
 ]);
-export type Cancelamento = z.infer<typeof cancelamentoSchema>;
+export type Cancellation = z.infer<typeof cancellationSchema>;

@@ -14,20 +14,20 @@
 // Real-only: o `Transporte` é INJETADO (em produção, `transporteFetch()` de
 // rede.ts). Os testes exercitam assinatura+classificação sem rede.
 
-import { assinarRequisicao } from "./assinatura.js";
-import type { MaterialAssinatura } from "./assinatura.js";
+import { signRequest } from "./assinatura.js";
+import type { SigningMaterial } from "./assinatura.js";
 import {
-  codigoErro,
+  errorCode,
   ENDPOINT_BR,
-  ERRO_SEM_ACESSO,
-  ERROS_INVALID_SIGN,
+  ERR_NO_ACCESS,
+  ERRS_INVALID_SIGN,
 } from "./graphql.js";
-import type { RespostaGraphQL } from "./graphql.js";
-import type { Transporte } from "./real-client.js";
-import type { ChavesConta } from "./types.js";
+import type { GraphQLResponse } from "./graphql.js";
+import type { Transport } from "./real-client.js";
+import type { AccountKeys } from "./types.js";
 
 /** Estado de vida de uma chave Shopee da conta (espelha ChaveShopeeEstado). */
-export type EstadoChaveSonda = "ativa" | "invalida" | "revogada" | "sem_acesso";
+export type ProbeKeyState = "ativa" | "invalida" | "revogada" | "sem_acesso";
 
 /**
  * Body leve da sonda de health-check: query mínima que exige credencial válida
@@ -53,28 +53,28 @@ export function bodyHealthProbe(): string {
  * @param transporte POST GraphQL injetável (real: transporteFetch()).
  * @param agoraMs    relógio (injetável p/ teste); default Date.now().
  */
-export async function sondarChavesConta(
-  chaves: ChavesConta,
-  transporte: Transporte,
-  agoraMs: number = Date.now(),
-): Promise<EstadoChaveSonda | null> {
+export async function probeAccountKeys(
+  keys: AccountKeys,
+  transport: Transport,
+  nowMs: number = Date.now(),
+): Promise<ProbeKeyState | null> {
   const body = bodyHealthProbe();
-  const material: MaterialAssinatura = chaves;
-  const ass = assinarRequisicao(material, body, agoraMs);
+  const material: SigningMaterial = keys;
+  const ass = signRequest(material, body, nowMs);
 
   let resp;
   try {
     // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
-    resp = await transporte(ENDPOINT_BR, ass.headers, ass.payload);
+    resp = await transport(ENDPOINT_BR, ass.headers, ass.payload);
   } catch {
     return null; // rede → transitório, NÃO rebaixa.
   }
   if (resp.status >= 500) return null; // 5xx → transitório.
 
-  const gql = resp.json as RespostaGraphQL<unknown>;
-  const code = codigoErro(gql);
+  const gql = resp.json as GraphQLResponse<unknown>;
+  const code = errorCode(gql);
   if (code == null) return "ativa";
-  if (code === ERRO_SEM_ACESSO) return "sem_acesso";
-  if (ERROS_INVALID_SIGN.includes(code)) return "invalida";
+  if (code === ERR_NO_ACCESS) return "sem_acesso";
+  if (ERRS_INVALID_SIGN.includes(code)) return "invalida";
   return "invalida"; // demais códigos de auth → inválida.
 }

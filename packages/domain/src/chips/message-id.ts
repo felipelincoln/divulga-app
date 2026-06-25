@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 
 import type { MessageId } from "@divulga/contracts";
 // Sabor de id que os objetos da fila carregam (ver nota em @divulga/queue).
-import type { IdPedido } from "@divulga/queue";
+import type { JobId } from "@divulga/queue";
 
 /** Namespacing p/ evitar colisão com outros usos de hash do id_pedido. */
 const NAMESPACE = "divulga:msgid:";
@@ -23,7 +23,7 @@ const NAMESPACE = "divulga:msgid:";
  * messageId determinístico e estável entre reenvios do mesmo pedido.
  * SHA-256(`divulga:msgid:<id_pedido>`) → 16 bytes → hex uppercase (32 chars).
  */
-export function derivarMessageId(idPedido: IdPedido): MessageId {
-  const h = createHash("sha256").update(`${NAMESPACE}${idPedido}`).digest("hex");
+export function deriveMessageId(jobId: JobId): MessageId {
+  const h = createHash("sha256").update(`${NAMESPACE}${jobId}`).digest("hex");
   return h.slice(0, 32).toUpperCase() as MessageId;
 }

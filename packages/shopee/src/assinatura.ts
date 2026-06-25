@@ -21,12 +21,12 @@
 import { createHash } from "node:crypto";
 
 /** Material mínimo pra assinar: o par AppId/AppSecret (central OU da conta). */
-export interface MaterialAssinatura {
+export interface SigningMaterial {
   readonly appId: string;
   readonly appSecret: string;
 }
 
-export interface RequisicaoAssinada {
+export interface SignedRequest {
   /** O timestamp Unix em SEGUNDOS usado na assinatura (e no header). */
   readonly timestamp: number;
   /** A assinatura SHA256 em hex minúsculo. */
@@ -47,13 +47,13 @@ export interface RequisicaoAssinada {
  * @param payload  Body JSON da requisição GraphQL, JÁ serializado.
  * @param agoraMs  Relógio (injetável p/ teste); default Date.now().
  */
-export function assinarRequisicao(
-  material: MaterialAssinatura,
+export function signRequest(
+  material: SigningMaterial,
   payload: string,
-  agoraMs: number = Date.now(),
-): RequisicaoAssinada {
+  nowMs: number = Date.now(),
+): SignedRequest {
   // Timestamp Unix em SEGUNDOS (NÃO ms — bug-door documentado).
-  const timestamp = Math.floor(agoraMs / 1000);
+  const timestamp = Math.floor(nowMs / 1000);
 
   // base = AppId + Timestamp + Payload + Secret  (concat, NÃO HMAC).
   const base = `${material.appId}${timestamp}${payload}${material.appSecret}`;
@@ -71,8 +71,8 @@ export function assinarRequisicao(
  * Recalcula a assinatura SHA256(AppId+Timestamp+Payload+Secret). Exposto pra
  * o teste de invariante poder PROVAR a mecânica sem depender de rede.
  */
-export function calcularSignature(
-  material: MaterialAssinatura,
+export function computeSignature(
+  material: SigningMaterial,
   timestamp: number,
   payload: string,
 ): string {

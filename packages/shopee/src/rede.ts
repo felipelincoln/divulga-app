@@ -27,21 +27,21 @@
 import { lookup } from "node:dns/promises";
 
 import {
-  buscarThumbnailSegura,
-  resolverIpSeguro,
-  validarUrlPublica,
+  fetchSecureThumbnail,
+  resolveSecureIp,
+  validatePublicUrl,
 } from "./anti-ssrf.js";
-import type { DnsResolver, Fetcher, RespostaFetch, ThumbnailSegura } from "./anti-ssrf.js";
-import type { RespostaHttp, ResolvedorEncurtado, Transporte } from "./real-client.js";
+import type { DnsResolver, Fetcher, FetchResponse, SecureThumbnail } from "./anti-ssrf.js";
+import type { HttpResponse, ShortlinkResolver, Transport } from "./real-client.js";
 import { ShopeeError } from "./types.js";
-import type { ParCanonico } from "./types.js";
-import { extrairParCanonico } from "./url.js";
+import type { CanonicalPair } from "./types.js";
+import { extractCanonicalPair } from "./url.js";
 
 // ────────────────────────────────────────────────────────────────────────────
 // 1. Transporte GraphQL — o POST assinado contra o ENDPOINT_BR
 // ────────────────────────────────────────────────────────────────────────────
 
-export interface TransporteFetchOpts {
+export interface TransportFetchOpts {
   /** Timeout da requisição (ms). Default 8s — folga p/ a janela de ~5min do ts. */
   readonly timeoutMs?: number;
   /** Injeta um fetch (testes/undici custom). Default: fetch global do Node. */
@@ -59,11 +59,11 @@ export interface TransporteFetchOpts {
  * Timestamp/Signature). O TODO de validação é só o formato fino; a chamada já é
  * real e dispara.
  */
-export function transporteFetch(opts: TransporteFetchOpts = {}): Transporte {
+export function transportFetch(opts: TransportFetchOpts = {}): Transport {
   const timeoutMs = opts.timeoutMs ?? 8_000;
   const doFetch = opts.fetchImpl ?? fetch;
 
-  return async (endpoint, headers, payload): Promise<RespostaHttp> => {
+  return async (endpoint, headers, payload): Promise<HttpResponse> => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -83,10 +83,10 @@ export function transporteFetch(opts: TransporteFetchOpts = {}): Transporte {
       // `errors[].extensions.code`; um JSON malformado vira `{}` → trata como
       // resposta sem erro estruturado, e o status decide.
       let json: unknown = {};
-      const texto = await resp.text();
-      if (texto.length > 0) {
+      const text = await resp.text();
+      if (text.length > 0) {
         try {
-          json = JSON.parse(texto);
+          json = JSON.parse(text);
         } catch {
           // corpo não-JSON (ex.: página de erro 5xx) → deixa {} e o status manda.
           json = {};
@@ -115,8 +115,8 @@ export function transporteFetch(opts: TransporteFetchOpts = {}): Transporte {
  * `dns.resolve4/6` com timeout próprio.
  */
 export const dnsResolverNode: DnsResolver = async (host: string): Promise<string[]> => {
-  const enderecos = await lookup(host, { all: true });
-  return enderecos.map((e) => e.address);
+  const addresses = await lookup(host, { all: true });
+  return addresses.map((e) => e.address);
 };
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -141,11 +141,11 @@ export interface FetcherOpts {
  * parâmetro). Por ora a defesa é o re-lookup a cada hop + recusa se QUALQUER IP
  * do host for privado.
  */
-export function fetcherImagem(opts: FetcherOpts = {}): Fetcher {
+export function imageFetcher(opts: FetcherOpts = {}): Fetcher {
   const doFetch = opts.fetchImpl ?? fetch;
 
-  return async (url, ipPinado, timeoutMs): Promise<RespostaFetch> => {
-    void ipPinado; // ver TODO acima: pin real exige undici.Agent custom.
+  return async (url, pinnedIp, timeoutMs): Promise<FetchResponse> => {
+    void pinnedIp; // ver TODO acima: pin real exige undici.Agent custom.
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -161,7 +161,7 @@ export function fetcherImagem(opts: FetcherOpts = {}): Fetcher {
       }
 
       const contentType = resp.headers.get("content-type") ?? undefined;
-      const body = resp.body ? await lerComTeto(resp.body) : Buffer.from(await resp.arrayBuffer());
+      const body = resp.body ? await readWithCap(resp.body) : Buffer.from(await resp.arrayBuffer());
       return { status: resp.status, contentType, body };
     } finally {
       clearTimeout(timer);
@@ -170,7 +170,7 @@ export function fetcherImagem(opts: FetcherOpts = {}): Fetcher {
 }
 
 /** Fetcher de imagem pronto (fetch nativo). */
-export const fetcherImagemSeguro: Fetcher = fetcherImagem();
+export const secureImageFetcher: Fetcher = imageFetcher();
 
 /**
  * Lê um ReadableStream com teto DURO de bytes (anti decompression-bomb / corpo
@@ -178,9 +178,9 @@ export const fetcherImagemSeguro: Fetcher = fetcherImagem();
  * teto aqui é uma folga de segurança pra não bufferizar megabytes antes de o
  * guard recusar.
  */
-const TETO_LEITURA_BYTES = 4 * 1024 * 1024; // 4MB — folga sobre os 600KB do guard.
+const READ_CAP_BYTES = 4 * 1024 * 1024; // 4MB — folga sobre os 600KB do guard.
 
-async function lerComTeto(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
+async function readWithCap(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -190,8 +190,8 @@ async function lerComTeto(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
       if (done) break;
       if (value) {
         total += value.byteLength;
-        if (total > TETO_LEITURA_BYTES) {
-          throw new ShopeeError("ssrf_bloqueado", `corpo excedeu teto de leitura ${TETO_LEITURA_BYTES}B`);
+        if (total > READ_CAP_BYTES) {
+          throw new ShopeeError("ssrf_bloqueado", `corpo excedeu teto de leitura ${READ_CAP_BYTES}B`);
         }
         chunks.push(value);
       }
@@ -221,36 +221,36 @@ async function lerComTeto(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
  * // VALIDAR-E2E: confirmar contra um shortlink real o nº de hops e o formato
  * exato da URL de destino (afiliado `/{user}/{shop}/{item}` vs `/product/...`).
  */
-export function resolvedorEncurtadoSeguro(
+export function secureShortlinkResolver(
   dns: DnsResolver = dnsResolverNode,
-  fetcher: Fetcher = fetcherImagemSeguro,
+  fetcher: Fetcher = secureImageFetcher,
   maxHops = 5,
-): ResolvedorEncurtado {
-  return async (linkCru: string): Promise<ParCanonico | null> => {
-    let urlAtual = linkCru;
+): ShortlinkResolver {
+  return async (rawLink: string): Promise<CanonicalPair | null> => {
+    let currentUrl = rawLink;
 
     for (let hop = 0; hop <= maxHops; hop++) {
       // valida host (allowlist) + protocolo, e PINA o IP revalidando a cada hop.
-      const u = validarUrlPublica(urlAtual);
-      const ip = await resolverIpSeguro(u.hostname, dns);
+      const u = validatePublicUrl(currentUrl);
+      const ip = await resolveSecureIp(u.hostname, dns);
 
       // talvez a URL atual JÁ seja o formato longo (ex.: redirect intermediário
       // que aterrissou num /product/{shop}/{item}).
-      const parDireto = extrairParCanonico(urlAtual);
-      if (parDireto) return parDireto;
+      const directPair = extractCanonicalPair(currentUrl);
+      if (directPair) return directPair;
 
-      const resp = await fetcher(urlAtual, ip, 5_000);
+      const resp = await fetcher(currentUrl, ip, 5_000);
 
       if (resp.status >= 300 && resp.status < 400) {
         if (!resp.location) {
-          throw new ShopeeError("ssrf_bloqueado", `3xx sem Location ao seguir encurtado: ${urlAtual}`);
+          throw new ShopeeError("ssrf_bloqueado", `3xx sem Location ao seguir encurtado: ${currentUrl}`);
         }
-        urlAtual = new URL(resp.location, urlAtual).toString();
+        currentUrl = new URL(resp.location, currentUrl).toString();
         continue;
       }
 
       // status final (2xx/4xx): a URL ATUAL é o destino — tenta extrair o par.
-      return extrairParCanonico(urlAtual);
+      return extractCanonicalPair(currentUrl);
     }
 
     throw new ShopeeError("ssrf_bloqueado", `excedeu ${maxHops} hops ao seguir o encurtado`);
@@ -266,6 +266,6 @@ export function resolvedorEncurtadoSeguro(
  * anti-SSRF. É o que `RealCentral.buscarThumbnail` chama em produção via os
  * hooks `dns`/`fetchImagem` — exposto aqui também como função direta.
  */
-export async function buscarThumbnailReal(imagemUrl: string): Promise<ThumbnailSegura> {
-  return buscarThumbnailSegura(imagemUrl, { dns: dnsResolverNode, fetch: fetcherImagemSeguro });
+export async function fetchRealThumbnail(imageUrl: string): Promise<SecureThumbnail> {
+  return fetchSecureThumbnail(imageUrl, { dns: dnsResolverNode, fetch: secureImageFetcher });
 }

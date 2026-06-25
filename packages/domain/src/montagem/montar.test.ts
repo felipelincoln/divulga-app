@@ -2,194 +2,194 @@
 
 import { describe, expect, it } from "vitest";
 
-import { montarPost } from "./montar.js";
+import { buildPost } from "./montar.js";
 import {
   PREVIEW_DEFAULT,
-  ProdutoInvalidoError,
-  TemplateMalFormadoError,
-  type MontagemEntrada,
-  type ProdutoCanonico,
+  InvalidProductError,
+  MalformedTemplateError,
+  type AssemblyInput,
+  type CanonicalProduct,
 } from "./tipos.js";
 
-const PRODUTO: ProdutoCanonico = {
+const PRODUTO: CanonicalProduct = {
   shopId: 100n,
   itemId: 200n,
-  nome: "Fone Bluetooth",
-  preco: 99,
-  imagemSegura: "img://fone",
-  degradado: false,
+  name: "Fone Bluetooth",
+  price: 99,
+  safeImage: "img://fone",
+  degraded: false,
 };
 
 const TPL_DE_POR =
   "$saudacao\n*$nome_produto*\n{{cupom}}De: ~$preco~\nPor: *$preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}Por: *$preco*{{/cupom}}\n$link_produto";
 
-function entrada(over: Partial<MontagemEntrada> = {}): MontagemEntrada {
+function entrada(over: Partial<AssemblyInput> = {}): AssemblyInput {
   return {
-    idPedido: "ped-1",
-    produto: PRODUTO,
+    jobId: "ped-1",
+    product: PRODUTO,
     link: "https://x.short/abc",
-    template: { corpo: TPL_DE_POR, version: 3 },
-    variaveis: [{ slug: "saudacao", valores: ["Oi!"] }],
-    cupom: null,
+    template: { body: TPL_DE_POR, version: 3 },
+    variables: [{ slug: "saudacao", values: ["Oi!"] }],
+    coupon: null,
     preview: PREVIEW_DEFAULT,
-    modo: "card",
+    mode: "card",
     ...over,
   };
 }
 
 describe("De/Por com cupom e tachado", () => {
   it("COM cupom: De ~R$99~ / Por *R$66* 🎟️ CODE", () => {
-    const { post, templateVersion } = montarPost(
+    const { post, templateVersion } = buildPost(
       entrada({
-        cupom: {
-          tipo: "fixo_reais",
-          valor: 33,
-          tetoDesconto: null,
-          codigo: "ACHADINHO",
-          shopIdRestricao: null,
-          minimoCompra: null,
-          validadeInicio: null,
-          validadeFim: null,
-          ativo: true,
+        coupon: {
+          type: "fixo_reais",
+          value: 33,
+          discountCap: null,
+          code: "ACHADINHO",
+          shopIdRestriction: null,
+          minPurchase: null,
+          validFrom: null,
+          validUntil: null,
+          active: true,
         },
       }),
     );
     expect(templateVersion).toBe(3);
-    expect(post.texto).toContain("De: ~R$ 99,00~");
-    expect(post.texto).toContain("Por: *R$ 66,00* 🎟️ ACHADINHO");
-    expect(post.texto).toContain("Oi!");
-    expect(post.texto).toContain("*Fone Bluetooth*");
-    expect(post.texto).toContain("https://x.short/abc");
+    expect(post.text).toContain("De: ~R$ 99,00~");
+    expect(post.text).toContain("Por: *R$ 66,00* 🎟️ ACHADINHO");
+    expect(post.text).toContain("Oi!");
+    expect(post.text).toContain("*Fone Bluetooth*");
+    expect(post.text).toContain("https://x.short/abc");
   });
 
   it("SEM cupom: bloco cupom some, mostra só Por: *R$99*", () => {
-    const { post } = montarPost(entrada({ cupom: null }));
-    expect(post.texto).toContain("Por: *R$ 99,00*");
-    expect(post.texto).not.toContain("De:");
-    expect(post.texto).not.toContain("🎟️");
+    const { post } = buildPost(entrada({ coupon: null }));
+    expect(post.text).toContain("Por: *R$ 99,00*");
+    expect(post.text).not.toContain("De:");
+    expect(post.text).not.toContain("🎟️");
   });
 
   it("cupom inaplicável (vencido) degrada gracioso: cai no ramo {{^cupom}}", () => {
-    const { post } = montarPost(
+    const { post } = buildPost(
       entrada({
-        cupom: {
-          tipo: "fixo_reais",
-          valor: 10,
-          tetoDesconto: null,
-          codigo: "VELHO",
-          shopIdRestricao: null,
-          minimoCompra: null,
-          validadeInicio: null,
-          validadeFim: new Date("2020-01-01"),
-          ativo: true,
+        coupon: {
+          type: "fixo_reais",
+          value: 10,
+          discountCap: null,
+          code: "VELHO",
+          shopIdRestriction: null,
+          minPurchase: null,
+          validFrom: null,
+          validUntil: new Date("2020-01-01"),
+          active: true,
         },
       }),
       new Date("2026-06-23"),
     );
-    expect(post.texto).toContain("Por: *R$ 99,00*");
-    expect(post.texto).not.toContain("VELHO");
+    expect(post.text).toContain("Por: *R$ 99,00*");
+    expect(post.text).not.toContain("VELHO");
   });
 });
 
 describe("prévia do card conforme controles", () => {
   it("default (título on/descrição on/original): título=nome, descrição=preço, imagem original", () => {
-    const { post } = montarPost(entrada());
-    expect(post.tipo).toBe("card");
-    expect(post.previa?.titulo).toBe("Fone Bluetooth");
-    expect(post.previa?.descricao).toBe("R$ 99,00");
-    expect(post.previa?.imagem).toBe("img://fone");
+    const { post } = buildPost(entrada());
+    expect(post.type).toBe("card");
+    expect(post.preview?.title).toBe("Fone Bluetooth");
+    expect(post.preview?.description).toBe("R$ 99,00");
+    expect(post.preview?.image).toBe("img://fone");
   });
 
   it("título off / descrição off: prévia omite ambos", () => {
-    const { post } = montarPost(
-      entrada({ preview: { ...PREVIEW_DEFAULT, titulo: false, descricao: false } }),
+    const { post } = buildPost(
+      entrada({ preview: { ...PREVIEW_DEFAULT, title: false, description: false } }),
     );
-    expect(post.previa?.titulo).toBeUndefined();
-    expect(post.previa?.descricao).toBeUndefined();
-    expect(post.previa?.imagem).toBe("img://fone");
+    expect(post.preview?.title).toBeUndefined();
+    expect(post.preview?.description).toBeUndefined();
+    expect(post.preview?.image).toBe("img://fone");
   });
 
   it("paisagem: imagem vira quadro 1200×630 com cor de fundo", () => {
-    const { post } = montarPost(
-      entrada({ preview: { ...PREVIEW_DEFAULT, imagem: "paisagem", corFundo: "#000000" } }),
+    const { post } = buildPost(
+      entrada({ preview: { ...PREVIEW_DEFAULT, image: "paisagem", backgroundColor: "#000000" } }),
     );
-    expect(post.previa?.imagem).toContain("paisagem-1200x630");
-    expect(post.previa?.imagem).toContain("bg=#000000");
+    expect(post.preview?.image).toContain("paisagem-1200x630");
+    expect(post.preview?.image).toContain("bg=#000000");
   });
 
   it("descrição usa o preço COM cupom quando há cupom", () => {
-    const { post } = montarPost(
+    const { post } = buildPost(
       entrada({
-        cupom: {
-          tipo: "fixo_reais",
-          valor: 33,
-          tetoDesconto: null,
-          codigo: "C",
-          shopIdRestricao: null,
-          minimoCompra: null,
-          validadeInicio: null,
-          validadeFim: null,
-          ativo: true,
+        coupon: {
+          type: "fixo_reais",
+          value: 33,
+          discountCap: null,
+          code: "C",
+          shopIdRestriction: null,
+          minPurchase: null,
+          validFrom: null,
+          validUntil: null,
+          active: true,
         },
       }),
     );
-    expect(post.previa?.descricao).toBe("R$ 66,00");
+    expect(post.preview?.description).toBe("R$ 66,00");
   });
 
   it("sem imagem do produto → sem card (previa ausente)", () => {
-    const { post } = montarPost(entrada({ produto: { ...PRODUTO, imagemSegura: null } }));
-    expect(post.previa).toBeUndefined();
+    const { post } = buildPost(entrada({ product: { ...PRODUTO, safeImage: null } }));
+    expect(post.preview).toBeUndefined();
   });
 });
 
 describe("modo mídia", () => {
   it("modo midia: tipo=midia, imagem real como mídia com caption", () => {
-    const { post } = montarPost(entrada({ modo: "midia" }));
-    expect(post.tipo).toBe("midia");
-    expect(post.midia?.ref).toBe("img://fone");
-    expect(post.midia?.tipo).toBe("imagem");
-    expect(post.previa).toBeUndefined();
+    const { post } = buildPost(entrada({ mode: "midia" }));
+    expect(post.type).toBe("midia");
+    expect(post.media?.ref).toBe("img://fone");
+    expect(post.media?.type).toBe("imagem");
+    expect(post.preview).toBeUndefined();
   });
 });
 
 describe("ramo degradado — recusa montar", () => {
   it("link vazio → ProdutoInvalidoError (não renderiza link vazio)", () => {
-    expect(() => montarPost(entrada({ link: "" }))).toThrow(ProdutoInvalidoError);
-    expect(() => montarPost(entrada({ link: "   " }))).toThrow(ProdutoInvalidoError);
+    expect(() => buildPost(entrada({ link: "" }))).toThrow(InvalidProductError);
+    expect(() => buildPost(entrada({ link: "   " }))).toThrow(InvalidProductError);
   });
 
   it("template mal-formado → TemplateMalFormadoError", () => {
-    expect(() => montarPost(entrada({ template: { corpo: "{{cupom}}x", version: 1 } }))).toThrow(
-      TemplateMalFormadoError,
+    expect(() => buildPost(entrada({ template: { body: "{{cupom}}x", version: 1 } }))).toThrow(
+      MalformedTemplateError,
     );
   });
 
   it("produto degradado NÃO é recusado — monta (card genérico)", () => {
-    const { post } = montarPost(
-      entrada({ produto: { ...PRODUTO, degradado: true, nome: null, preco: null } }),
+    const { post } = buildPost(
+      entrada({ product: { ...PRODUTO, degraded: true, name: null, price: null } }),
     );
-    expect(post.texto).toContain("https://x.short/abc");
+    expect(post.text).toContain("https://x.short/abc");
     // sem preço → bloco {{^cupom}} mostra "Por: *$preco*" com preço vazio
-    expect(post.texto).toContain("Por: **");
+    expect(post.text).toContain("Por: **");
   });
 });
 
 describe("determinismo por id_pedido", () => {
   it("mesmo id_pedido ⇒ MESMO Post (texto idêntico)", () => {
     const e = entrada({
-      variaveis: [{ slug: "saudacao", valores: ["A", "B", "C", "D", "E"] }],
+      variables: [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }],
     });
-    const a = montarPost(e);
-    const b = montarPost(e);
-    expect(a.post.texto).toBe(b.post.texto);
+    const a = buildPost(e);
+    const b = buildPost(e);
+    expect(a.post.text).toBe(b.post.text);
   });
 
   it("ids diferentes podem variar a saudação sorteada", () => {
-    const vars = [{ slug: "saudacao", valores: ["A", "B", "C", "D", "E"] }];
+    const vars = [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }];
     const textos = new Set<string>();
     for (let i = 0; i < 50; i++) {
-      const { post } = montarPost(entrada({ idPedido: `ped-${i}`, variaveis: vars }));
-      textos.add(post.texto.split("\n")[0]!); // 1ª linha = $saudacao
+      const { post } = buildPost(entrada({ jobId: `ped-${i}`, variables: vars }));
+      textos.add(post.text.split("\n")[0]!); // 1ª linha = $saudacao
     }
     expect(textos.size).toBeGreaterThan(1);
   });

@@ -22,44 +22,44 @@
 import { randomUUID } from "node:crypto";
 
 import type { PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
-import type { GrupoId } from "@divulga/queue";
+import { withAccount } from "@divulga/db";
+import type { GroupId } from "@divulga/queue";
 
 import {
-  LIMITE_MEMBROS_PADRAO,
-  urlConvite,
-  type DesfechoRoteamento,
-  type LeitorConviteTransporte,
+  DEFAULT_MEMBER_LIMIT,
+  inviteUrl,
+  type RoutingOutcome,
+  type InviteTransportReader,
 } from "./tipos.js";
 
-export interface RoteadorDeps {
+export interface RouterDeps {
   db: PrismaClient;
   /** Port p/ ler invite code + contagem de membros via chip admin (fake nos testes). */
-  transporte: LeitorConviteTransporte;
+  transport: InviteTransportReader;
   /** Limite de membros por grupo. Default 1024. */
-  limiteMembros?: number;
+  memberLimit?: number;
   /** TTL do cache de invite code (ms). Default 24h. */
   inviteTtlMs?: number;
   /** TTL do snapshot de membros p/ reseed do espaço (ms). Default 5min. */
-  membrosTtlMs?: number;
+  membersTtlMs?: number;
   /** Relógio (testável). */
   now?: () => Date;
 }
 
-export class Roteador {
+export class Router {
   private readonly db: PrismaClient;
-  private readonly transporte: LeitorConviteTransporte;
-  private readonly limiteMembros: number;
+  private readonly transport: InviteTransportReader;
+  private readonly memberLimit: number;
   private readonly inviteTtlMs: number;
-  private readonly membrosTtlMs: number;
+  private readonly membersTtlMs: number;
   private readonly now: () => Date;
 
-  constructor(deps: RoteadorDeps) {
+  constructor(deps: RouterDeps) {
     this.db = deps.db;
-    this.transporte = deps.transporte;
-    this.limiteMembros = deps.limiteMembros ?? LIMITE_MEMBROS_PADRAO;
+    this.transport = deps.transport;
+    this.memberLimit = deps.memberLimit ?? DEFAULT_MEMBER_LIMIT;
     this.inviteTtlMs = deps.inviteTtlMs ?? 24 * 60 * 60 * 1000;
-    this.membrosTtlMs = deps.membrosTtlMs ?? 5 * 60 * 1000;
+    this.membersTtlMs = deps.membersTtlMs ?? 5 * 60 * 1000;
     this.now = deps.now ?? (() => new Date());
   }
 
@@ -67,58 +67,58 @@ export class Roteador {
    * Roteia um clique no link `conviteLinkId`. `origemLabel` é rótulo OPACO (default
    * = origem do link). Registra o clique (convite_clique_evento) com o desfecho.
    */
-  async rotear(
-    contaId: string,
-    conviteLinkId: string,
-    origemLabel?: string | null,
-  ): Promise<DesfechoRoteamento> {
+  async route(
+    accountId: string,
+    inviteLinkId: string,
+    sourceLabel?: string | null,
+  ): Promise<RoutingOutcome> {
     // 1. Carrega o link e valida que está roteável (ativo).
-    const link = await withConta(
-      contaId,
+    const link = await withAccount(
+      accountId,
       (tx) =>
-        tx.conviteLink.findUnique({
-          where: { id: conviteLinkId },
-          select: { id: true, estado: true, origemLabel: true },
+        tx.inviteLink.findUnique({
+          where: { id: inviteLinkId },
+          select: { id: true, state: true, sourceLabel: true },
         }),
       this.db,
     );
-    if (!link || link.estado !== "ativo") {
-      return { tipo: "link_invalido" };
+    if (!link || link.state !== "ativo") {
+      return { type: "link_invalido" };
     }
-    const origem = origemLabel ?? link.origemLabel ?? null;
+    const source = sourceLabel ?? link.sourceLabel ?? null;
 
     // 2. Loop de roteamento: reserva o melhor grupo elegível; se o envio (leitura do
     //    invite) falhar por cheio/inelegível, marca esse grupo como esgotado e tenta
     //    o próximo. Termina em "roteado" ou "sem_grupo".
-    const excluidos = new Set<string>();
+    const excluded = new Set<string>();
     for (;;) {
-      const grupoId = await this.reservarMelhorGrupo(contaId, conviteLinkId, excluidos);
-      if (!grupoId) {
-        await this.registrarClique(contaId, conviteLinkId, origem, null, true);
+      const groupId = await this.reserveBestGroup(accountId, inviteLinkId, excluded);
+      if (!groupId) {
+        await this.registerClick(accountId, inviteLinkId, source, null, true);
         // NOTIF: `captacao_sem_grupo` (clique de convite sem grupo elegível =
         // capacidade esgotada) está nos docs (metricas L16, roteador L16) mas NÃO
         // tem tipo correspondente no catálogo dos 12 (tipos.ts). Sem emissor por
         // ora — definir o tipo no enum/catálogo (entidade=link_convite, severidade
         // aviso) e então fiar aqui: notif.emitir({tipo:'captacao_sem_grupo',
         // entidadeRef: conviteLinkId}). Deferido p/ a fase de catálogo+integração.
-        return { tipo: "sem_grupo" };
+        return { type: "sem_grupo" };
       }
 
-      const inviteCode = await this.obterInviteCode(contaId, grupoId);
+      const inviteCode = await this.obtainInviteCode(accountId, groupId);
       if (!inviteCode) {
         // Grupo virou inelegível (sem chip admin / code revogado persistente).
         // Devolve o espaço reservado e exclui da rodada.
-        await this.devolverEspaco(contaId, conviteLinkId, grupoId);
-        excluidos.add(grupoId);
+        await this.returnSpace(accountId, inviteLinkId, groupId);
+        excluded.add(groupId);
         continue;
       }
 
-      await this.registrarClique(contaId, conviteLinkId, origem, grupoId, false);
+      await this.registerClick(accountId, inviteLinkId, source, groupId, false);
       return {
-        tipo: "roteado",
-        grupoId: grupoId as GrupoId,
+        type: "roteado",
+        groupId: groupId as GroupId,
         inviteCode,
-        url: urlConvite(inviteCode),
+        url: inviteUrl(inviteCode),
       };
     }
   }
@@ -130,14 +130,14 @@ export class Roteador {
    * cheios/excluídos). O subselect com `FOR UPDATE SKIP LOCKED` serializa cliques
    * concorrentes sem deadlock.
    */
-  private async reservarMelhorGrupo(
-    contaId: string,
-    conviteLinkId: string,
-    excluidos: Set<string>,
+  private async reserveBestGroup(
+    accountId: string,
+    inviteLinkId: string,
+    excluded: Set<string>,
   ): Promise<string | null> {
-    const excluidosArr = [...excluidos];
-    return withConta(
-      contaId,
+    const excluidosArr = [...excluded];
+    return withAccount(
+      accountId,
       async (tx) => {
         // Passo 1: TRAVA atômico do melhor candidato (SELECT ... FOR UPDATE SKIP
         // LOCKED LIMIT 1) como statement PRÓPRIO. SKIP LOCKED faz cliques concorrentes
@@ -145,11 +145,11 @@ export class Roteador {
         // distribuindo sem bloquear nem estourar. (Embutir o SELECT no FROM de um
         // UPDATE faz o lock do subselect e o re-lock do UPDATE se atropelarem e o
         // SKIP LOCKED "pular pra vazio"; separar em 2 statements evita isso.)
-        const escolha = await tx.$queryRaw<{ grupo_id: string }[]>`
+        const escolha = await tx.$queryRaw<{ group_id: string }[]>`
           SELECT clg.grupo_id AS grupo_id
             FROM convite_link_grupo clg
             JOIN grupo g ON g.id = clg.grupo_id
-           WHERE clg.convite_link_id = ${conviteLinkId}::text
+           WHERE clg.convite_link_id = ${inviteLinkId}::text
              AND clg.espaco_estimado > 0
              AND g.estado = 'ativo'
              AND g.membership NOT IN ('cheio', 'inelegivel', 'saiu')
@@ -158,32 +158,32 @@ export class Roteador {
            FOR UPDATE OF clg SKIP LOCKED
            LIMIT 1
         `;
-        const grupoId = escolha[0]?.grupo_id;
-        if (!grupoId) return null;
+        const groupId = escolha[0]?.group_id;
+        if (!groupId) return null;
 
         // Passo 2: decrementa o espaço do grupo travado (reserva otimista consumada).
-        await tx.conviteLinkGrupo.update({
-          where: { conviteLinkId_grupoId: { conviteLinkId, grupoId } },
-          data: { espacoEstimado: { decrement: 1 } },
+        await tx.inviteLinkGroup.update({
+          where: { conviteLinkId_grupoId: { inviteLinkId, groupId } },
+          data: { estimatedSpace: { decrement: 1 } },
         });
-        return grupoId;
+        return groupId;
       },
       this.db,
     );
   }
 
   /** Devolve 1 vaga ao espaço estimado (rollback de uma reserva não consumada). */
-  private async devolverEspaco(
-    contaId: string,
-    conviteLinkId: string,
-    grupoId: string,
+  private async returnSpace(
+    accountId: string,
+    inviteLinkId: string,
+    groupId: string,
   ): Promise<void> {
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       (tx) =>
-        tx.conviteLinkGrupo.updateMany({
-          where: { conviteLinkId, grupoId },
-          data: { espacoEstimado: { increment: 1 } },
+        tx.inviteLinkGroup.updateMany({
+          where: { inviteLinkId, groupId },
+          data: { estimatedSpace: { increment: 1 } },
         }),
       this.db,
     );
@@ -202,30 +202,30 @@ export class Roteador {
    * (preserva o estimado decrementado pelos cliques). Idempotente: reaplicar o mesmo
    * snapshot dá o mesmo espaço. Devolve quantos grupos foram reconciliados.
    */
-  async reconciliarEspaco(contaId: string, conviteLinkId: string): Promise<number> {
-    const agora = this.now();
-    const limiteFresco = new Date(agora.getTime() - this.membrosTtlMs);
+  async reconcileSpace(accountId: string, inviteLinkId: string): Promise<number> {
+    const now = this.now();
+    const freshLimit = new Date(now.getTime() - this.membersTtlMs);
 
-    return withConta(
-      contaId,
+    return withAccount(
+      accountId,
       async (tx) => {
-        const grupos = await tx.conviteLinkGrupo.findMany({
-          where: { conviteLinkId },
+        const groups = await tx.inviteLinkGroup.findMany({
+          where: { inviteLinkId },
           select: {
-            grupoId: true,
-            grupo: { select: { membrosCount: true, membrosCountLidoEm: true } },
+            groupId: true,
+            group: { select: { membersCount: true, membersCountReadAt: true } },
           },
         });
 
         let n = 0;
-        for (const g of grupos) {
-          const lido = g.grupo.membrosCountLidoEm;
-          if (!lido || lido < limiteFresco) continue;
-          const membros = g.grupo.membrosCount ?? 0;
-          const espaco = Math.max(0, this.limiteMembros - membros);
-          await tx.conviteLinkGrupo.update({
-            where: { conviteLinkId_grupoId: { conviteLinkId, grupoId: g.grupoId } },
-            data: { espacoEstimado: espaco },
+        for (const g of groups) {
+          const lido = g.group.membersCountReadAt;
+          if (!lido || lido < freshLimit) continue;
+          const members = g.group.membersCount ?? 0;
+          const espaco = Math.max(0, this.memberLimit - members);
+          await tx.inviteLinkGroup.update({
+            where: { conviteLinkId_grupoId: { inviteLinkId, groupId: g.groupId } },
+            data: { estimatedSpace: espaco },
           });
           n++;
         }
@@ -240,81 +240,81 @@ export class Roteador {
    * cacheado. Devolve null se o grupo não puder fornecer code (inelegível).
    * Re-busca quando: sem cache, cache expirado, ou cache marcado inválido.
    */
-  private async obterInviteCode(contaId: string, grupoId: string): Promise<string | null> {
-    const agora = this.now();
-    const limiteFresco = new Date(agora.getTime() - this.inviteTtlMs);
+  private async obtainInviteCode(accountId: string, groupId: string): Promise<string | null> {
+    const now = this.now();
+    const freshLimit = new Date(now.getTime() - this.inviteTtlMs);
 
-    const cache = await withConta(
-      contaId,
+    const cache = await withAccount(
+      accountId,
       (tx) =>
-        tx.grupoInviteCache.findUnique({
-          where: { grupoId },
-          select: { inviteCode: true, lidoEm: true, valido: true },
+        tx.groupInviteCache.findUnique({
+          where: { groupId },
+          select: { inviteCode: true, readAt: true, valid: true },
         }),
       this.db,
     );
 
-    if (cache && cache.valido && cache.lidoEm >= limiteFresco) {
+    if (cache && cache.valid && cache.readAt >= freshLimit) {
       return cache.inviteCode;
     }
 
     // Cache ausente/expirado/inválido → relê via transporte (chip admin).
     let code: string;
     try {
-      code = await this.transporte.lerInviteCode(grupoId);
+      code = await this.transport.readInviteCode(groupId);
     } catch {
       // Sem chip admin operável ou leitura falhou de vez → inelegível.
-      await this.marcarInviteInvalido(contaId, grupoId);
+      await this.markInviteInvalid(accountId, groupId);
       return null;
     }
 
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       (tx) =>
-        tx.grupoInviteCache.upsert({
-          where: { grupoId },
-          update: { inviteCode: code, lidoEm: agora, valido: true },
-          create: { grupoId, inviteCode: code, lidoEm: agora, valido: true },
+        tx.groupInviteCache.upsert({
+          where: { groupId },
+          update: { inviteCode: code, readAt: now, valid: true },
+          create: { groupId, inviteCode: code, readAt: now, valid: true },
         }),
       this.db,
     );
     return code;
   }
 
-  private async marcarInviteInvalido(contaId: string, grupoId: string): Promise<void> {
+  private async markInviteInvalid(accountId: string, groupId: string): Promise<void> {
     // Upsert: grava/atualiza um tombstone valido=false p/ registrar a inelegibilidade
     // mesmo quando nunca houve cache (1ª leitura já falhou). Preserva o code antigo
     // (se havia) p/ auditoria; a flag valido=false é o que importa p/ a re-busca.
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       (tx) =>
-        tx.grupoInviteCache.upsert({
-          where: { grupoId },
-          update: { valido: false },
-          create: { grupoId, inviteCode: "", lidoEm: this.now(), valido: false },
+        tx.groupInviteCache.upsert({
+          where: { groupId },
+          update: { valid: false },
+          create: { groupId, inviteCode: "", readAt: this.now(), valid: false },
         }),
       this.db,
     );
   }
 
-  private async registrarClique(
-    contaId: string,
-    conviteLinkId: string,
-    origemLabel: string | null,
-    roteadoParaGrupoId: string | null,
-    semGrupoElegivel: boolean,
+  private async registerClick(
+    accountId: string,
+    inviteLinkId: string,
+    sourceLabel: string | null,
+    routedToGroupId: string | null,
+    noEligibleGroup: boolean,
   ): Promise<void> {
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       (tx) =>
-        tx.conviteCliqueEvento.create({
+        tx.inviteClickEvent.create({
           data: {
             id: randomUUID(),
-            contaId,
-            conviteLinkId,
-            origemLabel,
-            roteadoParaGrupoId,
-            semGrupoElegivel,
+            accountId,
+            inviteLinkId,
+            sourceLabel,
+            routedToGroupId,
+            noEligibleGroup,
             ts: this.now(),
           },
         }),

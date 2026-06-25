@@ -25,8 +25,8 @@
 //    descartado em silêncio (integracao-shopee §Comissão "balde fora").
 
 import type { Prisma, PrismaClient } from "@divulga/db";
-import { prisma as prismaSingleton, withConta } from "@divulga/db";
-import { lerSubidMapa } from "@divulga/shopee";
+import { prisma as prismaSingleton, withAccount } from "@divulga/db";
+import { readSubidMap } from "@divulga/shopee";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Entrada: a forma de uma conversion no relatório Shopee
@@ -40,30 +40,30 @@ import { lerSubidMapa } from "@divulga/shopee";
  * `receitaValidada` presente ⇒ a Shopee VALIDOU (vira `confirmada`); ausente ⇒
  * ainda é projeção ao-vivo.
  */
-export interface ConversionShopee {
+export interface ShopeeConversion {
   readonly conversionId: string;
   /** subIds concatenados por hífen — `v1-v2-…`. // VALIDAR-E2E o formato exato. */
   readonly utmContent: string;
-  readonly receitaAoVivo: number;
-  readonly receitaValidada?: number | null;
+  readonly liveRevenue: number;
+  readonly validatedRevenue?: number | null;
 }
 
 /** Relatório completo de uma puxada, com a janela que o produziu. */
-export interface RelatorioComissao {
-  readonly desde: Date;
-  readonly ate: Date;
-  readonly conversions: readonly ConversionShopee[];
+export interface CommissionReport {
+  readonly since: Date;
+  readonly until: Date;
+  readonly conversions: readonly ShopeeConversion[];
 }
 
-export interface ReconciliacaoResultado {
+export interface ReconciliationResult {
   /** conversions criadas/atualizadas e atribuídas a um grupo conhecido. */
-  readonly atribuidas: number;
+  readonly attributed: number;
   /** conversions cujo utmContent não parseou / subId2 sem grupo → balde "fora". */
-  readonly nao_atribuidas: number;
+  readonly unattributed: number;
   /** conversions que SUMIRAM da janela re-puxada → marcadas `cancelada`. */
-  readonly canceladas: number;
+  readonly cancelled: number;
   /** anomalias: subId reportado mudou entre puxadas (atribuição IMUTÁVEL). */
-  readonly anomalias_atribuicao: number;
+  readonly attribution_anomalies: number;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -72,9 +72,9 @@ export interface ReconciliacaoResultado {
 
 export interface SubIdsParsed {
   /** subId1 = campanha. */
-  readonly campanha: string;
+  readonly campaign: string;
   /** subId2 = grupo. */
-  readonly grupo: string;
+  readonly group: string;
 }
 
 /**
@@ -88,11 +88,11 @@ export interface SubIdsParsed {
  */
 export function parseUtmContent(utmContent: string): SubIdsParsed | null {
   if (typeof utmContent !== "string") return null;
-  const partes = utmContent.split("-");
-  const campanha = partes[0]?.trim();
-  const grupo = partes[1]?.trim();
-  if (!campanha || !grupo) return null;
-  return { campanha, grupo };
+  const parts = utmContent.split("-");
+  const campaign = parts[0]?.trim();
+  const group = parts[1]?.trim();
+  if (!campaign || !group) return null;
+  return { campaign, group };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -125,123 +125,123 @@ export function parseUtmContent(utmContent: string): SubIdsParsed | null {
  * `campanha_id` (uuid) interno. Default: identidade (subId1 já é o campanha_id).
  * O `grupo` (subId2) SEMPRE resolve via `subid_mapa` (mapa append-only por conta).
  */
-export async function reconciliarComissao(
-  contaId: string,
-  rel: RelatorioComissao,
+export async function reconcileCommission(
+  accountId: string,
+  rel: CommissionReport,
   opts: {
     /** subId1 → campanha_id interno. Default: identidade. */
-    readonly campanhaIdResolver?: (subId1: string) => string;
+    readonly campaignIdResolver?: (subId1: string) => string;
     /** Hook de log de anomalia (subId mudou entre puxadas). */
-    readonly onAnomalia?: (info: {
+    readonly onAnomaly?: (info: {
       conversionId: string;
-      gravado: { campanhaId: string; grupoId: string };
-      reportado: { campanha: string; grupo: string };
+      saved: { campaignId: string; groupId: string };
+      reported: { campaign: string; group: string };
     }) => void;
     readonly client?: PrismaClient;
   } = {},
-): Promise<ReconciliacaoResultado> {
+): Promise<ReconciliationResult> {
   const client = opts.client ?? prismaSingleton;
-  const resolveCampanha = opts.campanhaIdResolver ?? ((s: string) => s);
+  const resolveCampaign = opts.campaignIdResolver ?? ((s: string) => s);
 
-  let atribuidas = 0;
-  let nao_atribuidas = 0;
-  let anomalias = 0;
+  let attributed = 0;
+  let unattributed = 0;
+  let anomalies = 0;
 
-  const vistosNaPuxada = new Set<string>();
+  const seenInPull = new Set<string>();
 
   for (const c of rel.conversions) {
-    vistosNaPuxada.add(c.conversionId);
+    seenInPull.add(c.conversionId);
 
     const parsed = parseUtmContent(c.utmContent);
     if (!parsed) {
       // utmContent não parseou → "fora da plataforma / não atribuído".
-      nao_atribuidas++;
+      unattributed++;
       continue;
     }
 
     // subId2 (grupo) resolve via subid_mapa append-only (relatórios atrasados
     // até 90d resolvem ao grupo original).
-    const grupoId = await lerSubidMapa(contaId, parsed.grupo, client);
-    if (!grupoId) {
+    const groupId = await readSubidMap(accountId, parsed.group, client);
+    if (!groupId) {
       // subId2 desconhecido (divulgação fora do app) → balde "não atribuído".
-      nao_atribuidas++;
+      unattributed++;
       continue;
     }
-    const campanhaId = resolveCampanha(parsed.campanha);
+    const campaignId = resolveCampaign(parsed.campaign);
 
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       async (tx) => {
-        const existente = await tx.comissao.findUnique({
+        const existing = await tx.commission.findUnique({
           where: { conversionId: c.conversionId },
-          select: { campanhaId: true, grupoId: true },
+          select: { campaignId: true, groupId: true },
         });
 
-        if (existente) {
+        if (existing) {
           // Atribuição IMUTÁVEL: subId reportado diferente do gravado é anomalia
           // (loga, NÃO re-atribui o grupo).
-          if (existente.campanhaId !== campanhaId || existente.grupoId !== grupoId) {
-            anomalias++;
-            opts.onAnomalia?.({
+          if (existing.campaignId !== campaignId || existing.groupId !== groupId) {
+            anomalies++;
+            opts.onAnomaly?.({
               conversionId: c.conversionId,
-              gravado: existente,
-              reportado: { campanha: campanhaId, grupo: grupoId },
+              saved: existing,
+              reported: { campaign: campaignId, group: groupId },
             });
           }
           // SUBSTITUI valores (não soma); estado avança ao_vivo→validada quando
           // a receita validada aparece. Re-puxar a MESMA conversion = no-op de
           // valor (idempotente).
-          await tx.comissao.update({
+          await tx.commission.update({
             where: { conversionId: c.conversionId },
             data: {
-              receitaAoVivo: c.receitaAoVivo,
-              receitaValidada: c.receitaValidada ?? null,
-              estado: c.receitaValidada != null ? "validada" : "ao_vivo",
-              janelaEm: rel.ate,
+              liveRevenue: c.liveRevenue,
+              validatedRevenue: c.validatedRevenue ?? null,
+              state: c.validatedRevenue != null ? "validada" : "ao_vivo",
+              windowAt: rel.until,
               // campanhaId / grupoId NÃO entram aqui — atribuição imutável.
             },
           });
         } else {
-          await tx.comissao.create({
+          await tx.commission.create({
             data: {
               conversionId: c.conversionId,
-              contaId,
-              campanhaId,
-              grupoId,
-              receitaAoVivo: c.receitaAoVivo,
-              receitaValidada: c.receitaValidada ?? null,
-              estado: c.receitaValidada != null ? "validada" : "ao_vivo",
-              janelaEm: rel.ate,
+              accountId,
+              campaignId,
+              groupId,
+              liveRevenue: c.liveRevenue,
+              validatedRevenue: c.validatedRevenue ?? null,
+              state: c.validatedRevenue != null ? "validada" : "ao_vivo",
+              windowAt: rel.until,
             },
           });
         }
       },
       client,
     );
-    atribuidas++;
+    attributed++;
   }
 
   // DESAPARECIMENTO/ESTORNO: conversions que existiam na janela mas sumiram desta
   // puxada → `cancelada` (não soma). Só toca linhas NÃO-canceladas (idempotente:
   // re-rodar não re-cancela nem ressuscita).
-  const canceladas = await withConta(
-    contaId,
+  const cancelled = await withAccount(
+    accountId,
     async (tx) => {
-      const naJanela = await tx.comissao.findMany({
+      const inWindow = await tx.commission.findMany({
         where: {
-          contaId,
-          janelaEm: { gte: rel.desde, lte: rel.ate },
-          estado: { not: "cancelada" },
+          accountId,
+          windowAt: { gte: rel.since, lte: rel.until },
+          state: { not: "cancelada" },
         },
         select: { conversionId: true },
       });
-      const sumiram = naJanela
+      const disappeared = inWindow
         .map((x) => x.conversionId)
-        .filter((id) => !vistosNaPuxada.has(id));
-      if (sumiram.length === 0) return 0;
-      const r = await tx.comissao.updateMany({
-        where: { conversionId: { in: sumiram } },
-        data: { estado: "cancelada" },
+        .filter((id) => !seenInPull.has(id));
+      if (disappeared.length === 0) return 0;
+      const r = await tx.commission.updateMany({
+        where: { conversionId: { in: disappeared } },
+        data: { state: "cancelada" },
       });
       return r.count;
     },
@@ -249,10 +249,10 @@ export async function reconciliarComissao(
   );
 
   return {
-    atribuidas,
-    nao_atribuidas,
-    canceladas,
-    anomalias_atribuicao: anomalias,
+    attributed,
+    unattributed,
+    cancelled,
+    attribution_anomalies: anomalies,
   };
 }
 
@@ -271,53 +271,53 @@ export async function reconciliarComissao(
  * `restoFora = totalValidatedReport − atribuidoNossas` (piso 0). Idempotente por
  * `(conta, janela)`: re-registrar a mesma janela SUBSTITUI (não soma).
  */
-export async function registrarComissaoForaPlataforma(
-  contaId: string,
-  janela: { desde: Date; ate: Date },
+export async function registerOffPlatformCommission(
+  accountId: string,
+  window: { since: Date; until: Date },
   totalValidatedReport: number,
   client: PrismaClient = prismaSingleton,
-): Promise<{ atribuido_nossas: number; resto_fora: number }> {
-  return withConta(
-    contaId,
+): Promise<{ attributed_ours: number; rest_outside: number }> {
+  return withAccount(
+    accountId,
     async (tx) => {
-      const agg = await tx.comissao.aggregate({
+      const agg = await tx.commission.aggregate({
         where: {
-          contaId,
-          estado: "validada",
-          janelaEm: { gte: janela.desde, lte: janela.ate },
+          accountId,
+          state: "validada",
+          windowAt: { gte: window.since, lte: window.until },
         },
-        _sum: { receitaValidada: true },
+        _sum: { validatedRevenue: true },
       });
-      const atribuido = Number(agg._sum.receitaValidada ?? 0);
-      const restoFora = Math.max(0, totalValidatedReport - atribuido);
+      const atribuido = Number(agg._sum.validatedRevenue ?? 0);
+      const restOutside = Math.max(0, totalValidatedReport - atribuido);
 
       // Idempotente por (conta, janela): localiza a linha da janela e substitui.
-      const existente = await tx.comissaoForaPlataforma.findFirst({
-        where: { contaId, janelaInicio: janela.desde, janelaFim: janela.ate },
+      const existing = await tx.offPlatformCommission.findFirst({
+        where: { accountId, windowStart: window.since, windowEnd: window.until },
         select: { id: true },
       });
-      if (existente) {
-        await tx.comissaoForaPlataforma.update({
-          where: { id: existente.id },
+      if (existing) {
+        await tx.offPlatformCommission.update({
+          where: { id: existing.id },
           data: {
             totalValidatedReport,
-            atribuidoNossas: atribuido,
-            restoFora,
+            attributedOurs: atribuido,
+            restOutside,
           },
         });
       } else {
-        await tx.comissaoForaPlataforma.create({
+        await tx.offPlatformCommission.create({
           data: {
-            contaId,
-            janelaInicio: janela.desde,
-            janelaFim: janela.ate,
+            accountId,
+            windowStart: window.since,
+            windowEnd: window.until,
             totalValidatedReport,
-            atribuidoNossas: atribuido,
-            restoFora,
+            attributedOurs: atribuido,
+            restOutside,
           },
         });
       }
-      return { atribuido_nossas: atribuido, resto_fora: restoFora };
+      return { attributed_ours: atribuido, rest_outside: restOutside };
     },
     client,
   );

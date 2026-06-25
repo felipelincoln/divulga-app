@@ -18,26 +18,26 @@
 // ({{/preco}} fecha {{preco}} ou {{^preco}}); aninhamento é permitido e o
 // casamento é por pilha (LIFO).
 
-import { TemplateMalFormadoError } from "./tipos.js";
+import { MalformedTemplateError } from "./tipos.js";
 
 // `slug` válido: [a-z0-9_]+ (tags do sistema e $variáveis do usuário).
 const SLUG = "[a-zA-Z0-9_]+";
 
-export type No =
-  | { readonly tipo: "texto"; readonly valor: string }
-  | { readonly tipo: "tag"; readonly slug: string }
+export type Node =
+  | { readonly type: "texto"; readonly value: string }
+  | { readonly type: "tag"; readonly slug: string }
   | {
-      readonly tipo: "bloco";
+      readonly type: "bloco";
       readonly slug: string;
-      readonly negado: boolean;
-      readonly filhos: readonly No[];
+      readonly negated: boolean;
+      readonly children: readonly Node[];
     };
 
 // Token interno do scanner (achata o corpo antes de montar a árvore).
 type Token =
-  | { kind: "texto"; valor: string }
+  | { kind: "texto"; value: string }
   | { kind: "tag"; slug: string }
-  | { kind: "abre"; slug: string; negado: boolean }
+  | { kind: "abre"; slug: string; negated: boolean }
   | { kind: "fecha"; slug: string };
 
 // Reconhece, na posição `i`, um marcador de bloco ou uma tag. Devolve o token e
@@ -46,23 +46,23 @@ const RE_ABRE = new RegExp(`^\\{\\{(\\^?)(${SLUG})\\}\\}`);
 const RE_FECHA = new RegExp(`^\\{\\{/(${SLUG})\\}\\}`);
 const RE_TAG = new RegExp(`^\\$(${SLUG})`);
 
-function lexar(corpo: string): Token[] {
+function lex(body: string): Token[] {
   const tokens: Token[] = [];
   let buffer = "";
   let i = 0;
 
   const flush = () => {
     if (buffer.length > 0) {
-      tokens.push({ kind: "texto", valor: buffer });
+      tokens.push({ kind: "texto", value: buffer });
       buffer = "";
     }
   };
 
-  while (i < corpo.length) {
-    const resto = corpo.slice(i);
+  while (i < body.length) {
+    const rest = body.slice(i);
 
     // Ordem importa: {{/ antes de {{ (senão `/slug` viraria slug inválido).
-    const mFecha = RE_FECHA.exec(resto);
+    const mFecha = RE_FECHA.exec(rest);
     if (mFecha) {
       flush();
       tokens.push({ kind: "fecha", slug: mFecha[1]! });
@@ -70,15 +70,15 @@ function lexar(corpo: string): Token[] {
       continue;
     }
 
-    const mAbre = RE_ABRE.exec(resto);
+    const mAbre = RE_ABRE.exec(rest);
     if (mAbre) {
       flush();
-      tokens.push({ kind: "abre", slug: mAbre[2]!, negado: mAbre[1] === "^" });
+      tokens.push({ kind: "abre", slug: mAbre[2]!, negated: mAbre[1] === "^" });
       i += mAbre[0].length;
       continue;
     }
 
-    const mTag = RE_TAG.exec(resto);
+    const mTag = RE_TAG.exec(rest);
     if (mTag) {
       flush();
       tokens.push({ kind: "tag", slug: mTag[1]! });
@@ -87,7 +87,7 @@ function lexar(corpo: string): Token[] {
     }
 
     // Caractere literal — acumula no buffer de texto.
-    buffer += corpo[i];
+    buffer += body[i];
     i += 1;
   }
 
@@ -96,76 +96,76 @@ function lexar(corpo: string): Token[] {
 }
 
 // Constrói a árvore a partir dos tokens, validando o balanceamento por pilha.
-function montarArvore(tokens: readonly Token[]): No[] {
+function buildTree(tokens: readonly Token[]): Node[] {
   interface Frame {
     slug: string;
-    negado: boolean;
-    filhos: No[];
+    negated: boolean;
+    children: Node[];
   }
-  const raiz: No[] = [];
-  const pilha: Frame[] = [];
-  const topo = (): No[] => (pilha.length > 0 ? pilha[pilha.length - 1]!.filhos : raiz);
+  const root: Node[] = [];
+  const stack: Frame[] = [];
+  const top = (): Node[] => (stack.length > 0 ? stack[stack.length - 1]!.children : root);
 
   for (const tok of tokens) {
     switch (tok.kind) {
       case "texto":
-        topo().push({ tipo: "texto", valor: tok.valor });
+        top().push({ type: "texto", value: tok.value });
         break;
       case "tag":
-        topo().push({ tipo: "tag", slug: tok.slug });
+        top().push({ type: "tag", slug: tok.slug });
         break;
       case "abre":
-        pilha.push({ slug: tok.slug, negado: tok.negado, filhos: [] });
+        stack.push({ slug: tok.slug, negated: tok.negated, children: [] });
         break;
       case "fecha": {
-        const frame = pilha.pop();
+        const frame = stack.pop();
         if (!frame) {
-          throw new TemplateMalFormadoError(`fecho órfão {{/${tok.slug}}}`);
+          throw new MalformedTemplateError(`fecho órfão {{/${tok.slug}}}`);
         }
         if (frame.slug !== tok.slug) {
-          throw new TemplateMalFormadoError(
-            `fecho {{/${tok.slug}}} não casa com a abertura {{${frame.negado ? "^" : ""}${frame.slug}}}`,
+          throw new MalformedTemplateError(
+            `fecho {{/${tok.slug}}} não casa com a abertura {{${frame.negated ? "^" : ""}${frame.slug}}}`,
           );
         }
-        topo().push({
-          tipo: "bloco",
+        top().push({
+          type: "bloco",
           slug: frame.slug,
-          negado: frame.negado,
-          filhos: frame.filhos,
+          negated: frame.negated,
+          children: frame.children,
         });
         break;
       }
     }
   }
 
-  if (pilha.length > 0) {
-    const aberto = pilha[pilha.length - 1]!;
-    throw new TemplateMalFormadoError(
-      `bloco {{${aberto.negado ? "^" : ""}${aberto.slug}}} sem fecho {{/${aberto.slug}}}`,
+  if (stack.length > 0) {
+    const open = stack[stack.length - 1]!;
+    throw new MalformedTemplateError(
+      `bloco {{${open.negated ? "^" : ""}${open.slug}}} sem fecho {{/${open.slug}}}`,
     );
   }
 
-  return raiz;
+  return root;
 }
 
 /** Parseia o corpo do template em AST; rejeita blocos não-balanceados. */
-export function parseTemplate(corpo: string): No[] {
-  return montarArvore(lexar(corpo));
+export function parseTemplate(body: string): Node[] {
+  return buildTree(lex(body));
 }
 
 /**
  * Valida o corpo sem produzir a árvore (p/ o editor: salvar só se válido).
  * Devolve `{ valido: true }` ou `{ valido: false, motivo }`.
  */
-export function validarTemplate(
-  corpo: string,
-): { valido: true } | { valido: false; motivo: string } {
+export function validateTemplate(
+  body: string,
+): { valid: true } | { valid: false; reason: string } {
   try {
-    parseTemplate(corpo);
-    return { valido: true };
+    parseTemplate(body);
+    return { valid: true };
   } catch (e) {
-    if (e instanceof TemplateMalFormadoError) {
-      return { valido: false, motivo: e.message };
+    if (e instanceof MalformedTemplateError) {
+      return { valid: false, reason: e.message };
     }
     throw e;
   }

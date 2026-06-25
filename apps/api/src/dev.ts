@@ -25,28 +25,28 @@
 // não bug). // WIRE-PROD: em prod redirector e worker são processos separados.
 
 import { createServer } from "./server.js";
-import { SseBus, Topicos } from "./sse.js";
-import { iniciarOrquestracao, type PublicadorSse } from "@divulga/workers";
+import { SseBus, Topics } from "./sse.js";
+import { startOrchestration, type SsePublisher } from "@divulga/workers";
 
 export const APP_NAME = "@divulga/api[dev]";
 
 /** Ponte fina PublicadorSse → SseBus + Topicos (a borda de runtime). */
-export function criarPublicadorSse(bus: SseBus): PublicadorSse {
+export function createSsePublisher(bus: SseBus): SsePublisher {
   return {
-    sessao(chipId, evento, dados) {
+    session(chipId, event, data) {
       // canal por-chip (/stream/chips/:id/session): QR/open/logged_out/estacionado.
-      bus.publicar(Topicos.chipSession(chipId), evento, dados);
+      bus.publish(Topics.chipSession(chipId), event, data);
       // canal global (/stream/chips): status de sessão de TODOS.
-      bus.publicar(Topicos.chipsTodos(), "sessao", { chipId, evento, dados });
+      bus.publish(Topics.chipsAll(), "sessao", { chipId, event, data });
     },
-    saldo(chipId, restante, dia) {
+    balance(chipId, remaining, day) {
       // débito de saldo ao vivo (/stream/chips).
-      bus.publicar(Topicos.chipsTodos(), "saldo", { chipId, restante, dia });
+      bus.publish(Topics.chipsAll(), "saldo", { chipId, remaining, day });
     },
-    disparoTerminal(disparoId, grupoId, status) {
+    blastTerminal(blastId, groupId, status) {
       // status terminal por grupo do disparo rápido (/stream/disparos/:id). O
       // cliente agrega N/M.
-      bus.publicar(Topicos.disparo(disparoId), "grupo", { grupoId, status });
+      bus.publish(Topics.blast(blastId), "grupo", { groupId, status });
     },
   };
 }
@@ -62,28 +62,28 @@ export async function main(): Promise<void> {
   await app.listen({ port, host });
   app.log.info(`[${APP_NAME}] ouvindo em http://${host}:${port} (api + loops)`);
 
-  const orq = await iniciarOrquestracao({
-    sinal: ac.signal,
-    publicador: criarPublicadorSse(bus),
+  const orq = await startOrchestration({
+    signal: ac.signal,
+    publisher: createSsePublisher(bus),
   });
 
-  let desligando = false;
-  const desligar = async (): Promise<void> => {
-    if (desligando) return;
-    desligando = true;
+  let shuttingDown = false;
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     ac.abort(); // cancela todos os while(!sinal.aborted) + sleeps.
-    await orq.parar(); // para na ordem inversa do boot.
+    await orq.stop(); // para na ordem inversa do boot.
     await app.close();
     process.exit(0);
   };
-  process.on("SIGINT", () => void desligar());
-  process.on("SIGTERM", () => void desligar());
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
 }
 
-const executadoDireto =
+const runDirectly =
   process.argv[1] !== undefined && import.meta.url === `file://${process.argv[1]}`;
 
-if (executadoDireto) {
+if (runDirectly) {
   main().catch((err) => {
     console.error(`[${APP_NAME}] falha ao subir:`, err);
     process.exit(1);

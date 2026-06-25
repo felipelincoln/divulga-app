@@ -18,36 +18,36 @@
 // `enviando` UMA vez (guarda CAS `status_agregado='enviando'`). Replay do mesmo
 // terminal é no-op (já fechado → 0 linhas).
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 
-export interface DisparoTerminalDeps {
+export interface BlastTerminalDeps {
   db: PrismaClient;
   now?: () => Date;
 }
 
 /** Status agregado do disparo (espelha enum DisparoStatus). */
-export type DisparoStatusAgregado = "concluido" | "parcial" | "falhou";
+export type BlastAggregateStatus = "concluido" | "parcial" | "falhou";
 
-interface AgregadoLinha {
+interface AggregateRow {
   total: bigint;
-  pendentes: bigint;
-  entregues: bigint;
+  pending: bigint;
+  delivered: bigint;
 }
 
 /**
  * Decide o status agregado a partir das contagens. PURA (testável sem DB).
  * `null` = ainda em andamento (há pendentes → não fecha; quórum incompleto).
  */
-export function decidirStatusDisparo(c: {
+export function decideBlastStatus(c: {
   total: number;
-  pendentes: number;
-  entregues: number;
-}): DisparoStatusAgregado | null {
+  pending: number;
+  delivered: number;
+}): BlastAggregateStatus | null {
   if (c.total === 0) return null; // sem pedidos: nada a fechar.
-  if (c.pendentes > 0) return null; // quórum incompleto → continua `enviando`.
-  if (c.entregues === 0) return "falhou"; // nenhum recebeu.
-  if (c.entregues === c.total) return "concluido"; // todos entregues.
+  if (c.pending > 0) return null; // quórum incompleto → continua `enviando`.
+  if (c.delivered === 0) return "falhou"; // nenhum recebeu.
+  if (c.delivered === c.total) return "concluido"; // todos entregues.
   return "parcial"; // alguns sim, outros não.
 }
 
@@ -58,30 +58,30 @@ export function decidirStatusDisparo(c: {
  * apenas UM terminal — o último — efetiva a transição. Devolve o status fixado
  * agora (p/ a borda publicar) ou `null` se ainda em andamento / já fechado.
  */
-export async function contabilizarTerminalDisparo(
-  deps: DisparoTerminalDeps,
-  args: { contaId: string; disparoId: string },
-): Promise<DisparoStatusAgregado | null> {
-  const agora = (deps.now ?? (() => new Date()))();
+export async function countBlastTerminal(
+  deps: BlastTerminalDeps,
+  args: { accountId: string; blastId: string },
+): Promise<BlastAggregateStatus | null> {
+  const now = (deps.now ?? (() => new Date()))();
 
-  return withConta(
-    args.contaId,
+  return withAccount(
+    args.accountId,
     async (tx) => {
       // Contagem VIVA dos pedidos do batch (batch_id = disparo_id).
-      const [linha] = await tx.$queryRaw<AgregadoLinha[]>`
+      const [row] = await tx.$queryRaw<AggregateRow[]>`
         SELECT
           COUNT(*)                                            AS total,
           COUNT(*) FILTER (WHERE estado = 'pendente')         AS pendentes,
           COUNT(*) FILTER (WHERE estado = 'entregue')         AS entregues
         FROM pedido
-        WHERE conta_id = ${args.contaId} AND batch_id = ${args.disparoId}
+        WHERE conta_id = ${args.accountId} AND batch_id = ${args.blastId}
       `;
-      if (!linha) return null;
+      if (!row) return null;
 
-      const status = decidirStatusDisparo({
-        total: Number(linha.total),
-        pendentes: Number(linha.pendentes),
-        entregues: Number(linha.entregues),
+      const status = decideBlastStatus({
+        total: Number(row.total),
+        pending: Number(row.pending),
+        delivered: Number(row.delivered),
       });
       if (!status) return null; // ainda em andamento.
 
@@ -89,8 +89,8 @@ export async function contabilizarTerminalDisparo(
       const upd = await tx.$executeRaw`
         UPDATE disparo
         SET status_agregado = ${status}::"DisparoStatus",
-            atualizado_em = ${agora}
-        WHERE disparo_id = ${args.disparoId}
+            atualizado_em = ${now}
+        WHERE disparo_id = ${args.blastId}
           AND status_agregado = 'enviando'
       `;
       return upd > 0 ? status : null; // 0 = já fechado (idempotente).

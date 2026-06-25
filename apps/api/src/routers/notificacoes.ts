@@ -20,10 +20,10 @@
 import { z } from "zod";
 
 import {
-  listar,
-  contarNaoLidas,
-  marcarLida,
-  marcarTodasLidas,
+  list,
+  countUnread,
+  markRead,
+  markAllRead,
 } from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
@@ -32,9 +32,9 @@ import { router, publicProcedure } from "../trpc.js";
 
 const listInput = z
   .object({
-    lida: z.boolean().optional(),
+    read: z.boolean().optional(),
     cursor: z.string().uuid().optional(),
-    limite: z.number().int().min(1).max(200).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
   })
   .optional();
 
@@ -42,23 +42,23 @@ const listInput = z
 // Router
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const notificacoesRouter = router({
+export const notificationsRouter = router({
   // ── LISTA (cursor + filtro lida) ────────────────────────────────────────────
   list: publicProcedure.input(listInput).query(async ({ ctx, input }) => {
-    const r = await listar(ctx.notificacoesDeps, ctx.contaId, {
-      lida: input?.lida,
+    const r = await list(ctx.notificationsDeps, ctx.accountId, {
+      read: input?.read,
       cursor: input?.cursor,
-      limite: input?.limite,
+      limit: input?.limit,
     });
     return {
-      items: r.itens,
-      nextCursor: r.proximoCursor ?? undefined,
+      items: r.items,
+      nextCursor: r.nextCursor ?? undefined,
     };
   }),
 
   // ── UNREAD-COUNT (badge do sino) ────────────────────────────────────────────
   unreadCount: publicProcedure.query(async ({ ctx }) => {
-    const total = await contarNaoLidas(ctx.notificacoesDeps, ctx.contaId);
+    const total = await countUnread(ctx.notificationsDeps, ctx.accountId);
     return { total };
   }),
 
@@ -66,13 +66,13 @@ export const notificacoesRouter = router({
   read: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const marcada = await marcarLida(ctx.notificacoesDeps, ctx.contaId, input.id);
-      return { marcada };
+      const marked = await markRead(ctx.notificationsDeps, ctx.accountId, input.id);
+      return { marked };
     }),
 
   // ── READ-ALL (zera o badge; propaga no hub → SSE) ───────────────────────────
   readAll: publicProcedure.mutation(async ({ ctx }) => {
-    const marcadas = await marcarTodasLidas(ctx.notificacoesDeps, ctx.contaId);
-    return { marcadas };
+    const marked = await markAllRead(ctx.notificationsDeps, ctx.accountId);
+    return { marked };
   }),
 });

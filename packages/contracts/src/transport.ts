@@ -12,84 +12,84 @@ import { z } from "zod";
 import { jidSchema, messageIdSchema } from "./ids.js";
 import type { Jid, MessageId } from "./ids.js";
 import {
-  classeDesconexaoSchema,
-  sendErroSchema,
-  grupoLeituraErroSchema,
+  disconnectClassSchema,
+  sendErrorSchema,
+  groupReadErrorSchema,
 } from "./enums.js";
-import { postSchema, type Post, type PostPrevia } from "./post.js";
+import { postSchema, type Post, type PostPreview } from "./post.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PAYLOADS DOS HOOKS
 // ═══════════════════════════════════════════════════════════════════════════
 
 // onQr — QR cru pro front pintar (connection.update → evento `qr`).
-export const qrEventoSchema = z.object({ qr: z.string() });
-export type QrEvento = z.infer<typeof qrEventoSchema>;
+export const qrEventSchema = z.object({ qr: z.string() });
+export type QrEvent = z.infer<typeof qrEventSchema>;
 
 // onOpen(phone) — sessão abriu; telefone do número conectado.
-export const openEventoSchema = z.object({ telefone: z.string() });
-export type OpenEvento = z.infer<typeof openEventoSchema>;
+export const openEventSchema = z.object({ phone: z.string() });
+export type OpenEvent = z.infer<typeof openEventSchema>;
 
 // onLoggedOut — desconexão TERMINAL (401/403/device_removed): descarta cred,
 // alerta o dono, pede QR novo. Não reconecta.
-export const loggedOutEventoSchema = z.object({
+export const loggedOutEventSchema = z.object({
   // classe sempre "terminal" aqui; carregada p/ rastreio.
-  classe: classeDesconexaoSchema,
+  klass: disconnectClassSchema,
   status_code: z.number().int().optional(),
-  motivo: z.string().optional(),
+  reason: z.string().optional(),
 });
-export type LoggedOutEvento = z.infer<typeof loggedOutEventoSchema>;
+export type LoggedOutEvent = z.infer<typeof loggedOutEventSchema>;
 
 // onGroups — discovery no `open` (groupFetchAllParticipating). Snapshot de
 // membership {jid, subject}[]. Vira a curadoria por chip.
-export const grupoDescobertoSchema = z.object({
+export const discoveredGroupSchema = z.object({
   jid: jidSchema,
   subject: z.string(),
   /** Nº de participantes no snapshot do discovery (best-effort). */
-  membros: z.number().int().nonnegative().optional(),
+  members: z.number().int().nonnegative().optional(),
   /** IDs (lid/jid) dos participantes — base do diff de membros (grupo_membro). */
-  participantes: z.array(z.string()).optional(),
+  participants: z.array(z.string()).optional(),
 });
-export type GrupoDescoberto = z.infer<typeof grupoDescobertoSchema>;
-export const groupsEventoSchema = z.array(grupoDescobertoSchema);
-export type GroupsEvento = z.infer<typeof groupsEventoSchema>;
+export type DiscoveredGroup = z.infer<typeof discoveredGroupSchema>;
+export const groupsEventSchema = z.array(discoveredGroupSchema);
+export type GroupsEvent = z.infer<typeof groupsEventSchema>;
 
 // onMembrosDelta — group-participants.update (push, zero query). Variação de
 // membros (+N entrar / -N sair); promote/demote/modify NÃO mexem no count. NÃO
 // traz o total absoluto, só o delta — o absoluto vem do discovery/reconcile.
-export const membrosDeltaEventoSchema = z.object({
+export const membersDeltaEventSchema = z.object({
   jid: jidSchema,
-  autor: z.string(),
-  participantes: z.array(z.string()),
+  author: z.string(),
+  participants: z.array(z.string()),
   delta: z.number().int(),
 });
-export type MembrosDeltaEvento = z.infer<typeof membrosDeltaEventoSchema>;
+export type MembersDeltaEvent = z.infer<typeof membersDeltaEventSchema>;
 
 // onInbound — msg de grupo já filtrada na borda (notify/append, só @g.us,
 // anti-replay 90s, echo-guard via `sent`, dedup nível-1 `seen` por-conexão).
 // `key` opaca (p/ aplicar react a jusante). (integracao-zap.md §Ingestão)
-export const inboundEventoSchema = z.object({
+export const inboundEventSchema = z.object({
   group_jid: jidSchema,
   message_id: messageIdSchema,
   text: z.string(),
   // key crua do Baileys (WAMessageKey) — opaca aqui; usada p/ react/revoke.
   key: z.unknown(),
 });
-export type InboundEvento = z.infer<typeof inboundEventoSchema>;
+export type InboundEvent = z.infer<typeof inboundEventSchema>;
 
 // onReceipts — recibo por-participante em grupo, CRU (volátil, parcial, só
 // positivos). userJid é um LID (pseudônimo estável por pessoa, não o telefone).
 // Interpretar (piso de alcance ≥N) e atribuir (pela messageId) é a jusante.
 // (integracao-zap.md §Receipts)
-export const reciboSchema = z.object({
+export const receiptSchema = z.object({
   message_id: messageIdSchema,
   user_jid: z.string(), // LID
   delivered_at: z.date().optional(),
   read_at: z.date().optional(),
 });
-export type Recibo = z.infer<typeof reciboSchema>;
-export const receiptsEventoSchema = z.array(reciboSchema);
-export type ReceiptsEvento = z.infer<typeof receiptsEventoSchema>;
+export type Receipt = z.infer<typeof receiptSchema>;
+export const receiptsEventSchema = z.array(receiptSchema);
+export type ReceiptsEvent = z.infer<typeof receiptsEventSchema>;
 
 // send(jid, content, messageId) — content é o post renderizado (opaco p/ o
 // transporte). messageId vem de FORA (determinístico do id_pedido). Só envia
@@ -102,7 +102,7 @@ export const sendContentSchema = postSchema;
 // ANTES do envio e anexada na borda; o transporte burro só a repassa como
 // `jpegThumbnail` do card. (frente RUNTIME — imagem no preview)
 export type SendContent = Omit<Post, "previa"> & {
-  previa?: PostPrevia & {
+  preview?: PostPreview & {
     /**
      * Thumbnail 192px JÁ composta (worker), pronta p/ o `jpegThumbnail` do card.
      * Caminho LEGADO (preview PEQUENO); o caminho principal hoje é o `hero`.
@@ -117,13 +117,13 @@ export type SendContent = Omit<Post, "previa"> & {
      */
     hero?: {
       /** Imagem CHEIA (paisagem 1200×630 ou original) — sobe via waUploadToServer. */
-      imagem: Uint8Array;
+      image: Uint8Array;
       /** Thumb pequena (192px) — vai no `jpegThumbnail` do WAUrlInfo. */
       thumb: Uint8Array;
       /** Largura da imagem cheia → `imageMessage.width`. */
-      largura: number;
+      width: number;
       /** Altura da imagem cheia → `imageMessage.height`. */
-      altura: number;
+      height: number;
     };
   };
 };
@@ -138,11 +138,11 @@ export const sendAckSchema = z.object({
 export type SendAck = z.infer<typeof sendAckSchema>;
 
 // Erro síncrono do send — recusado sem ack, sem consumir.
-export const sendErroResultadoSchema = z.object({
-  erro: sendErroSchema,
-  detalhe: z.string().optional(),
+export const sendErrorResultSchema = z.object({
+  error: sendErrorSchema,
+  detail: z.string().optional(),
 });
-export type SendErroResultado = z.infer<typeof sendErroResultadoSchema>;
+export type SendErrorResult = z.infer<typeof sendErrorResultSchema>;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONFIG do runner do transporte (jitter recebido de fora — nunca inventado).
@@ -180,21 +180,21 @@ export interface AuthStore {
 export interface Transport {
   // ── Hooks de sessão / descoberta ──────────────────────────────────────────
   /** QR cru pro front pintar. */
-  onQr(cb: (e: QrEvento) => void): Unsubscribe;
+  onQr(cb: (e: QrEvent) => void): Unsubscribe;
   /** Sessão abriu — telefone do número. */
-  onOpen(cb: (e: OpenEvento) => void): Unsubscribe;
+  onOpen(cb: (e: OpenEvent) => void): Unsubscribe;
   /** Desconexão terminal — descartar cred, pedir QR novo. */
-  onLoggedOut(cb: (e: LoggedOutEvento) => void): Unsubscribe;
+  onLoggedOut(cb: (e: LoggedOutEvent) => void): Unsubscribe;
   /** Discovery de grupos no `open` (snapshot de membership). */
-  onGroups(cb: (e: GroupsEvento) => void): Unsubscribe;
+  onGroups(cb: (e: GroupsEvent) => void): Unsubscribe;
   /** group-participants.update (push) — variação de membros +N/-N por grupo. */
-  onMembrosDelta(cb: (e: MembrosDeltaEvento) => void): Unsubscribe;
+  onMembersDelta(cb: (e: MembersDeltaEvent) => void): Unsubscribe;
 
   // ── Hooks de ingestão / métricas ─────────────────────────────────────────
   /** Msg de grupo já filtrada na borda (notify/append, anti-replay, echo-guard). */
-  onInbound(cb: (e: InboundEvento) => void): Unsubscribe;
+  onInbound(cb: (e: InboundEvent) => void): Unsubscribe;
   /** Recibo cru por-participante (piso de alcance; interpretar é a jusante). */
-  onReceipts(cb: (e: ReceiptsEvento) => void): Unsubscribe;
+  onReceipts(cb: (e: ReceiptsEvent) => void): Unsubscribe;
 
   // ── Ações de envio ────────────────────────────────────────────────────────
   /**
@@ -213,7 +213,7 @@ export interface Transport {
    * aqui). É o caminho correto: traz `fromMe` + `participant` exatos — sem ela o
    * WhatsApp Web não casa a mensagem-alvo (a msg do próprio dono é `fromMe:true`).
    */
-  react(jid: Jid, messageId: MessageId, emoji: string, chaveOriginal?: unknown): Promise<void>;
+  react(jid: Jid, messageId: MessageId, emoji: string, originalKey?: unknown): Promise<void>;
   /**
    * "Apagar para todos" — best-effort: só o número que enviou, dentro da janela
    * de revoke. Usado por controles (reverter). (integracao-zap.md §Envio)
@@ -239,31 +239,31 @@ export interface Transport {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** Erro síncrono de leitura de grupo — recusa, sem efeito. */
-export const grupoLeituraErroResultadoSchema = z.object({
-  erro: grupoLeituraErroSchema,
-  detalhe: z.string().optional(),
+export const groupReadErrorResultSchema = z.object({
+  error: groupReadErrorSchema,
+  detail: z.string().optional(),
 });
-export type GrupoLeituraErroResultado = z.infer<
-  typeof grupoLeituraErroResultadoSchema
+export type GroupReadErrorResult = z.infer<
+  typeof groupReadErrorResultSchema
 >;
 
 /** Metadata de grupo lida via chip ADMIN (groupMetadata). */
-export const grupoMetadataSchema = z.object({
+export const groupMetadataSchema = z.object({
   jid: jidSchema,
   /** Contagem de membros atual (participants.length). */
-  membros: z.number().int().nonnegative(),
+  members: z.number().int().nonnegative(),
   /** true se ESTE número é admin/superadmin no grupo. */
-  souAdmin: z.boolean(),
+  amAdmin: z.boolean(),
   /** announce:true = só admin posta (revalidação pré-send / Direção). */
-  somenteAdmin: z.boolean(),
+  adminOnly: z.boolean(),
 });
 // `jid` no tipo público é o `Jid` (Brand manual de ids.ts) — o mesmo que `send`/
 // `lerCodigoConvite` recebem — em vez do brand do Zod (z.infer), p/ casar sem cast.
-export interface GrupoMetadata {
+export interface GroupMetadata {
   jid: Jid;
-  membros: number;
-  souAdmin: boolean;
-  somenteAdmin: boolean;
+  members: number;
+  amAdmin: boolean;
+  adminOnly: boolean;
 }
 
 /**
@@ -271,15 +271,15 @@ export interface GrupoMetadata {
  * invite code; chip não-admin REJEITA (NotAdmin) — o roteador trata como
  * inelegível. Port irmão do Transport (a mesma impl Baileys o cumpre).
  */
-export interface LeitorGrupoTransport {
+export interface GroupReaderTransport {
   /** sock.groupInviteCode(jid). Rejeita NotConnected/NotAdmin/SemCodigo. */
-  lerCodigoConvite(jid: Jid): Promise<string>;
+  readInviteCode(jid: Jid): Promise<string>;
   /** sock.groupMetadata(jid) → contagem + flags. Rejeita NotConnected. */
-  lerMetadataGrupo(jid: Jid): Promise<GrupoMetadata>;
+  readGroupMetadata(jid: Jid): Promise<GroupMetadata>;
   /**
    * sock.groupFetchAllParticipating() → snapshot COMPLETO dos grupos onde o chip
    * participa (1 chamada, com size). Usado pelo botão "Atualizar" e pelo reconcile:
    * a ausência de um grupo no retorno = o chip saiu dele (set-difference/reaper).
    */
-  lerGruposParticipando(): Promise<GroupsEvento>;
+  readParticipatingGroups(): Promise<GroupsEvent>;
 }

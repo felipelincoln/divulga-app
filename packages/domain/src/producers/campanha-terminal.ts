@@ -15,12 +15,12 @@
 // — o último — faz a transição. Replay do mesmo id_pedido é no-op (o terminal só
 // é emitido uma vez por pedido; tombstone na fila).
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 
-import type { ReacaoFinal } from "./link-status.js";
+import type { FinalReaction } from "./link-status.js";
 
-export interface CampanhaTerminalDeps {
+export interface CampaignTerminalDeps {
   db: PrismaClient;
   now?: () => Date;
 }
@@ -36,20 +36,20 @@ export interface CampanhaTerminalDeps {
  * CAS `estado='tentativa'`: idempotente — replay/terminal duplicado não regride
  * uma definitiva/liberada.
  */
-export async function resolverReservaTerminal(
-  deps: CampanhaTerminalDeps,
-  args: { contaId: string; idPedido: string; entregue: boolean },
+export async function resolveTerminalReservation(
+  deps: CampaignTerminalDeps,
+  args: { accountId: string; jobId: string; delivered: boolean },
 ): Promise<void> {
-  const agora = (deps.now ?? (() => new Date()))();
-  const novo = args.entregue ? "definitiva" : "liberada";
-  await withConta(
-    args.contaId,
+  const now = (deps.now ?? (() => new Date()))();
+  const newItem = args.delivered ? "definitiva" : "liberada";
+  await withAccount(
+    args.accountId,
     (tx) => tx.$executeRaw`
       UPDATE reserva_cooldown
-      SET estado = ${novo}::"ReservaCooldownEstado",
-          atualizado_em = ${agora}
-      WHERE conta_id = ${args.contaId}
-        AND id_pedido = ${args.idPedido}
+      SET estado = ${newItem}::"ReservaCooldownEstado",
+          atualizado_em = ${now}
+      WHERE conta_id = ${args.accountId}
+        AND id_pedido = ${args.jobId}
         AND estado = 'tentativa'
     `,
     deps.db,
@@ -69,66 +69,66 @@ export async function resolverReservaTerminal(
  *        entregues === 0         → ❌ nao_disparou
  *        senão                   → ⚠️ parcial
  */
-export async function contabilizarTerminalCampanha(
-  deps: CampanhaTerminalDeps,
+export async function countCampaignTerminal(
+  deps: CampaignTerminalDeps,
   args: {
-    contaId: string;
-    campanhaId: string;
-    produtoCanonicoId: string;
-    ciclo: bigint;
-    entregue: boolean;
+    accountId: string;
+    campaignId: string;
+    canonicalProductId: string;
+    cycle: bigint;
+    delivered: boolean;
   },
-): Promise<{ fechou: ReacaoFinal | null }> {
-  const agora = (deps.now ?? (() => new Date()))();
-  return withConta(
-    args.contaId,
+): Promise<{ closed: FinalReaction | null }> {
+  const now = (deps.now ?? (() => new Date()))();
+  return withAccount(
+    args.accountId,
     async (tx) => {
       // (1) incremento atômico — só enquanto a linha está aberta (em_andamento).
       const incr = await tx.$queryRaw<
-        { id: string; grupos_esperados: number; grupos_terminais: number; grupos_entregues: number }[]
+        { id: string; expected_groups: number; terminal_groups: number; delivered_groups: number }[]
       >`
         UPDATE campanha_link_status
         SET grupos_terminais = grupos_terminais + 1,
-            grupos_entregues = grupos_entregues + (CASE WHEN ${args.entregue} THEN 1 ELSE 0 END),
-            atualizado_em = ${agora}
-        WHERE campanha_id = ${args.campanhaId}
-          AND produto_canonico_id = ${args.produtoCanonicoId}
-          AND ciclo_cooldown = ${args.ciclo}
+            grupos_entregues = grupos_entregues + (CASE WHEN ${args.delivered} THEN 1 ELSE 0 END),
+            atualizado_em = ${now}
+        WHERE campanha_id = ${args.campaignId}
+          AND produto_canonico_id = ${args.canonicalProductId}
+          AND ciclo_cooldown = ${args.cycle}
           AND status = 'em_andamento'
         RETURNING id, grupos_esperados, grupos_terminais, grupos_entregues
       `;
       const row = incr[0];
-      if (!row) return { fechou: null }; // linha inexistente / já fechada.
+      if (!row) return { closed: null }; // linha inexistente / já fechada.
 
       // Ainda faltam terminais → segue ⌛.
-      if (row.grupos_terminais < row.grupos_esperados) return { fechou: null };
+      if (row.terminal_groups < row.expected_groups) return { closed: null };
 
       // (2) último terminal: fecha monotônico (CAS em ampulheta).
-      const reacao: ReacaoFinal =
-        row.grupos_entregues >= row.grupos_esperados
+      const reaction: FinalReaction =
+        row.delivered_groups >= row.expected_groups
           ? "check"
-          : row.grupos_entregues === 0
+          : row.delivered_groups === 0
             ? "x"
             : "warn";
       const status =
-        reacao === "check" ? "concluido" : reacao === "x" ? "nao_disparou" : "parcial";
-      const motivo =
-        reacao === "check"
+        reaction === "check" ? "concluido" : reaction === "x" ? "nao_disparou" : "parcial";
+      const reason =
+        reaction === "check"
           ? null
-          : reacao === "x"
+          : reaction === "x"
             ? "nenhum grupo entregou"
             : "parte dos grupos entregou";
 
-      const fechou = await tx.$executeRaw`
+      const closed = await tx.$executeRaw`
         UPDATE campanha_link_status
         SET status = ${status}::"LinkStatus",
-            reacao_aplicada = ${reacao}::"ReacaoAplicada",
-            motivo = ${motivo},
-            atualizado_em = ${agora}
+            reacao_aplicada = ${reaction}::"ReacaoAplicada",
+            motivo = ${reason},
+            atualizado_em = ${now}
         WHERE id = ${row.id}
           AND reacao_aplicada = 'ampulheta'
       `;
-      return { fechou: fechou > 0 ? reacao : null };
+      return { closed: closed > 0 ? reaction : null };
     },
     deps.db,
   );

@@ -6,55 +6,55 @@
 // devolve false (perdi o lease — failover já ocorreu), o runner LARGA essa raia
 // (não a serve até readquirir). TTL ≥ 3–4× o piso p/ o piso não derrubar a posse.
 
-import type { ChipId, ContaId, Fila, GrupoId } from "@divulga/queue";
+import type { ChipId, AccountId, Queue, GroupId } from "@divulga/queue";
 
 export interface HeartbeatDeps {
-  fila: Fila;
-  contaId: string;
+  queue: Queue;
+  accountId: string;
   chipId: ChipId;
-  leaseRaiaTtlMs: number;
+  laneLeaseTtlMs: number;
   /** Raias detidas + epoch atual (atualizado ao adquirir/renovar). */
-  raiasDetidas: () => Array<{ grupo: GrupoId; epoch: number }>;
+  heldLanes: () => Array<{ group: GroupId; epoch: number }>;
   /** Callback: o chip perdeu o lease desta raia — largar. */
-  aoPerderRaia: (grupo: GrupoId) => void;
-  agendar?: (ms: number, fn: () => void) => void;
+  onLoseLane: (group: GroupId) => void;
+  schedule?: (ms: number, fn: () => void) => void;
 }
 
-export class HeartbeatRaia {
+export class LaneHeartbeat {
   private readonly d: HeartbeatDeps;
-  private readonly agendar: (ms: number, fn: () => void) => void;
-  private ativo = false;
+  private readonly schedule: (ms: number, fn: () => void) => void;
+  private active = false;
 
   constructor(deps: HeartbeatDeps) {
     this.d = deps;
-    this.agendar = deps.agendar ?? ((ms, fn) => void setTimeout(fn, ms));
+    this.schedule = deps.schedule ?? ((ms, fn) => void setTimeout(fn, ms));
   }
 
-  iniciar(): void {
-    this.ativo = true;
-    this.agendarProximo();
+  start(): void {
+    this.active = true;
+    this.scheduleNext();
   }
 
-  parar(): void {
-    this.ativo = false;
+  stop(): void {
+    this.active = false;
   }
 
-  private agendarProximo(): void {
-    if (!this.ativo) return;
-    this.agendar(Math.max(1, Math.floor(this.d.leaseRaiaTtlMs / 3)), () => void this.tick());
+  private scheduleNext(): void {
+    if (!this.active) return;
+    this.schedule(Math.max(1, Math.floor(this.d.laneLeaseTtlMs / 3)), () => void this.tick());
   }
 
   async tick(): Promise<void> {
-    for (const { grupo, epoch } of this.d.raiasDetidas()) {
-      const ok = await this.d.fila.renovarLeaseRaia(
-        this.d.contaId as ContaId,
-        grupo,
+    for (const { group, epoch } of this.d.heldLanes()) {
+      const ok = await this.d.queue.renewLaneLease(
+        this.d.accountId as AccountId,
+        group,
         this.d.chipId,
         epoch,
-        this.d.leaseRaiaTtlMs,
+        this.d.laneLeaseTtlMs,
       );
-      if (!ok) this.d.aoPerderRaia(grupo);
+      if (!ok) this.d.onLoseLane(group);
     }
-    this.agendarProximo();
+    this.scheduleNext();
   }
 }

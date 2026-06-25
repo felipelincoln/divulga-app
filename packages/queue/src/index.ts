@@ -10,21 +10,21 @@
 
 export const PACKAGE_NAME = "@divulga/queue";
 
-export { criarFila, intervaloLiberado } from "./fila.js";
+export { createQueue, intervalReleased } from "./fila.js";
 export type {
-  Fila,
-  DepositoResultado,
-  CancelResultado,
-  ReservaReq,
-  Reserva,
-  LeaseRaia,
+  Queue,
+  DepositResult,
+  CancelResult,
+  ReservationReq,
+  Reservation,
+  LaneLease,
   TerminalListener,
   Unsubscribe,
   // Sabor de ids que os OBJETOS da fila (Pedido/Reserva) carregam — derivado dos
   // campos desses objetos (sabor Zod). Consumidores que tocam Reserva devem usar
   // ESTES aliases p/ casar sem casts (ver nota em types.ts).
-  IdPedido,
-  ContaId,
-  GrupoId,
+  JobId,
+  AccountId,
+  GroupId,
   ChipId,
 } from "./types.js";

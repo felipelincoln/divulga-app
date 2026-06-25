@@ -5,7 +5,7 @@
 // vive em DespachoStore.despacharNaTx (atômico com a reserva); aqui só o setup.
 
 import type { PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import type { ChipId } from "@divulga/queue";
 
 /**
@@ -13,7 +13,7 @@ import type { ChipId } from "@divulga/queue";
  * fuso da conta; aqui normalizamos via Intl p/ a data-civil naquele fuso e a
  * devolvemos como Date à meia-noite UTC (que o Postgres grava como ::date).
  */
-export function diaNoFuso(now: Date, tz: string): Date {
+export function dayInTz(now: Date, tz: string): Date {
   // en-CA dá YYYY-MM-DD; estável e parseável.
   const ymd = new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
@@ -24,7 +24,7 @@ export function diaNoFuso(now: Date, tz: string): Date {
   return new Date(`${ymd}T00:00:00.000Z`);
 }
 
-export interface GarantirSaldoDeps {
+export interface EnsureBalanceDeps {
   db: PrismaClient;
 }
 
@@ -32,41 +32,41 @@ export interface GarantirSaldoDeps {
  * Garante a linha saldo_diario do dia com o limite efetivo. Idempotente: se já
  * existe, NÃO mexe no consumido (só pode atualizar o limite efetivo via rampa).
  */
-export async function garantirSaldoDia(
-  deps: GarantirSaldoDeps,
-  contaId: string,
+export async function ensureDayBalance(
+  deps: EnsureBalanceDeps,
+  accountId: string,
   chipId: ChipId,
-  dia: Date,
-  limiteEfetivo: number,
+  day: Date,
+  effectiveLimit: number,
 ): Promise<void> {
-  await withConta(
-    contaId,
+  await withAccount(
+    accountId,
     (tx) =>
-      tx.saldoDiario.upsert({
-        where: { chipId_dia: { chipId, dia } },
-        update: { limiteEfetivo },
-        create: { chipId, dia, contaId, consumido: 0, limiteEfetivo },
+      tx.dailyBalance.upsert({
+        where: { chipId_day: { chipId, day } },
+        update: { effectiveLimit },
+        create: { chipId, day, accountId, consumed: 0, effectiveLimit },
       }),
     deps.db,
   );
 }
 
 /** Saldo restante do dia (limite - consumido); >0 significa que ainda pode enviar. */
-export async function saldoRestante(
-  deps: GarantirSaldoDeps,
-  contaId: string,
+export async function remainingBalance(
+  deps: EnsureBalanceDeps,
+  accountId: string,
   chipId: ChipId,
-  dia: Date,
+  day: Date,
 ): Promise<number> {
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
-      const s = await tx.saldoDiario.findUnique({
-        where: { chipId_dia: { chipId, dia } },
-        select: { consumido: true, limiteEfetivo: true },
+      const s = await tx.dailyBalance.findUnique({
+        where: { chipId_day: { chipId, day } },
+        select: { consumed: true, effectiveLimit: true },
       });
       if (!s) return 0;
-      return s.limiteEfetivo - s.consumido;
+      return s.effectiveLimit - s.consumed;
     },
     deps.db,
   );

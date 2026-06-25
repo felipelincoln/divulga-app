@@ -18,7 +18,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -26,7 +26,7 @@ import { router, publicProcedure } from "../trpc.js";
 
 const cursorInput = z.object({
   cursor: z.string().optional(),
-  limite: z.number().int().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
 });
 
 // O `id` do ConviteLink É o slug (subdomínio/path da conta). Sem default no
@@ -39,23 +39,23 @@ const slugInput = z
     message: "slug: minúsculas, dígitos e hífens (sem hífen inicial).",
   });
 
-const criterioConvite = z.enum(["menos_cheio"]);
+const inviteCriterion = z.enum(["menos_cheio"]);
 
-const criarConviteInput = z.object({
+const createInviteInput = z.object({
   slug: slugInput,
-  nome: z.string().min(1),
-  origemLabel: z.string().min(1).optional(),
-  criterio: criterioConvite.optional(),
-  gruposIds: z.array(z.string().uuid()).optional(),
+  name: z.string().min(1),
+  sourceLabel: z.string().min(1).optional(),
+  criterion: inviteCriterion.optional(),
+  groupIds: z.array(z.string().uuid()).optional(),
 });
 
-const editarConviteInput = z.object({
+const editInviteInput = z.object({
   id: z.string().min(1),
-  nome: z.string().min(1).optional(),
-  origemLabel: z.string().min(1).nullable().optional(),
-  criterio: criterioConvite.optional(),
+  name: z.string().min(1).optional(),
+  sourceLabel: z.string().min(1).nullable().optional(),
+  criterion: inviteCriterion.optional(),
   // re-sincroniza o conjunto de grupos do link quando presente (substitui o set).
-  gruposIds: z.array(z.string().uuid()).optional(),
+  groupIds: z.array(z.string().uuid()).optional(),
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -66,47 +66,47 @@ const editarConviteInput = z.object({
  * partir do domínio configurado por env (REDIRECTOR_BASE_URL). WIRE-RUNTIME:
  * trocar pelo domínio da conta quando o config expor `redirector_dominio`.
  */
-function urlPublica(slug: string): string {
+function publicUrl(slug: string): string {
   const base = (process.env.REDIRECTOR_BASE_URL ?? "https://r.divulga.app").replace(/\/+$/, "");
   return `${base}/c/${slug}`;
 }
 
 /** Mapeia a row → DTO do contrato (entidade LinkConvite). */
-function comUrl<T extends { id: string }>(row: T) {
-  return { ...row, urlPublica: urlPublica(row.id) };
+function withUrl<T extends { id: string }>(row: T) {
+  return { ...row, publicUrl: publicUrl(row.id) };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Router
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const convitesRouter = router({
+export const invitesRouter = router({
   // ── LISTA ──────────────────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.conviteLink.findMany({
-            where: { contaId: ctx.contaId, estado: { not: "arquivado" } },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+          tx.inviteLink.findMany({
+            where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
-            include: { _count: { select: { grupos: true, cliques: true } } },
+            include: { _count: { select: { groups: true, clicks: true } } },
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const slice = temMais ? rows.slice(0, limite) : rows;
+      const hasMore = rows.length > limit;
+      const slice = hasMore ? rows.slice(0, limit) : rows;
       return {
         items: slice.map((r) => ({
-          ...comUrl(r),
-          gruposCount: r._count.grupos,
-          cliquesTotal: r._count.cliques,
+          ...withUrl(r),
+          groupsCount: r._count.groups,
+          clicksTotal: r._count.clicks,
         })),
-        nextCursor: temMais ? slice[slice.length - 1]!.id : undefined,
+        nextCursor: hasMore ? slice[slice.length - 1]!.id : undefined,
       };
     }),
 
@@ -114,127 +114,127 @@ export const convitesRouter = router({
   get: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
-      const c = await withConta(
-        ctx.contaId,
+      const c = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.conviteLink.findUnique({
+          tx.inviteLink.findUnique({
             where: { id: input.id },
             include: {
-              grupos: { include: { grupo: true } },
-              _count: { select: { cliques: true } },
+              groups: { include: { group: true } },
+              _count: { select: { clicks: true } },
             },
           }),
         ctx.db,
       );
       if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "link de convite não encontrado" });
       return {
-        ...comUrl(c),
-        gruposIds: c.grupos.map((g) => g.grupoId),
-        cliquesTotal: c._count.cliques,
+        ...withUrl(c),
+        groupIds: c.groups.map((g) => g.groupId),
+        clicksTotal: c._count.clicks,
       };
     }),
 
   // ── CRIA (slug escolhido pelo cliente) ──────────────────────────────────────
-  create: publicProcedure.input(criarConviteInput).mutation(async ({ ctx, input }) => {
+  create: publicProcedure.input(createInviteInput).mutation(async ({ ctx, input }) => {
     // slug é PK → colisão vira CONFLICT amigável (em vez de erro Prisma cru).
-    const existente = await withConta(
-      ctx.contaId,
-      (tx) => tx.conviteLink.findUnique({ where: { id: input.slug }, select: { id: true } }),
+    const existing = await withAccount(
+      ctx.accountId,
+      (tx) => tx.inviteLink.findUnique({ where: { id: input.slug }, select: { id: true } }),
       ctx.db,
     );
-    if (existente) {
+    if (existing) {
       throw new TRPCError({ code: "CONFLICT", message: "slug já em uso." });
     }
-    const row = await withConta(
-      ctx.contaId,
+    const row = await withAccount(
+      ctx.accountId,
       (tx) =>
-        tx.conviteLink.create({
+        tx.inviteLink.create({
           data: {
             id: input.slug,
-            contaId: ctx.contaId,
-            nome: input.nome,
-            origemLabel: input.origemLabel,
-            criterio: input.criterio ?? "menos_cheio",
-            ...(input.gruposIds && input.gruposIds.length > 0
-              ? { grupos: { create: input.gruposIds.map((grupoId) => ({ grupoId })) } }
+            accountId: ctx.accountId,
+            name: input.name,
+            sourceLabel: input.sourceLabel,
+            criterion: input.criterion ?? "menos_cheio",
+            ...(input.groupIds && input.groupIds.length > 0
+              ? { groups: { create: input.groupIds.map((groupId) => ({ groupId })) } }
               : {}),
           },
         }),
       ctx.db,
     );
-    return comUrl(row);
+    return withUrl(row);
   }),
 
   // ── EDITA (config + re-sincroniza grupos) ───────────────────────────────────
-  update: publicProcedure.input(editarConviteInput).mutation(async ({ ctx, input }) => {
-    const { id, gruposIds, ...rest } = input;
-    const row = await withConta(
-      ctx.contaId,
+  update: publicProcedure.input(editInviteInput).mutation(async ({ ctx, input }) => {
+    const { id, groupIds, ...rest } = input;
+    const row = await withAccount(
+      ctx.accountId,
       async (tx) => {
         // re-sincroniza o conjunto de grupos se vier no input (substitui o set).
-        if (gruposIds) {
-          await tx.conviteLinkGrupo.deleteMany({ where: { conviteLinkId: id } });
-          if (gruposIds.length > 0) {
-            await tx.conviteLinkGrupo.createMany({
-              data: gruposIds.map((grupoId) => ({ conviteLinkId: id, grupoId })),
+        if (groupIds) {
+          await tx.inviteLinkGroup.deleteMany({ where: { inviteLinkId: id } });
+          if (groupIds.length > 0) {
+            await tx.inviteLinkGroup.createMany({
+              data: groupIds.map((groupId) => ({ inviteLinkId: id, groupId })),
             });
           }
         }
-        return tx.conviteLink.update({
+        return tx.inviteLink.update({
           where: { id },
           data: {
-            ...(rest.nome !== undefined && { nome: rest.nome }),
-            ...(rest.origemLabel !== undefined && { origemLabel: rest.origemLabel }),
-            ...(rest.criterio !== undefined && { criterio: rest.criterio }),
+            ...(rest.name !== undefined && { name: rest.name }),
+            ...(rest.sourceLabel !== undefined && { sourceLabel: rest.sourceLabel }),
+            ...(rest.criterion !== undefined && { criterion: rest.criterion }),
           },
         });
       },
       ctx.db,
     );
-    return comUrl(row);
+    return withUrl(row);
   }),
 
   // ── ENABLE / DISABLE (ciclo de vida) ────────────────────────────────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      const row = await withConta(
-        ctx.contaId,
+      const row = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.conviteLink.update({
+          tx.inviteLink.update({
             where: { id: input.id },
-            data: { estado: "ativo", desabilitadoEm: null },
+            data: { state: "ativo", disabledAt: null },
           }),
         ctx.db,
       );
-      return comUrl(row);
+      return withUrl(row);
     }),
 
   disable: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      const row = await withConta(
-        ctx.contaId,
+      const row = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.conviteLink.update({
+          tx.inviteLink.update({
             where: { id: input.id },
-            data: { estado: "desabilitado", desabilitadoEm: new Date() },
+            data: { state: "desabilitado", disabledAt: new Date() },
           }),
         ctx.db,
       );
-      return comUrl(row);
+      return withUrl(row);
     }),
 
   // ── DELETE = ARQUIVAR (soft) ────────────────────────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.conviteLink.update({
+          tx.inviteLink.update({
             where: { id: input.id },
-            data: { estado: "arquivado", arquivadoEm: new Date() },
+            data: { state: "arquivado", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -246,18 +246,18 @@ export const convitesRouter = router({
   copyUrl: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
-      const c = await withConta(
-        ctx.contaId,
+      const c = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.conviteLink.findUnique({
+          tx.inviteLink.findUnique({
             where: { id: input.id },
-            select: { id: true, estado: true },
+            select: { id: true, state: true },
           }),
         ctx.db,
       );
-      if (!c || c.estado === "arquivado") {
+      if (!c || c.state === "arquivado") {
         throw new TRPCError({ code: "NOT_FOUND", message: "link de convite não encontrado" });
       }
-      return { url: urlPublica(c.id) };
+      return { url: publicUrl(c.id) };
     }),
 });

@@ -8,10 +8,10 @@
 // $preco_com_cupom pelos números formatados.
 
 /** Formata um preço em reais como "R$ 99,90" (pt-BR, 2 casas, vírgula). */
-export function formatarPreco(v: number): string {
+export function formatPrice(v: number): string {
   const fixed = v.toFixed(2); // "99.90"
-  const [inteiro, centavos] = fixed.split(".");
+  const [integer, cents] = fixed.split(".");
   // separador de milhar com ponto.
-  const comMilhar = inteiro!.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `R$ ${comMilhar},${centavos}`;
+  const withThousands = integer!.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `R$ ${withThousands},${cents}`;
 }

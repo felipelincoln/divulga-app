@@ -12,67 +12,67 @@
 // workers em processos separados) o registro fica VAZIO no processo da api e o
 // reverter cai p/ os stubs no-op (// WIRE-PROD: revoke cross-process por Redis/RPC).
 
-import type { Cancelamento, Transport } from "@divulga/contracts";
-import type { ContaId, Fila } from "@divulga/queue";
+import type { Cancellation, Transport } from "@divulga/contracts";
+import type { AccountId, Queue } from "@divulga/queue";
 
-import type { RegistryChips } from "./index.js";
+import type { ChipsRegistry } from "./index.js";
 
 /** Hooks VIVOS que a borda da api injeta no `reverter` do domínio. */
-export interface RuntimeControles {
+export interface RuntimeControls {
   /** Fila REAL — `cancelar(contaId, alvo)` faz o CAS pendente→nao_entregue + tombstone. */
-  fila: {
-    cancelar(
-      contaId: string,
-      alvo: Cancelamento,
-    ): Promise<{ cancelados: string[]; ignorados: string[] }>;
+  queue: {
+    cancel(
+      accountId: string,
+      target: Cancellation,
+    ): Promise<{ cancelled: string[]; ignored: string[] }>;
   };
   /** Resolve o Transport VIVO do chip que despachou (registry da orquestração). */
-  transportePorChip: (chipId: string) => Transport | null;
+  transportByChip: (chipId: string) => Transport | null;
   /** IDs de todos os chips VIVOS no registry (p/ o botão "Atualizar" varrer). */
-  todosOsChips: () => string[];
+  allChips: () => string[];
   /**
    * Botão "Atualizar": re-fetch + reconcilia + atualiza o estado VIVO do runner
    * do chip (raias + jidCache, não só o banco). `null` se o chip não está vivo.
    */
-  ressincronizarChip: (
+  resyncChip: (
     chipId: string,
-  ) => Promise<{ grupos: number; reaped: number } | null>;
+  ) => Promise<{ groups: number; reaped: number } | null>;
 }
 
 // Registro por-conta no escopo do PROCESSO (all-in-one). Map p/ suportar mais de
 // uma conta no mesmo processo no futuro; hoje single-workspace usa 1 entrada.
-const REGISTRO = new Map<string, RuntimeControles>();
+const REGISTRY = new Map<string, RuntimeControls>();
 
 /**
  * Publica os handles vivos de uma conta. Chamado por `iniciarOrquestracao` ao
  * subir os loops (a Fila já existe; o registry do supervisor é exposto).
  */
-export function publicarRuntimeControles(
-  contaId: string,
-  fila: Fila,
-  registry: RegistryChips,
+export function publishRuntimeControls(
+  accountId: string,
+  queue: Queue,
+  registry: ChipsRegistry,
 ): void {
-  REGISTRO.set(contaId, {
+  REGISTRY.set(accountId, {
     // adapta a assinatura: o domínio passa contaId:string; a Fila exige ContaId.
-    fila: {
-      cancelar: (cid, alvo) => fila.cancelar(cid as ContaId, alvo),
+    queue: {
+      cancel: (cid, target) => queue.cancel(cid as AccountId, target),
     },
-    transportePorChip: (chipId) => registry.transporteDe(chipId),
-    todosOsChips: () => registry.todos().map((c) => c.chipId),
-    ressincronizarChip: (chipId) =>
-      registry.handle(chipId)?.ressincronizarMembership() ?? Promise.resolve(null),
+    transportByChip: (chipId) => registry.transportOf(chipId),
+    allChips: () => registry.all().map((c) => c.chipId),
+    resyncChip: (chipId) =>
+      registry.handle(chipId)?.resyncMembership() ?? Promise.resolve(null),
   });
 }
 
 /** Remove o registro de uma conta (no desligamento da orquestração). */
-export function limparRuntimeControles(contaId: string): void {
-  REGISTRO.delete(contaId);
+export function clearRuntimeControls(accountId: string): void {
+  REGISTRY.delete(accountId);
 }
 
 /**
  * Resolve os handles vivos de uma conta. `null` quando a orquestração não roda
  * NESTE processo (deploy split) — a borda cai p/ os stubs no-op (// WIRE-PROD).
  */
-export function runtimeControlesDaConta(contaId: string): RuntimeControles | null {
-  return REGISTRO.get(contaId) ?? null;
+export function controlsRuntimeForAccount(accountId: string): RuntimeControls | null {
+  return REGISTRY.get(accountId) ?? null;
 }

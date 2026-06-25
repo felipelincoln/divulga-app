@@ -12,14 +12,14 @@
 import { z } from "zod";
 import {
   batchIdSchema,
-  contaIdSchema,
-  grupoIdSchema,
-  idPedidoSchema,
+  accountIdSchema,
+  groupIdSchema,
+  jobIdSchema,
 } from "./ids.js";
-import { origemSchema } from "./origem.js";
-import { politicaDisparoSchema, rateKeySchema } from "./politica.js";
+import { sourceSchema } from "./origem.js";
+import { blastPolicySchema, rateKeySchema } from "./politica.js";
 import { postSchema } from "./post.js";
-import { pedidoEstadoSchema, pedidoSubEstadoSchema } from "./enums.js";
+import { jobStateSchema, jobSubStateSchema } from "./enums.js";
 
 /**
  * O envelope canônico depositado pelo producer na fila.
@@ -41,18 +41,18 @@ import { pedidoEstadoSchema, pedidoSubEstadoSchema } from "./enums.js";
  *  - politica_disparo? : janela + dias + intervalo. Ausente = passagem-livre
  *                        (disparo rápido nasce disponível; cadência = piso do chip).
  */
-export const pedidoSchema = z.object({
-  id_pedido: idPedidoSchema,
-  conta_id: contaIdSchema,
-  grupo_id: grupoIdSchema,
-  origem: origemSchema,
+export const jobSchema = z.object({
+  job_id: jobIdSchema,
+  account_id: accountIdSchema,
+  group_id: groupIdSchema,
+  source: sourceSchema,
   batch_id: batchIdSchema,
   rate_key: rateKeySchema,
   post: postSchema,
   template_version: z.number().int().optional(),
-  politica_disparo: politicaDisparoSchema.optional(),
+  blast_policy: blastPolicySchema.optional(),
 });
-export type Pedido = z.infer<typeof pedidoSchema>;
+export type Job = z.infer<typeof jobSchema>;
 
 /**
  * Estado do pedido NA fila (não viaja no envelope do producer — é o estado que
@@ -60,19 +60,19 @@ export type Pedido = z.infer<typeof pedidoSchema>;
  * cancelável; sub_estado refina o operacional; disponivel_em é o gating;
  * depositado_em dá a ordem FIFO entre elegíveis. (01-data-model.md §7)
  */
-export const pedidoEstadoFilaSchema = z.object({
-  id_pedido: idPedidoSchema,
-  estado: pedidoEstadoSchema,
+export const jobQueueStateSchema = z.object({
+  job_id: jobIdSchema,
+  state: jobStateSchema,
   // sub_estado só faz sentido enquanto estado=pendente.
-  sub_estado: pedidoSubEstadoSchema.optional(),
+  sub_state: jobSubStateSchema.optional(),
   // quando vira elegível (gating de janela/intervalo por rate_key).
-  disponivel_em: z.date().optional(),
+  available_at: z.date().optional(),
   // ordem FIFO entre elegíveis da mesma raia.
-  depositado_em: z.date(),
+  deposited_at: z.date(),
   // motivo do terminal (nack: falha definitiva; cancelado; etc.).
-  terminal_motivo: z.string().optional(),
+  terminal_reason: z.string().optional(),
 });
-export type PedidoEstadoFila = z.infer<typeof pedidoEstadoFilaSchema>;
+export type JobQueueState = z.infer<typeof jobQueueStateSchema>;
 
 /**
  * Linha de OUTBOX (producer → fila, crash-safe, relay at-least-once).
@@ -81,10 +81,10 @@ export type PedidoEstadoFila = z.infer<typeof pedidoEstadoFilaSchema>;
  * (arquitetura.md §2 Outbox; 01-data-model.md §7 outbox)
  */
 export const outboxItemSchema = z.object({
-  id_pedido: idPedidoSchema,
-  conta_id: contaIdSchema,
-  payload: pedidoSchema,
-  entregue_a_fila: z.boolean(),
-  criado_em: z.date(),
+  job_id: jobIdSchema,
+  account_id: accountIdSchema,
+  payload: jobSchema,
+  delivered_to_queue: z.boolean(),
+  created_at: z.date(),
 });
 export type OutboxItem = z.infer<typeof outboxItemSchema>;

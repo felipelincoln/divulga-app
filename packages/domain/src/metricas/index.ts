@@ -24,40 +24,40 @@
 
 // ── Tipos ───────────────────────────────────────────────────────────────────
 export type {
-  FonteConfiabilidade,
-  Janela,
-  Rotulado,
-  VisaoGeral,
-  LinhaCampanha,
-  LinhaGrupo,
-  RelatorioPorCampanha,
-  RelatorioPorGrupo,
-  Funil,
-  LinhaLeitor,
-  RelatorioLeitores,
-  LinhaCaptacao,
-  RelatorioCaptacao,
+  SourceReliability,
+  Window,
+  Labeled,
+  Overview,
+  CampaignRow,
+  GroupRow,
+  ReportByCampaign,
+  ReportByGroup,
+  Funnel,
+  ReaderRow,
+  ReadersReport,
+  CaptureRow,
+  CaptureReport,
 } from "./tipos.js";
 
 // ── §A Reconciliação de comissão ─────────────────────────────────────────────
 export {
-  reconciliarComissao,
-  registrarComissaoForaPlataforma,
+  reconcileCommission,
+  registerOffPlatformCommission,
   parseUtmContent,
 } from "./reconciliacao.js";
 export type {
-  ConversionShopee,
-  RelatorioComissao,
-  ReconciliacaoResultado,
+  ShopeeConversion,
+  CommissionReport,
+  ReconciliationResult,
   SubIdsParsed,
 } from "./reconciliacao.js";
 
 // ── §B Consultas (read-only / agregações) ───────────────────────────────────
 export {
-  visaoGeral,
-  porCampanha,
-  porGrupo,
-  funil,
-  leitores,
-  captacao,
+  overview,
+  byCampaign,
+  byGroup,
+  funnel,
+  readers,
+  acquisition,
 } from "./consultas.js";

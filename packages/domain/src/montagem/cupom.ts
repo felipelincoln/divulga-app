@@ -8,91 +8,91 @@
 // Nunca negativo. "Desconto efetivo zero" (preço_com_cupom == preço, p.ex.
 // teto 0) também NÃO entra — sem economia, divulga sem cupom.
 
-import type { Cupom, ProdutoCanonico } from "./tipos.js";
+import type { Coupon, CanonicalProduct } from "./tipos.js";
 
 /** Arredonda a 2 casas (centavos) de forma estável. */
-function arred2(v: number): number {
+function round2(v: number): number {
   return Math.round((v + Number.EPSILON) * 100) / 100;
 }
 
-function mesmoShop(a: bigint | number, b: bigint | number): boolean {
+function sameShop(a: bigint | number, b: bigint | number): boolean {
   return BigInt(a) === BigInt(b);
 }
 
 /** Resultado da aplicação do cupom: aplicável + preço com desconto, ou não. */
-export type CupomAplicado =
+export type AppliedCoupon =
   | {
-      readonly aplicavel: true;
-      readonly codigo: string;
-      readonly precoComCupom: number;
-      readonly desconto: number;
+      readonly applicable: true;
+      readonly code: string;
+      readonly priceWithCoupon: number;
+      readonly discount: number;
     }
-  | { readonly aplicavel: false; readonly motivo: string };
+  | { readonly applicable: false; readonly reason: string };
 
-const NAO = (motivo: string): CupomAplicado => ({ aplicavel: false, motivo });
+const NO = (reason: string): AppliedCoupon => ({ applicable: false, reason });
 
 /**
  * Aplica o cupom ao produto, com todas as guardas de elegibilidade.
  * `agora` é injetado p/ determinismo (default: relógio real).
  */
-export function aplicarCupom(
-  produto: ProdutoCanonico,
-  cupom: Cupom | null | undefined,
-  agora: Date = new Date(),
-): CupomAplicado {
-  if (!cupom) return NAO("sem cupom");
-  if (!cupom.ativo) return NAO("cupom inativo/desabilitado");
+export function applyCoupon(
+  product: CanonicalProduct,
+  coupon: Coupon | null | undefined,
+  now: Date = new Date(),
+): AppliedCoupon {
+  if (!coupon) return NO("sem cupom");
+  if (!coupon.active) return NO("cupom inativo/desabilitado");
 
-  const preco = produto.preco;
-  if (preco === null || preco <= 0) return NAO("produto sem preço");
+  const price = product.price;
+  if (price === null || price <= 0) return NO("produto sem preço");
 
   // Validade (início/fim opcionais).
-  if (cupom.validadeInicio && agora < cupom.validadeInicio) return NAO("fora da validade (antes do início)");
-  if (cupom.validadeFim && agora > cupom.validadeFim) return NAO("vencido");
+  if (coupon.validFrom && now < coupon.validFrom) return NO("fora da validade (antes do início)");
+  if (coupon.validUntil && now > coupon.validUntil) return NO("vencido");
 
   // Restrição de loja.
   if (
-    cupom.shopIdRestricao !== null &&
-    cupom.shopIdRestricao !== undefined &&
-    !mesmoShop(cupom.shopIdRestricao, produto.shopId)
+    coupon.shopIdRestriction !== null &&
+    coupon.shopIdRestriction !== undefined &&
+    !sameShop(coupon.shopIdRestriction, product.shopId)
   ) {
-    return NAO("loja não casa com a restrição do cupom");
+    return NO("loja não casa com a restrição do cupom");
   }
 
   // Mínimo de compra.
-  if (cupom.minimoCompra !== null && cupom.minimoCompra !== undefined && preco < cupom.minimoCompra) {
-    return NAO("preço abaixo do mínimo de compra");
+  if (coupon.minPurchase !== null && coupon.minPurchase !== undefined && price < coupon.minPurchase) {
+    return NO("preço abaixo do mínimo de compra");
   }
 
   // Cálculo do desconto.
-  let desconto: number;
-  if (cupom.tipo === "fixo_reais") {
-    desconto = cupom.valor;
+  let discount: number;
+  if (coupon.type === "fixo_reais") {
+    discount = coupon.value;
   } else {
     // percentual — teto OBRIGATÓRIO.
-    if (cupom.tetoDesconto === null || cupom.tetoDesconto === undefined) {
-      return NAO("cupom percentual sem teto de desconto");
+    if (coupon.discountCap === null || coupon.discountCap === undefined) {
+      return NO("cupom percentual sem teto de desconto");
     }
-    const bruto = preco * (cupom.valor / 100);
-    desconto = Math.min(bruto, cupom.tetoDesconto);
+    const gross = price * (coupon.value / 100);
+    discount = Math.min(gross, coupon.discountCap);
   }
 
-  desconto = arred2(Math.max(0, desconto));
-  const precoComCupom = arred2(Math.max(0, preco - desconto));
+  discount = round2(Math.max(0, discount));
+  const priceWithCoupon = round2(Math.max(0, price - discount));
 
   // fixo ≥ preço (preço zeraria) → não entra: não sobra produto pra divulgar.
-  if (desconto >= preco) {
-    return NAO("desconto ≥ preço (fixo ≥ preço)");
+  if (discount >= price) {
+    return NO("desconto ≥ preço (fixo ≥ preço)");
   }
   // Desconto efetivo zero (teto 0, sem economia) → não entra.
-  if (precoComCupom >= preco || desconto <= 0) {
-    return NAO("desconto efetivo zero");
+  if (priceWithCoupon >= price || discount <= 0) {
+    return NO("desconto efetivo zero");
   }
 
   return {
-    aplicavel: true,
-    codigo: cupom.codigo,
-    precoComCupom,
-    desconto: arred2(preco - precoComCupom),
+    applicable: true,
+    code: coupon.code,
+    priceWithCoupon,
+    discount: round2(price - priceWithCoupon),
   };
 }

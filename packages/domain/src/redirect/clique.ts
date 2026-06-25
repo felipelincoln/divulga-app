@@ -13,19 +13,19 @@
 // (engajamento é o sinal; o destino é só UX).
 
 import {
-  type CliquePort,
-  type ConvitePort,
-  type Resultado,
+  type ClickPort,
+  type InvitePort,
+  type Result,
   type WrapperPort,
 } from "./tipos.js";
 
-export interface CliqueProdutoDeps {
+export interface ProductClickDeps {
   wrappers: WrapperPort;
-  cliques: CliquePort;
+  clicks: ClickPort;
   now?: () => Date;
 }
 
-export interface CliqueProdutoParams {
+export interface ProductClickParams {
   /** Slug curto da rota /r/:slug (= id do wrapper). Chave inadivinhável. */
   slug: string;
   uaHash?: string | null;
@@ -39,38 +39,38 @@ export interface CliqueProdutoParams {
  *
  * 404 (nao_encontrado) quando: slug sem wrapper (slug inadivinhável = anti-forja).
  */
-export async function registrarCliqueProduto(
-  deps: CliqueProdutoDeps,
-  params: CliqueProdutoParams,
-): Promise<Resultado> {
-  const wrapper = await deps.wrappers.resolver(params.slug);
+export async function registerProductClick(
+  deps: ProductClickDeps,
+  params: ProductClickParams,
+): Promise<Result> {
+  const wrapper = await deps.wrappers.resolve(params.slug);
   // Sem wrapper p/ o slug → 404. O slug é inadivinhável: não existir = forja/lixo.
-  if (!wrapper) return { tipo: "nao_encontrado" };
+  if (!wrapper) return { type: "nao_encontrado" };
 
   const ts = (deps.now ?? (() => new Date()))();
-  await deps.cliques.gravarProduto({
-    contaId: wrapper.contaId,
+  await deps.clicks.saveProduct({
+    accountId: wrapper.accountId,
     batchId: wrapper.batchId,
-    grupoId: wrapper.grupoId,
+    groupId: wrapper.groupId,
     ts,
     uaHash: params.uaHash ?? null,
     ipHash: params.ipHash ?? null,
   });
 
-  return { tipo: "redirect", location: wrapper.destino };
+  return { type: "redirect", location: wrapper.destination };
 }
 
-export interface CliqueConviteDeps {
-  convites: ConvitePort;
+export interface InviteClickDeps {
+  invites: InvitePort;
   /** URL da página de espera quando não há grupo elegível (default da conta). */
-  paginaEspera: string;
+  waitPage: string;
   now?: () => Date;
 }
 
-export interface CliqueConviteParams {
-  conviteLinkId: string;
+export interface InviteClickParams {
+  inviteLinkId: string;
   /** rótulo opaco de origem capturado da URL; repassado às métricas sem interpretar. */
-  origem?: string | null;
+  source?: string | null;
 }
 
 /**
@@ -82,44 +82,44 @@ export interface CliqueConviteParams {
  * clicante pra página de espera (nada se perde calado — roteador-de-convite §3).
  * Link inexistente → 404.
  */
-export async function registrarCliqueConvite(
-  deps: CliqueConviteDeps,
-  params: CliqueConviteParams,
-): Promise<Resultado> {
-  const link = await deps.convites.resolverLink(params.conviteLinkId);
-  if (!link) return { tipo: "nao_encontrado" };
+export async function registerInviteClick(
+  deps: InviteClickDeps,
+  params: InviteClickParams,
+): Promise<Result> {
+  const link = await deps.invites.resolveLink(params.inviteLinkId);
+  if (!link) return { type: "nao_encontrado" };
 
   const ts = (deps.now ?? (() => new Date()))();
-  const convite = await deps.convites.escolherConvite(params.conviteLinkId);
+  const convite = await deps.invites.chooseInvite(params.inviteLinkId);
 
   // origem do caminho sobrescreve a label default do link, quando presente.
-  const origemLabel = params.origem ?? link.origemLabel ?? null;
+  const sourceLabel = params.source ?? link.sourceLabel ?? null;
 
   if (!convite) {
-    await deps.convites.gravarCaptacao({
-      contaId: link.contaId,
-      conviteLinkId: link.conviteLinkId,
-      origemLabel,
+    await deps.invites.saveCapture({
+      accountId: link.accountId,
+      inviteLinkId: link.inviteLinkId,
+      sourceLabel,
       ts,
-      roteadoParaGrupoId: null,
-      semGrupoElegivel: true,
+      routedToGroupId: null,
+      noEligibleGroup: true,
     });
-    return { tipo: "espera", location: deps.paginaEspera };
+    return { type: "espera", location: deps.waitPage };
   }
 
-  await deps.convites.gravarCaptacao({
-    contaId: link.contaId,
-    conviteLinkId: link.conviteLinkId,
-    origemLabel,
+  await deps.invites.saveCapture({
+    accountId: link.accountId,
+    inviteLinkId: link.inviteLinkId,
+    sourceLabel,
     ts,
-    roteadoParaGrupoId: convite.grupoId,
-    semGrupoElegivel: false,
+    routedToGroupId: convite.groupId,
+    noEligibleGroup: false,
   });
 
-  return { tipo: "redirect", location: conviteUrl(convite.inviteCode) };
+  return { type: "redirect", location: inviteUrl(convite.inviteCode) };
 }
 
 /** Monta a URL pública do convite do WhatsApp a partir do invite code. */
-export function conviteUrl(inviteCode: string): string {
+export function inviteUrl(inviteCode: string): string {
   return `https://chat.whatsapp.com/${inviteCode}`;
 }

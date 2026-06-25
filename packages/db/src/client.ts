@@ -32,8 +32,8 @@ if (process.env.NODE_ENV !== "production") {
  * conta_id padrão (single-workspace). Lido de env; fallback é um uuid fixo
  * usado pelo seed e pelo dev.
  */
-export const CONTA_PADRAO: string =
-  process.env.CONTA_PADRAO ?? "00000000-0000-0000-0000-000000000001";
+export const DEFAULT_ACCOUNT: string =
+  process.env.DEFAULT_ACCOUNT ?? "00000000-0000-0000-0000-000000000001";
 
 /**
  * Executa `fn` dentro de uma transação que aplica `SET LOCAL app.conta_id`,
@@ -45,8 +45,8 @@ export const CONTA_PADRAO: string =
  * `SET LOCAL` é escopado à transação — ao terminar (commit/rollback) o setting
  * é descartado, evitando vazamento de tenant entre requisições.
  */
-export async function withConta<T>(
-  contaId: string,
+export async function withAccount<T>(
+  accountId: string,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   client: PrismaClient = prisma,
   // Override dos defaults do Prisma (5s/2s). Transações grandes (ex.: reconcile
@@ -57,7 +57,7 @@ export async function withConta<T>(
     async (tx) => {
       // set_config(name, value, is_local=true) == SET LOCAL, mas parametrizável
       // com segurança (evita injeção no nome/valor do setting).
-      await tx.$executeRaw`SELECT set_config('app.conta_id', ${contaId}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.conta_id', ${accountId}, true)`;
       return fn(tx);
     },
     opts,

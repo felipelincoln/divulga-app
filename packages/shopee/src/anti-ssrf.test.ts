@@ -4,14 +4,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buscarThumbnailSegura,
-  ehIpPrivado,
-  hostNaAllowlist,
-  lerDimensoes,
-  resolverIpSeguro,
-  validarUrlPublica,
+  fetchSecureThumbnail,
+  isPrivateIp,
+  hostInAllowlist,
+  readDimensions,
+  resolveSecureIp,
+  validatePublicUrl,
   type Fetcher,
-  type RespostaFetch,
+  type FetchResponse,
 } from "./anti-ssrf.js";
 import { ShopeeError } from "./types.js";
 
@@ -26,7 +26,7 @@ function jpeg(width: number, height: number): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xd8]), sof0, Buffer.from([0xff, 0xd9])]);
 }
 
-const okImg = (body: Buffer): RespostaFetch => ({ status: 200, contentType: "image/jpeg", body });
+const okImg = (body: Buffer): FetchResponse => ({ status: 200, contentType: "image/jpeg", body });
 
 describe("ehIpPrivado", () => {
   it("bloqueia loopback / privado / link-local / metadata / CGNAT", () => {
@@ -36,59 +36,59 @@ describe("ehIpPrivado", () => {
       "100.64.0.1", "0.0.0.0", "224.0.0.1", "240.0.0.1",
       "::1", "fe80::1", "fc00::1", "fd12::1", "::ffff:127.0.0.1",
     ]) {
-      expect(ehIpPrivado(ip), ip).toBe(true);
+      expect(isPrivateIp(ip), ip).toBe(true);
     }
   });
 
   it("libera IP público", () => {
     for (const ip of ["1.1.1.1", "8.8.8.8", "203.0.113.7", "2001:4860:4860::8888"]) {
-      expect(ehIpPrivado(ip), ip).toBe(false);
+      expect(isPrivateIp(ip), ip).toBe(false);
     }
   });
 });
 
 describe("resolverIpSeguro", () => {
   it("recusa host que resolve p/ metadata (169.254.169.254)", async () => {
-    await expect(resolverIpSeguro("evil.shopee.com.br", async () => ["169.254.169.254"])).rejects.toThrow(
+    await expect(resolveSecureIp("evil.shopee.com.br", async () => ["169.254.169.254"])).rejects.toThrow(
       ShopeeError,
     );
   });
 
   it("recusa se QUALQUER IP do host é privado (anti round-robin rebinding)", async () => {
     await expect(
-      resolverIpSeguro("mixed.shopee.com.br", async () => ["1.2.3.4", "10.0.0.5"]),
+      resolveSecureIp("mixed.shopee.com.br", async () => ["1.2.3.4", "10.0.0.5"]),
     ).rejects.toThrow(/IP privado/);
   });
 
   it("aceita host 100% público", async () => {
-    await expect(resolverIpSeguro("ok.shopee.com.br", async () => ["1.2.3.4"])).resolves.toBe("1.2.3.4");
+    await expect(resolveSecureIp("ok.shopee.com.br", async () => ["1.2.3.4"])).resolves.toBe("1.2.3.4");
   });
 });
 
 describe("validarUrlPublica / allowlist", () => {
   it("só http(s)", () => {
-    expect(() => validarUrlPublica("file:///etc/passwd")).toThrow(ShopeeError);
-    expect(() => validarUrlPublica("ftp://shopee.com.br/x")).toThrow(ShopeeError);
+    expect(() => validatePublicUrl("file:///etc/passwd")).toThrow(ShopeeError);
+    expect(() => validatePublicUrl("ftp://shopee.com.br/x")).toThrow(ShopeeError);
   });
   it("host fora da allowlist é recusado", () => {
-    expect(() => validarUrlPublica("https://evil.example.com/x.jpg")).toThrow(/allowlist/);
+    expect(() => validatePublicUrl("https://evil.example.com/x.jpg")).toThrow(/allowlist/);
   });
   it("aceita CDN da Shopee", () => {
-    expect(hostNaAllowlist("down-br.img.susercontent.com")).toBe(true);
-    expect(() => validarUrlPublica("https://down-br.img.susercontent.com/file/x.jpg")).not.toThrow();
+    expect(hostInAllowlist("down-br.img.susercontent.com")).toBe(true);
+    expect(() => validatePublicUrl("https://down-br.img.susercontent.com/file/x.jpg")).not.toThrow();
   });
 });
 
 describe("lerDimensoes", () => {
   it("lê JPEG", () => {
-    expect(lerDimensoes(jpeg(600, 400))).toEqual({ width: 600, height: 400 });
+    expect(readDimensions(jpeg(600, 400))).toEqual({ width: 600, height: 400 });
   });
   it("lê PNG", () => {
     const png = Buffer.alloc(24);
     png.set([0x89, 0x50, 0x4e, 0x47], 0);
     png.writeUInt32BE(800, 16);
     png.writeUInt32BE(600, 20);
-    expect(lerDimensoes(png)).toEqual({ width: 800, height: 600 });
+    expect(readDimensions(png)).toEqual({ width: 800, height: 600 });
   });
 });
 
@@ -102,37 +102,37 @@ describe("buscarThumbnailSegura — fluxo completo", () => {
       return okImg(jpeg(600, 600));
     };
     await expect(
-      buscarThumbnailSegura("https://shopee.com.br/img.jpg", { dns: async () => ["10.0.0.9"], fetch }),
+      fetchSecureThumbnail("https://shopee.com.br/img.jpg", { dns: async () => ["10.0.0.9"], fetch }),
     ).rejects.toThrow(/IP privado/);
     expect(fetched).toBe(false);
   });
 
   it("sucesso: imagem válida 600×600", async () => {
     const fetch: Fetcher = async () => okImg(jpeg(600, 600));
-    const t = await buscarThumbnailSegura("https://shopee.com.br/img.jpg", { dns, fetch });
+    const t = await fetchSecureThumbnail("https://shopee.com.br/img.jpg", { dns, fetch });
     expect(t.width).toBe(600);
     expect(t.contentType).toBe("image/jpeg");
   });
 
   it("recusa content-type não-imagem", async () => {
     const fetch: Fetcher = async () => ({ status: 200, contentType: "text/html", body: Buffer.from("<html>") });
-    await expect(buscarThumbnailSegura("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/content-type/);
+    await expect(fetchSecureThumbnail("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/content-type/);
   });
 
   it("recusa imagem acima do teto de bytes", async () => {
     const big = Buffer.concat([jpeg(600, 600), Buffer.alloc(700 * 1024)]);
     const fetch: Fetcher = async () => okImg(big);
-    await expect(buscarThumbnailSegura("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/teto/);
+    await expect(fetchSecureThumbnail("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/cap/);
   });
 
   it("recusa dimensão abaixo do mínimo (≥300px)", async () => {
     const fetch: Fetcher = async () => okImg(jpeg(100, 100));
-    await expect(buscarThumbnailSegura("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/mínimo/);
+    await expect(fetchSecureThumbnail("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/mínimo/);
   });
 
   it("recusa razão de aspecto > 4:1", async () => {
     const fetch: Fetcher = async () => okImg(jpeg(2000, 300));
-    await expect(buscarThumbnailSegura("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/aspecto/);
+    await expect(fetchSecureThumbnail("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/aspecto/);
   });
 
   it("segue redirect revalidando o host a cada hop; sai da allowlist → recusa", async () => {
@@ -143,7 +143,7 @@ describe("buscarThumbnailSegura — fluxo completo", () => {
       return okImg(jpeg(600, 600));
     };
     await expect(
-      buscarThumbnailSegura("https://shopee.com.br/start", { dns, fetch }),
+      fetchSecureThumbnail("https://shopee.com.br/start", { dns, fetch }),
     ).rejects.toThrow(/allowlist/);
   });
 
@@ -154,7 +154,7 @@ describe("buscarThumbnailSegura — fluxo completo", () => {
       return { status: 302, location: `https://shopee.com.br/hop${n}` };
     };
     await expect(
-      buscarThumbnailSegura("https://shopee.com.br/hop0", { dns, fetch }),
+      fetchSecureThumbnail("https://shopee.com.br/hop0", { dns, fetch }),
     ).rejects.toThrow(/redirects/);
   });
 });

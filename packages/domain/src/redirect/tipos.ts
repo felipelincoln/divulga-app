@@ -6,80 +6,80 @@
 // a lógica (token, append-only, 302, 404) sem subir Postgres nem servidor.
 
 /** Hash pseudônimo do clicante (ua/ip) — calculado na borda, opaco aqui. */
-export interface CliqueAssinatura {
+export interface ClickSignature {
   uaHash?: string | null;
   ipHash?: string | null;
 }
 
 /** Wrapper de produto resolvido (redirect_wrapper) — par canônico + destino. */
-export interface WrapperResolvido {
-  contaId: string;
+export interface ResolvedWrapper {
+  accountId: string;
   batchId: string;
-  grupoId: string;
+  groupId: string;
   /** Link real do produto (reconstruído do par canônico, NUNCA o originUrl colado). */
-  destino: string;
+  destination: string;
 }
 
 /** Evento de clique de PRODUTO a gravar (APPEND-ONLY) em clique_evento. */
-export interface CliqueProdutoEvento {
-  contaId: string;
+export interface ProductClickEvent {
+  accountId: string;
   batchId: string;
-  grupoId: string;
+  groupId: string;
   ts: Date;
   uaHash?: string | null;
   ipHash?: string | null;
 }
 
 /** Evento de clique de CONVITE/captação (APPEND-ONLY) em convite_clique_evento. */
-export interface CliqueConviteEvento {
-  contaId: string;
-  conviteLinkId: string;
-  origemLabel?: string | null;
+export interface InviteClickEvent {
+  accountId: string;
+  inviteLinkId: string;
+  sourceLabel?: string | null;
   ts: Date;
-  roteadoParaGrupoId: string | null;
-  semGrupoElegivel: boolean;
+  routedToGroupId: string | null;
+  noEligibleGroup: boolean;
 }
 
 /** Convite de grupo resolvido (grupo_invite_cache) p/ o 302 final. */
-export interface ConviteResolvido {
-  grupoId: string;
+export interface ResolvedInvite {
+  groupId: string;
   inviteCode: string;
 }
 
 /** Link de convite resolvido (convite_link + segredo p/ elegibilidade). */
-export interface ConviteLinkResolvido {
-  contaId: string;
-  conviteLinkId: string;
-  origemLabel?: string | null;
+export interface ResolvedInviteLink {
+  accountId: string;
+  inviteLinkId: string;
+  sourceLabel?: string | null;
 }
 
 // ─── Portas (implementadas na borda contra o banco; fakes nos testes) ───
 
 export interface WrapperPort {
   /** Resolve o wrapper pelo slug (= id, o segmento da rota /r/:slug). null → 404. */
-  resolver(slug: string): Promise<WrapperResolvido | null>;
+  resolve(slug: string): Promise<ResolvedWrapper | null>;
 }
 
-export interface CliquePort {
+export interface ClickPort {
   /** APPEND-ONLY: insere um clique_evento de produto. Nunca atualiza/dedup. */
-  gravarProduto(ev: CliqueProdutoEvento): Promise<void>;
+  saveProduct(ev: ProductClickEvent): Promise<void>;
 }
 
-export interface ConvitePort {
+export interface InvitePort {
   /** Resolve o link de convite pelo slug. null → 404. */
-  resolverLink(conviteLinkId: string): Promise<ConviteLinkResolvido | null>;
+  resolveLink(inviteLinkId: string): Promise<ResolvedInviteLink | null>;
   /**
    * Escolhe o convite do MELHOR grupo elegível do link (do grupo_invite_cache).
    * null → sem grupo elegível (página de espera). A escolha de "melhor grupo" +
    * reserva otimista é do roteador-de-convite (fora deste módulo).
    */
-  escolherConvite(conviteLinkId: string): Promise<ConviteResolvido | null>;
+  chooseInvite(inviteLinkId: string): Promise<ResolvedInvite | null>;
   /** APPEND-ONLY: insere um convite_clique_evento. */
-  gravarCaptacao(ev: CliqueConviteEvento): Promise<void>;
+  saveCapture(ev: InviteClickEvent): Promise<void>;
 }
 
 /** Resultado HTTP que a borda traduz em resposta (sem acoplar a Fastify). */
-export type Resultado =
-  | { tipo: "redirect"; location: string }
-  | { tipo: "espera"; location: string } // sem grupo elegível (302 p/ página de espera)
-  | { tipo: "nao_encontrado" }; // 404
+export type Result =
+  | { type: "redirect"; location: string }
+  | { type: "espera"; location: string } // sem grupo elegível (302 p/ página de espera)
+  | { type: "nao_encontrado" }; // 404

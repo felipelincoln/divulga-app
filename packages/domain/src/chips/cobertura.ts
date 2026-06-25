@@ -21,23 +21,23 @@
 // próprio emitir() reconfere o gate — agora true porque acabamos de marcar).
 
 import type { PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 
-export interface CoberturaDeps {
+export interface CoverageDeps {
   db: PrismaClient;
   now?: () => Date;
 }
 
-export interface DescobertoRow {
-  idPedido: string;
-  grupoId: string;
+export interface DiscoveredRow {
+  jobId: string;
+  groupId: string;
 }
 
-interface MarcadoRow {
-  id_pedido: string;
-  grupo_id: string;
-  campanha_id: string;
-  produto_canonico_id: string | null;
+interface MarkedRow {
+  job_id: string;
+  group_id: string;
+  campaign_id: string;
+  canonical_product_id: string | null;
 }
 
 /**
@@ -48,23 +48,23 @@ interface MarcadoRow {
  * Devolve os grupos recém-marcados (1 entrada por pedido) p/ a borda emitir
  * `grupo_descoberto`.
  */
-export async function varrerCobertura(
-  deps: CoberturaDeps,
-  contaId: string,
-): Promise<DescobertoRow[]> {
-  const agora = (deps.now ?? (() => new Date()))();
+export async function sweepCoverage(
+  deps: CoverageDeps,
+  accountId: string,
+): Promise<DiscoveredRow[]> {
+  const now = (deps.now ?? (() => new Date()))();
 
-  return withConta(
-    contaId,
+  return withAccount(
+    accountId,
     async (tx) => {
       // (1) marca aguardando_cobertura os pedidos de campanha `elegivel` em grupos
       //     SEM chip preferido (sem cobertura). LEFT JOIN à reserva p/ recuperar
       //     produto+ciclo (imutáveis) e fechar a contabilidade do link-status.
-      const marcados = await tx.$queryRaw<MarcadoRow[]>`
+      const marked = await tx.$queryRaw<MarkedRow[]>`
         UPDATE pedido p
-        SET sub_estado = 'aguardando_cobertura', atualizado_em = ${agora}
+        SET sub_estado = 'aguardando_cobertura', atualizado_em = ${now}
         FROM reserva_cooldown rc
-        WHERE p.conta_id = ${contaId}
+        WHERE p.conta_id = ${accountId}
           AND p.estado = 'pendente'
           AND p.sub_estado = 'elegivel'
           AND p.origem = 'campanha'
@@ -82,8 +82,8 @@ export async function varrerCobertura(
       // (2) por pedido marcado: decrementa grupos_esperados do link-status do
       //     mesmo (campanha×produto×ciclo) e re-checa o fechamento. Se ao
       //     decrementar terminais === esperados, fecha agora (sem o pedido órfão).
-      for (const m of marcados) {
-        if (!m.produto_canonico_id) continue;
+      for (const m of marked) {
+        if (!m.canonical_product_id) continue;
         // O ciclo viaja no RETURNING como bigint do Postgres → Prisma o devolve
         // como bigint; reusamos via subquery por id_pedido p/ não depender do tipo
         // serializado. Decrementa só enquanto a linha está em_andamento.
@@ -95,14 +95,14 @@ export async function varrerCobertura(
               ON rc.conta_id = cls.conta_id
              AND rc.produto_canonico_id = cls.produto_canonico_id
              AND rc.ciclo_cooldown = cls.ciclo_cooldown
-            WHERE cls.campanha_id = ${m.campanha_id}
-              AND rc.id_pedido = ${m.id_pedido}
+            WHERE cls.campanha_id = ${m.campaign_id}
+              AND rc.id_pedido = ${m.job_id}
               AND cls.status = 'em_andamento'
             LIMIT 1
           )
           UPDATE campanha_link_status cls
           SET grupos_esperados = GREATEST(cls.grupos_esperados - 1, cls.grupos_terminais),
-              atualizado_em = ${agora}
+              atualizado_em = ${now}
           FROM alvo
           WHERE cls.id = alvo.id
         `;
@@ -117,10 +117,10 @@ export async function varrerCobertura(
               reacao_aplicada = (CASE WHEN cls.grupos_entregues >= cls.grupos_esperados THEN 'check'
                                       WHEN cls.grupos_entregues = 0                      THEN 'x'
                                       ELSE 'warn' END)::"ReacaoAplicada",
-              atualizado_em = ${agora}
+              atualizado_em = ${now}
           FROM reserva_cooldown rc
-          WHERE rc.id_pedido = ${m.id_pedido}
-            AND cls.campanha_id = ${m.campanha_id}
+          WHERE rc.id_pedido = ${m.job_id}
+            AND cls.campanha_id = ${m.campaign_id}
             AND cls.produto_canonico_id = rc.produto_canonico_id
             AND cls.ciclo_cooldown = rc.ciclo_cooldown
             AND cls.status = 'em_andamento'
@@ -129,7 +129,7 @@ export async function varrerCobertura(
         `;
       }
 
-      return marcados.map((m) => ({ idPedido: m.id_pedido, grupoId: m.grupo_id }));
+      return marked.map((m) => ({ jobId: m.job_id, groupId: m.group_id }));
     },
     deps.db,
   );

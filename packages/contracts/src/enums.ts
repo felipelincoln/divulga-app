@@ -15,23 +15,23 @@ import { z } from "zod";
 // ramificam por ela no caminho de envio; só o feedback terminal é roteado por
 // origem de volta ao producer. (arquitetura.md §Contratos-chave)
 // ───────────────────────────────────────────────────────────────────────────
-export const ORIGEM_TIPO = ["campanha", "disparo_rapido"] as const;
-export const origemTipoSchema = z.enum(ORIGEM_TIPO);
-export type OrigemTipo = z.infer<typeof origemTipoSchema>;
+export const SOURCE_TYPE = ["campanha", "disparo_rapido"] as const;
+export const sourceTypeSchema = z.enum(SOURCE_TYPE);
+export type SourceType = z.infer<typeof sourceTypeSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // ESTADO DO PEDIDO (na fila) — `pendente` é o guarda-chuva cancelável;
 // `entregue`/`nao_entregue` são os terminais; `cancelado` transita p/
 // terminal nao_entregue. (fila-de-envios.md §Estado terminal)
 // ───────────────────────────────────────────────────────────────────────────
-export const PEDIDO_ESTADO = [
+export const JOB_STATE = [
   "pendente",
   "cancelado",
   "entregue",
   "nao_entregue",
 ] as const;
-export const pedidoEstadoSchema = z.enum(PEDIDO_ESTADO);
-export type PedidoEstado = z.infer<typeof pedidoEstadoSchema>;
+export const jobStateSchema = z.enum(JOB_STATE);
+export type JobState = z.infer<typeof jobStateSchema>;
 
 // SUB-ESTADO operacional dentro de `pendente` (fila-de-envios.md §Raias/Gating;
 // 01-data-model.md §7 coluna sub_estado).
@@ -39,22 +39,22 @@ export type PedidoEstado = z.infer<typeof pedidoEstadoSchema>;
 //   aguardando_cobertura — raia sem consumidor (grupo descoberto/sem chip); espera indefinida
 //   elegivel             — liberado e visível, ainda não puxado
 //   em_lease             — puxado por um consumidor sob lease (invisível aos demais)
-export const PEDIDO_SUB_ESTADO = [
+export const JOB_SUB_STATE = [
   "aguardando_janela",
   "aguardando_cobertura",
   "elegivel",
   "em_lease",
 ] as const;
-export const pedidoSubEstadoSchema = z.enum(PEDIDO_SUB_ESTADO);
-export type PedidoSubEstado = z.infer<typeof pedidoSubEstadoSchema>;
+export const jobSubStateSchema = z.enum(JOB_SUB_STATE);
+export type JobSubState = z.infer<typeof jobSubStateSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // ESTADO TERMINAL — o desfecho que a fila reporta ao producer.
 // ack = entregue; nack terminal = nao_entregue. (fila-de-envios.md §Conversa)
 // ───────────────────────────────────────────────────────────────────────────
-export const ESTADO_TERMINAL = ["entregue", "nao_entregue"] as const;
-export const estadoTerminalSchema = z.enum(ESTADO_TERMINAL);
-export type EstadoTerminal = z.infer<typeof estadoTerminalSchema>;
+export const TERMINAL_STATE = ["entregue", "nao_entregue"] as const;
+export const terminalStateSchema = z.enum(TERMINAL_STATE);
+export type TerminalState = z.infer<typeof terminalStateSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // STATUS POR GRUPO — o que campanha/disparo expõem na UI por grupo, agregando
@@ -66,15 +66,15 @@ export type EstadoTerminal = z.infer<typeof estadoTerminalSchema>;
 //   em_cooldown          — barrado pela reserva de cooldown (só campanha)
 //   descoberto           — nenhum chip participa do grupo (avisado ao usuário)
 // ───────────────────────────────────────────────────────────────────────────
-export const STATUS_GRUPO = [
+export const GROUP_STATUS = [
   "entregue",
   "nao_entregue",
   "aguardando_cobertura",
   "em_cooldown",
   "descoberto",
 ] as const;
-export const statusGrupoSchema = z.enum(STATUS_GRUPO);
-export type StatusGrupo = z.infer<typeof statusGrupoSchema>;
+export const groupStatusSchema = z.enum(GROUP_STATUS);
+export type GroupStatus = z.infer<typeof groupStatusSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // FASE DE DESPACHO — separa pré-envio de pós-envio no reaper de número morto.
@@ -84,27 +84,27 @@ export type StatusGrupo = z.infer<typeof statusGrupoSchema>;
 //   despachado     — commit durável gravado (preso ao número), send AINDA não chamado
 //   send_chamado   — transporte invocado; queda agora ⇒ despacho_incerto (fecha entregue)
 // ───────────────────────────────────────────────────────────────────────────
-export const FASE_DESPACHO = [
+export const DISPATCH_PHASE = [
   "nao_despachado",
   "despachado",
   "send_chamado",
 ] as const;
-export const faseDespachoSchema = z.enum(FASE_DESPACHO);
-export type FaseDespacho = z.infer<typeof faseDespachoSchema>;
+export const dispatchPhaseSchema = z.enum(DISPATCH_PHASE);
+export type DispatchPhase = z.infer<typeof dispatchPhaseSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // ESTADO DA SESSÃO DO CHIP — derivado de onQr/onOpen/onLoggedOut + estacionado.
 // (integracao-zap.md §Sessão / §Resiliência; 01-data-model.md §1)
 // ───────────────────────────────────────────────────────────────────────────
-export const ESTADO_SESSAO = [
+export const SESSION_STATE = [
   "desconectado",
   "qr_pendente",
   "aberto",
   "deslogado",
   "estacionado",
 ] as const;
-export const estadoSessaoSchema = z.enum(ESTADO_SESSAO);
-export type EstadoSessao = z.infer<typeof estadoSessaoSchema>;
+export const sessionStateSchema = z.enum(SESSION_STATE);
+export type SessionState = z.infer<typeof sessionStateSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // CLASSE DE DESCONECTÃO — baldes de statusCode do close. (integracao-zap.md
@@ -114,14 +114,14 @@ export type EstadoSessao = z.infer<typeof estadoSessaoSchema>;
 //   restart     — 515 restartRequired: reconecta já
 //   transitorio — 408/428/503/500 badSession: backoff exp. (teto 60s) + jitter
 // ───────────────────────────────────────────────────────────────────────────
-export const CLASSE_DESCONEXAO = [
+export const DISCONNECT_CLASS = [
   "terminal",
   "replaced",
   "restart",
   "transitorio",
 ] as const;
-export const classeDesconexaoSchema = z.enum(CLASSE_DESCONEXAO);
-export type ClasseDesconexao = z.infer<typeof classeDesconexaoSchema>;
+export const disconnectClassSchema = z.enum(DISCONNECT_CLASS);
+export type DisconnectClass = z.infer<typeof disconnectClassSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // ERRO SÍNCRONO DO SEND — o transporte recusa síncrono, sem ack, sem consumir.
@@ -130,9 +130,9 @@ export type ClasseDesconexao = z.infer<typeof classeDesconexaoSchema>;
 //   NotParticipant    — número não participa mais do grupo (saiu/removido)
 //   SendFailed        — falha crua do sendMessage (outros)
 // ───────────────────────────────────────────────────────────────────────────
-export const SEND_ERRO = ["NotConnected", "NotParticipant", "SendFailed"] as const;
-export const sendErroSchema = z.enum(SEND_ERRO);
-export type SendErro = z.infer<typeof sendErroSchema>;
+export const SEND_ERROR = ["NotConnected", "NotParticipant", "SendFailed"] as const;
+export const sendErrorSchema = z.enum(SEND_ERROR);
+export type SendError = z.infer<typeof sendErrorSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
 // ERRO DE LEITURA DE GRUPO — leitura via chip ADMIN (groupInviteCode/groupMetadata)
@@ -143,11 +143,11 @@ export type SendErro = z.infer<typeof sendErroSchema>;
 //   SemCodigo    — groupInviteCode devolveu vazio (sem code disponível)
 //   ReadFailed   — falha crua da leitura (groupMetadata/groupInviteCode, outros)
 // ───────────────────────────────────────────────────────────────────────────
-export const GRUPO_LEITURA_ERRO = [
+export const GROUP_READ_ERROR = [
   "NotConnected",
   "NotAdmin",
   "SemCodigo",
   "ReadFailed",
 ] as const;
-export const grupoLeituraErroSchema = z.enum(GRUPO_LEITURA_ERRO);
-export type GrupoLeituraErro = z.infer<typeof grupoLeituraErroSchema>;
+export const groupReadErrorSchema = z.enum(GROUP_READ_ERROR);
+export type GroupReadError = z.infer<typeof groupReadErrorSchema>;

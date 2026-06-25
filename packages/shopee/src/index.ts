@@ -35,57 +35,57 @@ export * from "./hash.js";
 //             REUSA o fetch anti-SSRF de rede.ts (NÃO cria GET cru); devolve a
 //             thumb 192px pronta p/ o jpegThumbnail do card.
 export {
-  comporHero,
-  comporThumbnail,
-  parsearRefImagem,
-  type HeroComposto,
-  type ModoThumbnail,
-  type RefImagemParseada,
+  composeHero,
+  composeThumbnail,
+  parseImageRef,
+  type ComposedHero,
+  type ThumbnailMode,
+  type ParsedImageRef,
 } from "./thumbnail.js";
 
 export {
-  criarRealShopeeClient,
+  createRealShopeeClient,
   type RealClientDeps,
-  type Transporte,
-  type RespostaHttp,
-  type ResolvedorEncurtado,
+  type Transport,
+  type HttpResponse,
+  type ShortlinkResolver,
 } from "./real-client.js";
 
 // from-env : a fábrica REAL-ONLY de runtime — constrói o ShopeeClient real a
 //            partir do ambiente (chave central + I/O de rede real). É o que
 //            api/workers usam; NÃO há mais caminho fake.
 export {
-  criarShopeeDoEnv,
-  chaveCentralDoEnv,
-  tokenBucketCentralPadrao,
-  type CriarShopeeDoEnvOpts,
+  createShopeeFromEnv,
+  centralKeyFromEnv,
+  defaultCentralTokenBucket,
+  type CreateShopeeFromEnvOpts,
 } from "./from-env.js";
 
 // rede : implementações REAIS de rede dos limites injetáveis (fetch nativo +
 //        node:dns). É o que produção pluga em criarRealShopeeClient — a outra
 //        metade do // VALIDAR-E2E (a chamada de rede de fato).
 export {
-  transporteFetch,
-  type TransporteFetchOpts,
+  transportFetch,
+  type TransportFetchOpts,
   dnsResolverNode,
-  fetcherImagem,
-  fetcherImagemSeguro,
+  imageFetcher,
+  secureImageFetcher,
   type FetcherOpts,
-  resolvedorEncurtadoSeguro,
-  buscarThumbnailReal,
+  secureShortlinkResolver,
+  fetchRealThumbnail,
 } from "./rede.js";
 
 export {
-  getOrCreateProdutoCanonico,
-  lerResolucao,
-  gravarResolucao,
-  getOrCreateLinkAfiliado,
-  registrarSubidMapa,
-  lerSubidMapa,
-  registrarSubidCampanhaMapa,
-  lerSubidCampanhaMapa,
-  ehConflitoUnico,
-  type RegistroResolucao,
-  type ResolucaoDesfechoDb,
-  type ChaveLinkAfiliado,
+  getOrCreateCanonicalProduct,
+  readResolution,
+  saveResolution,
+  getOrCreateAffiliateLink,
+  registerSubidMap,
+  readSubidMap,
+  registerSubidCampaignMap,
+  readSubidCampaignMap,
+  isUniqueConflict,
+  type ResolutionRecord,
+  type ResolutionOutcomeDb,
+  type AffiliateLinkKey,
 } from "./repos.js";

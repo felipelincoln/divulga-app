@@ -13,17 +13,17 @@
 
 import sharp from "sharp";
 
-import { buscarThumbnailReal } from "./rede.js";
+import { fetchRealThumbnail } from "./rede.js";
 
 /** Modo de composição da imagem do card. */
-export type ModoThumbnail = "original" | "paisagem";
+export type ThumbnailMode = "original" | "paisagem";
 
-const SUFIXO_PAISAGEM = "#paisagem-1200x630;bg=";
+const LANDSCAPE_SUFFIX = "#paisagem-1200x630;bg=";
 
 /** Ref de imagem já parseada (separada da URL crua). */
-export interface RefImagemParseada {
+export interface ParsedImageRef {
   readonly url: string;
-  readonly mode: ModoThumbnail;
+  readonly mode: ThumbnailMode;
   readonly bg: string;
 }
 
@@ -33,18 +33,18 @@ export interface RefImagemParseada {
  *  - com o sufixo → mode "paisagem", bg = o que vem depois, url = o que vem antes;
  *  - sem o sufixo → mode "original", bg default "#ffffff", url = o todo.
  */
-export function parsearRefImagem(ref: string): RefImagemParseada {
-  const i = ref.indexOf(SUFIXO_PAISAGEM);
+export function parseImageRef(ref: string): ParsedImageRef {
+  const i = ref.indexOf(LANDSCAPE_SUFFIX);
   if (i === -1) {
     return { url: ref, mode: "original", bg: "#ffffff" };
   }
   const url = ref.slice(0, i);
-  const bg = ref.slice(i + SUFIXO_PAISAGEM.length) || "#ffffff";
+  const bg = ref.slice(i + LANDSCAPE_SUFFIX.length) || "#ffffff";
   return { url, mode: "paisagem", bg };
 }
 
 /** #rrggbb → {r,g,b} (default branco se inválido), p/ o background do sharp. */
-function hexParaRgb(hex: string): { r: number; g: number; b: number } {
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const m = /^#?([0-9a-fA-F]{6})$/.exec((hex || "").trim());
   if (!m) return { r: 255, g: 255, b: 255 };
   const n = parseInt(m[1]!, 16);
@@ -52,7 +52,7 @@ function hexParaRgb(hex: string): { r: number; g: number; b: number } {
 }
 
 /** Resultado da composição do HERO: imagem CHEIA + thumb 192px + dimensões. */
-export interface HeroComposto {
+export interface ComposedHero {
   /** Imagem CHEIA (paisagem 1200×630 ou original ≤1080) — JPEG. É a que sobe. */
   readonly image: Buffer;
   /** Thumb pequena (192px de largura) — JPEG, p/ o `jpegThumbnail` do card. */
@@ -75,21 +75,21 @@ export interface HeroComposto {
  *  - "paisagem": o produto 1:1 (630×630, contain sobre `bg`) centrado num
  *    canvas 1200×630 da cor `bg` — razão paisagem dispara o hero do WhatsApp.
  */
-export async function comporHero(
-  imagemSeguraUrl: string,
-  mode: ModoThumbnail,
+export async function composeHero(
+  secureImageUrl: string,
+  mode: ThumbnailMode,
   bg: string,
-): Promise<HeroComposto | null> {
+): Promise<ComposedHero | null> {
   try {
     // REUSE do fetch anti-SSRF (host+IP+bytes+dimensão) — devolve JPEG re-encodado.
-    const segura = await buscarThumbnailReal(imagemSeguraUrl);
-    const src = segura.jpeg;
+    const secure = await fetchRealThumbnail(secureImageUrl);
+    const src = secure.jpeg;
 
     let image: Buffer;
     if (mode === "original") {
       image = await sharp(src).resize({ width: 1080, withoutEnlargement: true }).jpeg().toBuffer();
     } else {
-      const color = hexParaRgb(bg);
+      const color = hexToRgb(bg);
       const square = await sharp(src).resize(630, 630, { fit: "contain", background: color }).toBuffer();
       image = await sharp({ create: { width: 1200, height: 630, channels: 3, background: color } })
         .composite([{ input: square, gravity: "center" }])
@@ -112,11 +112,11 @@ export async function comporHero(
  * compat com o caminho legado de `jpegThumbnail` (preview PEQUENO). O caminho
  * principal hoje é o HERO grande (`comporHero` + upload no transporte).
  */
-export async function comporThumbnail(
-  imagemSeguraUrl: string,
-  mode: ModoThumbnail,
+export async function composeThumbnail(
+  secureImageUrl: string,
+  mode: ThumbnailMode,
   bg: string,
 ): Promise<Buffer | null> {
-  const hero = await comporHero(imagemSeguraUrl, mode, bg);
+  const hero = await composeHero(secureImageUrl, mode, bg);
   return hero ? hero.thumb : null;
 }

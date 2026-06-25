@@ -14,15 +14,15 @@
 //     p/ o em voo. Idempotente por batch_id (lote_reverter único). Relatório
 //     separa fora_da_janela de nao_acionavel.
 
-export { forcar } from "./forcar.js";
-export type { ForcarDeps, ForcarEntrada, ForcarResultado } from "./forcar.js";
+export { force } from "./forcar.js";
+export type { ForceDeps, ForceInput, ForceResult } from "./forcar.js";
 
-export { derivarForcadoSeq, idPedidoForcado } from "./ids.js";
+export { deriveForcedSeq, forcedJobId } from "./ids.js";
 
-export { reverter, revogarAoConfirmar } from "./reverter.js";
+export { revert, revokeOnConfirm } from "./reverter.js";
 export type {
-  ReverterDeps,
-  ReverterResultado,
-  ItemRelatorio,
-  DesfechoReverter,
+  RevertDeps,
+  RevertResult,
+  ReportItem,
+  RevertOutcome,
 } from "./reverter.js";

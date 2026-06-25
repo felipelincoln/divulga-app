@@ -22,8 +22,8 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withConta } from "@divulga/db";
-import { ressincronizarGruposDaConta } from "@divulga/workers";
+import { withAccount } from "@divulga/db";
+import { resyncAccountGroups } from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -31,10 +31,10 @@ import { router, publicProcedure } from "../trpc.js";
 
 const cursorInput = z.object({
   cursor: z.string().uuid().optional(),
-  limite: z.number().int().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
 });
 
-const estadoCiclo = z.enum(["ativo", "desabilitado", "arquivado"]);
+const lifecycleState = z.enum(["ativo", "desabilitado", "arquivado"]);
 const membership = z.enum([
   "descoberto",
   "ativo",
@@ -44,18 +44,18 @@ const membership = z.enum([
   "inelegivel",
 ]);
 
-const editarGrupoInput = z.object({
+const editGroupInput = z.object({
   id: z.string().uuid(),
-  habilitado: z.boolean().optional(),
-  chipPreferidoId: z.string().uuid().nullable().optional(),
+  enabled: z.boolean().optional(),
+  preferredChipId: z.string().uuid().nullable().optional(),
 });
 
-const curarChipInput = z.object({
+const curateChipInput = z.object({
   id: z.string().uuid(), // chipId
-  grupos: z.array(
+  groups: z.array(
     z.object({
-      grupoId: z.string().uuid(),
-      podeEnviar: z.boolean(),
+      groupId: z.string().uuid(),
+      canSend: z.boolean(),
     }),
   ),
 });
@@ -64,42 +64,42 @@ const curarChipInput = z.object({
 // Router
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const gruposRouter = router({
+export const groupsRouter = router({
   // ── LISTA GLOBAL (reconciliada, paginada) ───────────────────────────────────
   list: publicProcedure
     .input(
       cursorInput
         .extend({
-          estado: estadoCiclo.optional(),
+          state: lifecycleState.optional(),
           membership: membership.optional(),
         })
         .optional(),
     )
     .query(async ({ ctx, input }) => {
-      const limite = input?.limite ?? 50;
-      const rows = await withConta(
-        ctx.contaId,
+      const limit = input?.limit ?? 50;
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.findMany({
+          tx.group.findMany({
             where: {
-              contaId: ctx.contaId,
+              accountId: ctx.accountId,
               // por padrão esconde arquivados; filtro explícito sobrepõe.
-              ...(input?.estado
-                ? { estado: input.estado }
-                : { estado: { not: "arquivado" } }),
+              ...(input?.state
+                ? { state: input.state }
+                : { state: { not: "arquivado" } }),
               ...(input?.membership ? { membership: input.membership } : {}),
             },
-            orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-            take: limite + 1,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
           }),
         ctx.db,
       );
-      const temMais = rows.length > limite;
-      const items = temMais ? rows.slice(0, limite) : rows;
+      const hasMore = rows.length > limit;
+      const items = hasMore ? rows.slice(0, limit) : rows;
       return {
         items,
-        nextCursor: temMais ? items[items.length - 1]!.id : undefined,
+        nextCursor: hasMore ? items[items.length - 1]!.id : undefined,
       };
     }),
 
@@ -107,15 +107,15 @@ export const gruposRouter = router({
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const g = await withConta(
-        ctx.contaId,
+      const g = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.findUnique({
+          tx.group.findUnique({
             where: { id: input.id },
             include: {
-              chipPreferido: true,
-              atribuicao: true, // chip preferido/fallback (read-only, da orquestração)
-              chipGrupos: true, // curadoria por chip (podeEnviar/isAdmin/participa)
+              preferredChip: true,
+              assignment: true, // chip preferido/fallback (read-only, da orquestração)
+              chipGroups: true, // curadoria por chip (podeEnviar/isAdmin/participa)
             },
           }),
         ctx.db,
@@ -128,17 +128,17 @@ export const gruposRouter = router({
   // Atribuição (chip_atual/coberto) é read-only (vem da orquestração); aqui o
   // usuário só ajusta o que lhe pertence: habilitado + preferência de chip.
   update: publicProcedure
-    .input(editarGrupoInput)
+    .input(editGroupInput)
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.update({
+          tx.group.update({
             where: { id: input.id },
             data: {
-              ...(input.habilitado !== undefined && { habilitado: input.habilitado }),
-              ...(input.chipPreferidoId !== undefined && {
-                chipPreferidoId: input.chipPreferidoId,
+              ...(input.enabled !== undefined && { enabled: input.enabled }),
+              ...(input.preferredChipId !== undefined && {
+                preferredChipId: input.preferredChipId,
               }),
             },
           }),
@@ -147,13 +147,13 @@ export const gruposRouter = router({
     }),
 
   // ── MARCAR CURADO (ciclo de membership manual) ──────────────────────────────
-  marcarCurado: publicProcedure
+  markCurated: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.update({
+          tx.group.update({
             where: { id: input.id },
             data: { membership: "curado" },
           }),
@@ -162,15 +162,15 @@ export const gruposRouter = router({
     }),
 
   // ── ARQUIVAR = soft delete (ciclo de vida do usuário) ───────────────────────
-  arquivar: publicProcedure
+  archive: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.update({
+          tx.group.update({
             where: { id: input.id },
-            data: { estado: "arquivado", arquivadoEm: new Date() },
+            data: { state: "arquivado", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -180,12 +180,12 @@ export const gruposRouter = router({
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.update({
+          tx.group.update({
             where: { id: input.id },
-            data: { estado: "ativo", desabilitadoEm: null },
+            data: { state: "ativo", disabledAt: null },
           }),
         ctx.db,
       );
@@ -194,12 +194,12 @@ export const gruposRouter = router({
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.grupo.update({
+          tx.group.update({
             where: { id: input.id },
-            data: { estado: "desabilitado", desabilitadoEm: new Date() },
+            data: { state: "desabilitado", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -209,34 +209,34 @@ export const gruposRouter = router({
   // Snapshot COMPLETO por chip vivo + reconcilia: pega grupo NOVO, atualiza a
   // contagem de membros e REAPA grupo que o chip deixou. No all-in-one alcança os
   // sockets vivos; em deploy split é no-op (chips:0). §refresh-membros.
-  ressincronizar: publicProcedure.mutation(async ({ ctx }) => {
-    return ressincronizarGruposDaConta(ctx.contaId);
+  resync: publicProcedure.mutation(async ({ ctx }) => {
+    return resyncAccountGroups(ctx.accountId);
   }),
 
   // ── CURADORIA POR CHIP — GET (grupos do snapshot do chip) ───────────────────
   // 03-api §4: GET /chips/:id/grupos → [{ grupoId, jid, subject, podeEnviar }].
   // A curadoria vive na relação chip×grupo (ChipGrupo.podeEnviar).
-  gruposDoChip: publicProcedure
+  chipGroups: publicProcedure
     .input(z.object({ id: z.string().uuid() })) // chipId
     .query(async ({ ctx, input }) => {
-      const rows = await withConta(
-        ctx.contaId,
+      const rows = await withAccount(
+        ctx.accountId,
         (tx) =>
-          tx.chipGrupo.findMany({
-            where: { contaId: ctx.contaId, chipId: input.id },
-            include: { grupo: { select: { jid: true, subject: true } } },
-            orderBy: { criadoEm: "desc" },
+          tx.chipGroup.findMany({
+            where: { accountId: ctx.accountId, chipId: input.id },
+            include: { group: { select: { jid: true, subject: true } } },
+            orderBy: { createdAt: "desc" },
           }),
         ctx.db,
       );
       return {
         items: rows.map((r) => ({
-          grupoId: r.grupoId,
-          jid: r.grupo.jid,
-          subject: r.grupo.subject,
-          podeEnviar: r.podeEnviar,
+          groupId: r.groupId,
+          jid: r.group.jid,
+          subject: r.group.subject,
+          canSend: r.canSend,
           isAdmin: r.isAdmin,
-          participa: r.participa,
+          participates: r.participates,
         })),
       };
     }),
@@ -245,27 +245,27 @@ export const gruposRouter = router({
   // 03-api §4: PUT /chips/:id/grupos. Curadoria = elegibilidade (NÃO atribuição,
   // que é runtime read-only). Aplica podeEnviar item-a-item sobre as relações
   // existentes do chip (relações nascem do discovery — não criamos aqui).
-  curarChip: publicProcedure
-    .input(curarChipInput)
+  curateChip: publicProcedure
+    .input(curateChipInput)
     .mutation(async ({ ctx, input }) => {
-      return withConta(
-        ctx.contaId,
+      return withAccount(
+        ctx.accountId,
         async (tx) => {
-          for (const item of input.grupos) {
-            await tx.chipGrupo.updateMany({
+          for (const item of input.groups) {
+            await tx.chipGroup.updateMany({
               where: {
-                contaId: ctx.contaId,
+                accountId: ctx.accountId,
                 chipId: input.id,
-                grupoId: item.grupoId,
+                groupId: item.groupId,
               },
-              data: { podeEnviar: item.podeEnviar },
+              data: { canSend: item.canSend },
             });
           }
-          const atualizados = await tx.chipGrupo.findMany({
-            where: { contaId: ctx.contaId, chipId: input.id },
-            select: { grupoId: true, podeEnviar: true },
+          const updated = await tx.chipGroup.findMany({
+            where: { accountId: ctx.accountId, chipId: input.id },
+            select: { groupId: true, canSend: true },
           });
-          return { items: atualizados };
+          return { items: updated };
         },
         ctx.db,
       );
@@ -279,14 +279,14 @@ export const gruposRouter = router({
     .input(z.object({ id: z.string().uuid() })) // chipId
     .mutation(async ({ ctx, input }) => {
       // garante que o chip existe nesta conta antes de sinalizar.
-      const chip = await withConta(
-        ctx.contaId,
+      const chip = await withAccount(
+        ctx.accountId,
         (tx) => tx.chip.findUnique({ where: { id: input.id }, select: { id: true } }),
         ctx.db,
       );
       if (!chip) throw new TRPCError({ code: "NOT_FOUND", message: "chip não encontrado" });
       // WIRE-RUNTIME: enfileirar groupFetchAllParticipating no próximo open do
       // transporte do chip e reconciliar Grupo/ChipGrupo a partir do snapshot.
-      return { solicitado: true, chipId: input.id };
+      return { requested: true, chipId: input.id };
     }),
 });

@@ -8,35 +8,35 @@
 // Desacoplado de qualquer infra: um EventEmitter mínimo, síncrono, sem deps. A
 // emissão é best-effort (callback que lança não derruba o `emitir`).
 
-import type { NotificacaoSeveridade, NotificacaoTipo } from "@divulga/db";
+import type { NotificationSeverity, NotificationType } from "@divulga/db";
 
 /** Por que a notificação está sendo anunciada. */
-export type NotificacaoEventoKind = "criada" | "coalescida" | "resolvida" | "lida";
+export type NotificationEventKind = "criada" | "coalescida" | "resolvida" | "lida";
 
-export interface NotificacaoEvento {
-  kind: NotificacaoEventoKind;
+export interface NotificationEvent {
+  kind: NotificationEventKind;
   id: string;
-  contaId: string;
-  tipo: NotificacaoTipo;
-  severidade: NotificacaoSeveridade;
+  accountId: string;
+  type: NotificationType;
+  severity: NotificationSeverity;
   /** contador atual (1 na criação, ++ a cada coalescência). */
-  contador: number;
+  counter: number;
   /** referência da entidade-alvo (deep-link), se houver. */
-  entidadeRef?: string;
+  entityRef?: string;
 }
 
-export type NotificacaoCallback = (e: NotificacaoEvento) => void;
+export type NotificationCallback = (e: NotificationEvent) => void;
 
 /**
  * Hub de assinatura mínimo. Uma instância default exportada (`hub`) é usada pelo
  * módulo; testes/bordas podem criar a sua via `new NotificacaoHub()` e passar nas
  * deps p/ isolamento.
  */
-export class NotificacaoHub {
-  private readonly subs = new Set<NotificacaoCallback>();
+export class NotificationHub {
+  private readonly subs = new Set<NotificationCallback>();
 
   /** Assina; devolve a função de cancelamento. */
-  onNotificacao(cb: NotificacaoCallback): () => void {
+  onNotification(cb: NotificationCallback): () => void {
     this.subs.add(cb);
     return () => {
       this.subs.delete(cb);
@@ -44,7 +44,7 @@ export class NotificacaoHub {
   }
 
   /** Anuncia um evento a todos os assinantes. Best-effort (não propaga throw). */
-  emit(e: NotificacaoEvento): void {
+  emit(e: NotificationEvent): void {
     for (const cb of this.subs) {
       try {
         cb(e);
@@ -55,15 +55,15 @@ export class NotificacaoHub {
   }
 
   /** Remove todos os assinantes (útil em teardown de teste). */
-  limpar(): void {
+  cleanup(): void {
     this.subs.clear();
   }
 }
 
 /** Hub default do processo. */
-export const hub = new NotificacaoHub();
+export const hub = new NotificationHub();
 
 /** Açúcar de topo: assina no hub default. */
-export function onNotificacao(cb: NotificacaoCallback): () => void {
-  return hub.onNotificacao(cb);
+export function onNotification(cb: NotificationCallback): () => void {
+  return hub.onNotification(cb);
 }

@@ -14,18 +14,18 @@
 
 export interface TokenBucketConfig {
   /** Capacidade do balde global (burst máximo). */
-  readonly capacidadeGlobal: number;
+  readonly globalCapacity: number;
   /** Recarga global em tokens por segundo (RPS agregado sustentado). */
-  readonly refillGlobalPorSeg: number;
+  readonly globalRefillPerSec: number;
   /** Teto por conta: capacidade do sub-balde de cada conta. */
-  readonly capacidadePorConta: number;
+  readonly perAccountCapacity: number;
   /** Recarga por conta em tokens/seg. */
-  readonly refillPorContaPorSeg: number;
+  readonly perAccountRefillPerSec: number;
 }
 
-interface Balde {
+interface Bucket {
   tokens: number;
-  ultimoEm: number; // ms
+  lastAt: number; // ms
 }
 
 /**
@@ -37,14 +37,14 @@ interface Balde {
  */
 export class TokenBucket {
   private readonly cfg: TokenBucketConfig;
-  private readonly agora: () => number;
-  private global: Balde;
-  private readonly porConta = new Map<string, Balde>();
+  private readonly now: () => number;
+  private global: Bucket;
+  private readonly perAccount = new Map<string, Bucket>();
 
-  constructor(cfg: TokenBucketConfig, agora: () => number = () => Date.now()) {
+  constructor(cfg: TokenBucketConfig, now: () => number = () => Date.now()) {
     this.cfg = cfg;
-    this.agora = agora;
-    this.global = { tokens: cfg.capacidadeGlobal, ultimoEm: agora() };
+    this.now = now;
+    this.global = { tokens: cfg.globalCapacity, lastAt: now() };
   }
 
   /**
@@ -52,39 +52,39 @@ export class TokenBucket {
    * (caller degrada). NÃO bloqueia — o backoff do 10030 é responsabilidade de
    * quem chama (ver real-client.ts).
    */
-  tentarConsumir(contaId: string): boolean {
-    const t = this.agora();
-    this.recarregar(this.global, this.cfg.capacidadeGlobal, this.cfg.refillGlobalPorSeg, t);
+  tryConsume(accountId: string): boolean {
+    const t = this.now();
+    this.refill(this.global, this.cfg.globalCapacity, this.cfg.globalRefillPerSec, t);
 
-    const conta = this.baldeConta(contaId, t);
-    this.recarregar(conta, this.cfg.capacidadePorConta, this.cfg.refillPorContaPorSeg, t);
+    const account = this.accountBucket(accountId, t);
+    this.refill(account, this.cfg.perAccountCapacity, this.cfg.perAccountRefillPerSec, t);
 
-    if (this.global.tokens < 1 || conta.tokens < 1) {
+    if (this.global.tokens < 1 || account.tokens < 1) {
       return false;
     }
     this.global.tokens -= 1;
-    conta.tokens -= 1;
+    account.tokens -= 1;
     return true;
   }
 
   /** Tokens globais disponíveis no instante (após recarga). Pra observabilidade. */
-  disponivelGlobal(): number {
-    this.recarregar(this.global, this.cfg.capacidadeGlobal, this.cfg.refillGlobalPorSeg, this.agora());
+  globalAvailable(): number {
+    this.refill(this.global, this.cfg.globalCapacity, this.cfg.globalRefillPerSec, this.now());
     return this.global.tokens;
   }
 
-  private baldeConta(contaId: string, t: number): Balde {
-    let b = this.porConta.get(contaId);
+  private accountBucket(accountId: string, t: number): Bucket {
+    let b = this.perAccount.get(accountId);
     if (!b) {
-      b = { tokens: this.cfg.capacidadePorConta, ultimoEm: t };
-      this.porConta.set(contaId, b);
+      b = { tokens: this.cfg.perAccountCapacity, lastAt: t };
+      this.perAccount.set(accountId, b);
     }
     return b;
   }
 
-  private recarregar(b: Balde, cap: number, refillPorSeg: number, t: number): void {
-    const dtSeg = Math.max(0, (t - b.ultimoEm) / 1000);
-    b.tokens = Math.min(cap, b.tokens + dtSeg * refillPorSeg);
-    b.ultimoEm = t;
+  private refill(b: Bucket, cap: number, refillPerSec: number, t: number): void {
+    const dtSec = Math.max(0, (t - b.lastAt) / 1000);
+    b.tokens = Math.min(cap, b.tokens + dtSec * refillPerSec);
+    b.lastAt = t;
   }
 }

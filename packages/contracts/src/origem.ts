@@ -10,25 +10,25 @@
 // feedback ser auto-contido.
 
 import { z } from "zod";
-import { campanhaIdSchema, disparoIdSchema } from "./ids.js";
+import { campaignIdSchema, blastIdSchema } from "./ids.js";
 
 /** Origem campanha: producer 1, com cooldown e política de agendamento. */
-export const origemCampanhaSchema = z.object({
-  tipo: z.literal("campanha"),
-  campanha_id: campanhaIdSchema,
+export const sourceCampaignSchema = z.object({
+  type: z.literal("campanha"),
+  campaign_id: campaignIdSchema,
 });
-export type OrigemCampanha = z.infer<typeof origemCampanhaSchema>;
+export type SourceCampaign = z.infer<typeof sourceCampaignSchema>;
 
 /** Origem disparo rápido: producer 2 (web), msg crua, passagem-livre. */
-export const origemDisparoRapidoSchema = z.object({
-  tipo: z.literal("disparo_rapido"),
-  disparo_id: disparoIdSchema,
+export const sourceQuickBlastSchema = z.object({
+  type: z.literal("disparo_rapido"),
+  blast_id: blastIdSchema,
 });
-export type OrigemDisparoRapido = z.infer<typeof origemDisparoRapidoSchema>;
+export type SourceQuickBlast = z.infer<typeof sourceQuickBlastSchema>;
 
 /** União discriminada por `tipo`. */
-export const origemSchema = z.discriminatedUnion("tipo", [
-  origemCampanhaSchema,
-  origemDisparoRapidoSchema,
+export const sourceSchema = z.discriminatedUnion("tipo", [
+  sourceCampaignSchema,
+  sourceQuickBlastSchema,
 ]);
-export type Origem = z.infer<typeof origemSchema>;
+export type Source = z.infer<typeof sourceSchema>;

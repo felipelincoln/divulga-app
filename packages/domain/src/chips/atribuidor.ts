@@ -19,123 +19,123 @@
 //  5. FALLBACK: 2º melhor candidato elegível (preferência de runtime).
 
 import type { PrismaClient } from "@divulga/db";
-import { withConta } from "@divulga/db";
-import type { ChipId, GrupoId } from "@divulga/queue";
+import { withAccount } from "@divulga/db";
+import type { ChipId, GroupId } from "@divulga/queue";
 
-export interface AtribuidorDeps {
+export interface AssignerDeps {
   db: PrismaClient;
   /** Sessões operáveis AGORA (chips com socket aberto). Default: todos ativos. */
-  sessaoOperavel?: (chipId: ChipId) => boolean;
+  sessionOperable?: (chipId: ChipId) => boolean;
 }
 
-export interface AtribuicaoGrupoResultado {
-  grupoId: GrupoId;
-  preferido: ChipId | null;
+export interface GroupAssignmentResult {
+  groupId: GroupId;
+  preferred: ChipId | null;
   fallback: ChipId | null;
 }
 
-interface GrupoElegivel {
-  grupoId: string;
+interface EligibleGroup {
+  groupId: string;
   volume: number;
-  atualPreferido: string | null;
-  candidatos: string[]; // chip ids elegíveis
+  currentPreferred: string | null;
+  candidates: string[]; // chip ids elegíveis
 }
 
-export class Atribuidor {
+export class Assigner {
   private readonly db: PrismaClient;
-  private readonly sessaoOperavel: (chipId: ChipId) => boolean;
+  private readonly sessionOperable: (chipId: ChipId) => boolean;
 
-  constructor(deps: AtribuidorDeps) {
+  constructor(deps: AssignerDeps) {
     this.db = deps.db;
-    this.sessaoOperavel = deps.sessaoOperavel ?? (() => true);
+    this.sessionOperable = deps.sessionOperable ?? (() => true);
   }
 
   /**
    * Recalcula a atribuição da conta e PERSISTE (atribuicao_grupo + espelho em
    * grupo.chip_preferido_id). Devolve o plano resultante.
    */
-  async recalcular(contaId: string): Promise<AtribuicaoGrupoResultado[]> {
-    const grupos = await this.carregarElegiveis(contaId);
+  async recalculate(accountId: string): Promise<GroupAssignmentResult[]> {
+    const groups = await this.loadEligible(accountId);
 
     // Plano = least-loaded incremental.
-    const plano = planejar(grupos);
+    const plan = plan(groups);
 
     // Persiste atribuicao_grupo + espelho.
-    await withConta(
-      contaId,
+    await withAccount(
+      accountId,
       async (tx) => {
-        for (const r of plano) {
-          await tx.atribuicaoGrupo.upsert({
-            where: { grupoId: r.grupoId },
+        for (const r of plan) {
+          await tx.groupAssignment.upsert({
+            where: { groupId: r.groupId },
             update: {
-              chipPreferidoId: r.preferido,
-              chipFallbackId: r.fallback,
-              recalculadoEm: new Date(),
+              preferredChipId: r.preferred,
+              fallbackChipId: r.fallback,
+              recalculatedAt: new Date(),
             },
             create: {
-              grupoId: r.grupoId,
-              chipPreferidoId: r.preferido,
-              chipFallbackId: r.fallback,
+              groupId: r.groupId,
+              preferredChipId: r.preferred,
+              fallbackChipId: r.fallback,
             },
           });
-          await tx.grupo.update({
-            where: { id: r.grupoId },
-            data: { chipPreferidoId: r.preferido },
+          await tx.group.update({
+            where: { id: r.groupId },
+            data: { preferredChipId: r.preferred },
           });
         }
       },
       this.db,
     );
 
-    return plano.map((r) => ({
-      grupoId: r.grupoId as GrupoId,
-      preferido: (r.preferido as ChipId) ?? null,
+    return plan.map((r) => ({
+      groupId: r.groupId as GroupId,
+      preferred: (r.preferred as ChipId) ?? null,
       fallback: (r.fallback as ChipId) ?? null,
     }));
   }
 
   /** Raias que um chip pode servir AGORA (é o preferido + é candidato elegível). */
-  async raiasDoChip(contaId: string, chipId: ChipId): Promise<GrupoId[]> {
-    const rows = await withConta(
-      contaId,
+  async chipLanes(accountId: string, chipId: ChipId): Promise<GroupId[]> {
+    const rows = await withAccount(
+      accountId,
       (tx) =>
-        tx.grupo.findMany({
-          where: { contaId, chipPreferidoId: chipId, estado: "ativo" },
+        tx.group.findMany({
+          where: { accountId, preferredChipId: chipId, state: "ativo" },
           select: { id: true },
         }),
       this.db,
     );
-    return rows.map((r) => r.id as GrupoId);
+    return rows.map((r) => r.id as GroupId);
   }
 
-  private async carregarElegiveis(contaId: string): Promise<GrupoElegivel[]> {
-    return withConta(
-      contaId,
+  private async loadEligible(accountId: string): Promise<EligibleGroup[]> {
+    return withAccount(
+      accountId,
       async (tx) => {
-        const grupos = await tx.grupo.findMany({
-          where: { contaId, estado: "ativo", habilitado: true },
+        const groups = await tx.group.findMany({
+          where: { accountId, state: "ativo", enabled: true },
           select: {
             id: true,
-            volumeMedioDia: true,
-            chipPreferidoId: true,
-            chipGrupos: {
+            avgDailyVolume: true,
+            preferredChipId: true,
+            chipGroups: {
               where: {
-                participa: true,
-                podeEnviar: true,
-                chip: { estado: "ativo" },
+                participates: true,
+                canSend: true,
+                chip: { state: "ativo" },
               },
               select: { chipId: true },
             },
           },
         });
 
-        return grupos.map((g) => ({
-          grupoId: g.id,
-          volume: Number(g.volumeMedioDia),
-          atualPreferido: g.chipPreferidoId,
-          candidatos: g.chipGrupos
+        return groups.map((g) => ({
+          groupId: g.id,
+          volume: Number(g.avgDailyVolume),
+          currentPreferred: g.preferredChipId,
+          candidates: g.chipGroups
             .map((cg) => cg.chipId)
-            .filter((c) => this.sessaoOperavel(c as ChipId)),
+            .filter((c) => this.sessionOperable(c as ChipId)),
         }));
       },
       this.db,
@@ -148,50 +148,50 @@ export class Atribuidor {
  * preferido (least-loaded, estável) + escolhe um fallback. Carga = soma do
  * volume dos grupos já atribuídos àquele chip.
  */
-export function planejar(grupos: GrupoElegivel[]): Array<{
-  grupoId: string;
-  preferido: string | null;
+export function plan(groups: EligibleGroup[]): Array<{
+  groupId: string;
+  preferred: string | null;
   fallback: string | null;
 }> {
-  const carga = new Map<string, number>();
-  const resultado: Array<{ grupoId: string; preferido: string | null; fallback: string | null }> = [];
+  const load = new Map<string, number>();
+  const result: Array<{ groupId: string; preferred: string | null; fallback: string | null }> = [];
 
   // 1. FORÇADOS primeiro (1 único candidato) — fixam a carga base.
-  const forcados = grupos.filter((g) => g.candidatos.length === 1);
-  const resto = grupos.filter((g) => g.candidatos.length !== 1);
+  const forced = groups.filter((g) => g.candidates.length === 1);
+  const rest = groups.filter((g) => g.candidates.length !== 1);
 
-  for (const g of forcados) {
-    const chip = g.candidatos[0]!;
-    carga.set(chip, (carga.get(chip) ?? 0) + g.volume);
-    resultado.push({
-      grupoId: g.grupoId,
-      preferido: chip,
+  for (const g of forced) {
+    const chip = g.candidates[0]!;
+    load.set(chip, (load.get(chip) ?? 0) + g.volume);
+    result.push({
+      groupId: g.groupId,
+      preferred: chip,
       fallback: null, // único candidato → sem fallback
     });
   }
 
   // 2. RESTO least-loaded, processando grupos de MAIOR volume primeiro (bin-packing
   //    guloso estável). Empate de carga → mantém a atribuição atual (estabilidade).
-  const restoOrdenado = [...resto].sort((a, b) => b.volume - a.volume);
-  for (const g of restoOrdenado) {
-    if (g.candidatos.length === 0) {
-      resultado.push({ grupoId: g.grupoId, preferido: null, fallback: null });
+  const sortedRest = [...rest].sort((a, b) => b.volume - a.volume);
+  for (const g of sortedRest) {
+    if (g.candidates.length === 0) {
+      result.push({ groupId: g.groupId, preferred: null, fallback: null });
       continue;
     }
     // Escolhe o candidato de menor carga; empate → o atual, senão o 1º.
-    const ordenados = [...g.candidatos].sort((c1, c2) => {
-      const d = (carga.get(c1) ?? 0) - (carga.get(c2) ?? 0);
+    const sorted = [...g.candidates].sort((c1, c2) => {
+      const d = (load.get(c1) ?? 0) - (load.get(c2) ?? 0);
       if (d !== 0) return d;
       // estabilidade: o atual preferido ganha o desempate.
-      if (c1 === g.atualPreferido) return -1;
-      if (c2 === g.atualPreferido) return 1;
+      if (c1 === g.currentPreferred) return -1;
+      if (c2 === g.currentPreferred) return 1;
       return c1 < c2 ? -1 : 1;
     });
-    const preferido = ordenados[0]!;
-    const fallback = ordenados[1] ?? null;
-    carga.set(preferido, (carga.get(preferido) ?? 0) + g.volume);
-    resultado.push({ grupoId: g.grupoId, preferido, fallback });
+    const preferred = sorted[0]!;
+    const fallback = sorted[1] ?? null;
+    load.set(preferred, (load.get(preferred) ?? 0) + g.volume);
+    result.push({ groupId: g.groupId, preferred, fallback });
   }
 
-  return resultado;
+  return result;
 }

@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 // divulga — SCHEMA PRISMA (Postgres)
 //
-// Fonte de verdade: planejamento/01-data-model.md (+ 06-ciclo-vida.md) e os 12
+// Source de verdade: planejamento/01-data-model.md (+ 06-ciclo-vida.md) e os 12
 // docs de comportamento em ~/Repos/divulga. Vocabulário de enums alinhado com
 // @divulga/contracts (enums.ts: PEDIDO_ESTADO, PEDIDO_SUB_ESTADO, FASE_DESPACHO,
 // ESTADO_SESSAO, ORIGEM_TIPO).
@@ -9,11 +9,11 @@
 // Convenções (01-data-model §header):
 //  - PK `id` uuid (gerada na aplicação como uuid v7; default mantido como uuid
 //    do Postgres p/ tabelas onde a app não pré-gera).
-//  - `conta_id` (NOT NULL) em TODA tabela de domínio — eixo multi-tenant (RLS).
-//  - `criado_em`/`atualizado_em` (timestamptz) em todas as tabelas de domínio.
+//  - `account_id` (NOT NULL) em TODA tabela de domínio — eixo multi-tenant (RLS).
+//  - `created_at`/`updated_at` (timestamptz) em todas as tabelas de domínio.
 //  - Estados via enum Postgres.
-//  - Ciclo de vida transversal (06-ciclo-vida §1): toda entidade-config carrega
-//    estado {ativo, desabilitado, arquivado} + desabilitado_em + arquivado_em.
+//  - Ciclo de vida transversal (06-ciclo-vida §1): toda entity-config carrega
+//    state {active, disabled, archived} + desabilitado_em + arquivado_em.
 //    NUNCA hard-delete: exclusão = arquivamento + tombstone lógico.
 //
 // DECISAO: o data-model usa uuid v7 gerado na app; aqui declaro `@default(uuid(7))`
@@ -34,275 +34,275 @@ datasource db {
 // ENUMS
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Ciclo de vida transversal comum a TODA entidade-config (06-ciclo-vida §1).
-enum EstadoCiclo {
-  ativo
-  desabilitado
-  arquivado
+/// Ciclo de vida transversal comum a TODA entity-config (06-ciclo-vida §1).
+enum LifecycleState {
+  active
+  disabled
+  archived
 }
 
-/// Status da conta (tenant).
-enum ContaStatus {
-  ativa
-  suspensa
+/// Status da account (tenant).
+enum AccountStatus {
+  active
+  suspended
 }
 
-/// Sessão do chip (derivada de onQr/onOpen/onLoggedOut + estacionado).
+/// Sessão do chip (derivada de onQr/onOpen/onLoggedOut + parked).
 /// Alinhado a contracts ESTADO_SESSAO.
-enum EstadoSessao {
-  desconectado
-  qr_pendente
-  aberto
-  deslogado
-  estacionado
+enum SessionState {
+  disconnected
+  qr_pending
+  open
+  logged_out
+  parked
 }
 
 /// Rampa de aquecimento do chip.
-enum EstadoRampa {
-  aquecendo
-  aquecido
+enum RampState {
+  warming
+  warmed
 }
 
-/// Ciclo de MEMBERSHIP do grupo (dirigido pelo discovery/transporte — ortogonal
-/// ao ciclo de curadoria/operação que vive em `estado: EstadoCiclo`). 06-ciclo §2.2.
-enum GrupoMembership {
-  descoberto
-  ativo
-  saiu
-  cheio
-  curado
-  inelegivel
+/// Ciclo de MEMBERSHIP do grupo (dirigido pelo discovery/transport — ortogonal
+/// ao ciclo de curadoria/operação que vive em `state: LifecycleState`). 06-ciclo §2.2.
+enum GroupMembership {
+  discovered
+  active
+  left
+  full
+  curated
+  ineligible
 }
 
-/// Fonte de produção da campanha (campanha.md).
-enum CampanhaFonte {
-  grupo_entrada
-  colagem
+/// Source de produção da campaign (campaign.md).
+enum CampaignSource {
+  entry_group
+  paste
 }
 
-/// Preview: tratamento de imagem (montagem-do-post).
-enum PreviewImagem {
+/// Preview: tratamento de image (montagem-do-post).
+enum PreviewImage {
   original
-  paisagem
+  landscape
 }
 
 /// Modo de montagem do post.
-enum PreviewModo {
+enum PreviewMode {
   card
-  midia
+  media
 }
 
-/// Status operacional da campanha. pausada = manual OU por falha de chaves.
-/// (estado de vida {ativo,desabilitado,arquivado} fica em `estado`; este é o
-/// status de produção da campanha em si — campanha.md §status).
-enum CampanhaStatus {
-  rascunho
-  ativa
-  pausada
-  arquivada
+/// Status operacional da campaign. paused = manual OU por falha de chaves.
+/// (state de vida {active,disabled,archived} fica em `state`; este é o
+/// status de produção da campaign em si — campaign.md §status).
+enum CampaignStatus {
+  draft
+  active
+  paused
+  archived
 }
 
-/// Status de divulgação por link de entrada (campanha_link_status).
+/// Status de divulgação por link de entrada (campaign_link_status).
 enum LinkStatus {
-  recebido
-  nao_disparou
-  concluido
-  parcial
-  em_andamento
+  received
+  not_blasted
+  completed
+  partial
+  in_progress
 }
 
 /// Reação aplicada no grupo de entrada (monotônica ⌛→final).
-enum ReacaoAplicada {
-  ampulheta // ⌛ recebido / em andamento
+enum ReactionApplied {
+  hourglass // ⌛ received / em andamento
   check // ✅ concluído
-  warn // ⚠️ parcial
+  warn // ⚠️ partial
   x // ❌ não disparou
 }
 
 /// Desfecho de resolução de link (resolucao_cache).
-enum ResolucaoDesfecho {
-  resolvido
-  invalido_definitivo
-  falha_transitoria
+enum ResolutionOutcome {
+  resolved
+  invalid_definitive
+  transient_failure
 }
 
-/// Ciclo de vida das chaves Shopee da conta (integracao-shopee).
-enum ChaveShopeeEstado {
-  ativa
-  invalida
-  revogada
-  sem_acesso
+/// Ciclo de vida das chaves Shopee da account (integracao-shopee).
+enum ShopeeKeyState {
+  active
+  invalid
+  revoked
+  no_access
 }
 
-/// Tipo de cupom (montagem-do-post).
-enum CupomTipo {
-  fixo_reais
-  percentual
+/// Type de cupom (montagem-do-post).
+enum CouponType {
+  fixed_reais
+  percentage
 }
 
-/// Status ativo/inativo do cupom (independente do ciclo de vida).
-enum CupomStatus {
-  ativo
-  inativo
+/// Status active/inactive do cupom (independente do ciclo de vida).
+enum CouponStatus {
+  active
+  inactive
 }
 
-/// Origem do pedido — metadado OPACO (contracts ORIGEM_TIPO).
-enum Origem {
-  campanha
-  disparo_rapido
+/// Source do job — metadado OPACO (contracts ORIGEM_TIPO).
+enum Source {
+  campaign
+  quick_blast
 }
 
-/// Estado do pedido na fila (contracts PEDIDO_ESTADO). `pendente` = cancelável.
-enum PedidoEstado {
-  pendente
-  cancelado
-  entregue
-  nao_entregue
+/// Estado do job na queue (contracts PEDIDO_ESTADO). `pending` = cancelável.
+enum JobState {
+  pending
+  cancelled
+  delivered
+  not_delivered
 }
 
-/// Sub-estado operacional dentro de `pendente` (contracts PEDIDO_SUB_ESTADO).
-enum PedidoSubEstado {
-  aguardando_janela
-  aguardando_cobertura
-  elegivel
-  em_lease
+/// Sub-state operacional dentro de `pending` (contracts PEDIDO_SUB_ESTADO).
+enum JobSubState {
+  awaiting_window
+  awaiting_coverage
+  eligible
+  on_lease
 }
 
-/// Status agregado do disparo rápido (disparo-rapido.md).
-enum DisparoStatus {
-  enviando
-  concluido
-  parcial
-  falhou
+/// Status agregado do blast rápido (blast-quick.md).
+enum BlastStatus {
+  sending
+  completed
+  partial
+  failed
 }
 
-/// Estado da reserva de cooldown (campanha.md / 01-data-model §9).
-enum ReservaCooldownEstado {
-  tentativa
-  definitiva
-  liberada
+/// Estado da reserva de cooldown (campaign.md / 01-data-model §9).
+enum CooldownReservationState {
+  attempt
+  definitive
+  released
 }
 
-/// Tipo de clique no redirector (integracao-shopee / metricas).
-enum CliqueTipo {
-  produto
-  captacao
+/// Type de click no redirector (integracao-shopee / metricas).
+enum ClickType {
+  product
+  acquisition
 }
 
 /// Estado da comissão (metricas).
-enum ComissaoEstado {
-  ao_vivo
-  validada
-  cancelada
+enum CommissionState {
+  live
+  validated
+  cancelled
 }
 
-/// Cobertura do recibo de leitura (recibo sob socket instável = baixa).
-enum ReciboCobertura {
+/// Cobertura do recibo de leitura (recibo sob socket instável = low).
+enum ReceiptCoverage {
   normal
-  baixa
+  low
 }
 
 /// Critério do roteador de convite (roteador-de-convite).
-enum ConviteCriterio {
-  menos_cheio
+enum InviteCriterion {
+  least_full
 }
 
 /// Severidade de notificação.
-enum NotificacaoSeveridade {
+enum NotificationSeverity {
   info
-  aviso
-  erro
+  warning
+  error
 }
 
 /// Tipos de notificação in-app (consolida os "avisa o usuário" — 01-data §14).
-enum NotificacaoTipo {
-  grupo_descoberto
-  chip_caiu
-  chip_deslogado
-  chip_estacionado
-  chaves_shopee_falharam
-  despacho_incerto
-  reverter_parcial
-  resolucao_indisponivel
-  quota_proxima
-  grupo_sem_chip_admin
-  template_removido
-  grupo_excluido_pendentes
+enum NotificationType {
+  group_discovered
+  chip_dropped
+  chip_logged_out
+  chip_parked
+  shopee_keys_failed
+  dispatch_uncertain
+  revert_partial
+  resolution_unavailable
+  quota_near
+  group_without_admin_chip
+  template_removed
+  group_deleted_pending
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 0. CONTA (tenant) — raiz
 // ════════════════════════════════════════════════════════════════════════════
 
-model Conta {
+model Account {
   id   String @id @default(uuid(7))
-  nome String
+  name String
 
   /// IANA (ex. "America/Sao_Paulo") — reset diário e janelas.
-  fuso String @default("America/Sao_Paulo")
+  timezone String @default("America/Sao_Paulo")
 
-  /// Salt secreto POR CONTA p/ pseudonimizar identidades de membros (HMAC do LID
+  /// Salt secreto POR CONTA p/ pseudonimizar identidades de members (HMAC do LID
   /// → user_hash). Nunca exposto; só serve p/ dedup de métricas (join/left/read)
   /// sem guardar o identificador cru. LGPD. Gerado 1× por randomBytes.
-  metricaSalt String @default("") @map("metrica_salt")
+  metricSalt String @default("") @map("metric_salt")
 
-  /// Config por conta (override por campanha/produto). interval do Postgres.
-  /// DECISAO: representado como ms (Int) p/ portabilidade do Prisma (sem tipo
+  /// Config por account (override por campaign/product). interval do Postgres.
+  /// DECISAO: representado como ms (Int) p/ portabilidade do Prisma (sem type
   /// `interval` nativo); a app converte. Default 12h.
-  cooldownDuracaoMs Int @default(43200000) @map("cooldown_duracao_ms")
+  cooldownDurationMs Int @default(43200000) @map("cooldown_duracao_ms")
 
-  /// Janela ativa dos chips no dia (base do piso de cadência). jsonb {hora_ini,hora_fim}.
-  janelaAtivaChips Json @default("{\"hora_ini\": 0, \"hora_fim\": 24}") @map("janela_ativa_chips")
+  /// Window active dos chips no day (base do floor de cadência). jsonb {hour_start,hour_end}.
+  chipsActiveWindow Json @default("{\"hour_start\": 0, \"hour_end\": 24}") @map("active_chips_window")
 
-  /// Grupo de entrada escutado pela ingestão (pode haver mais de um → ver nota).
-  grupoEntradaJid String? @map("grupo_entrada_jid")
+  /// Group de entrada escutado pela ingestão (pode haver mais de um → ver nota).
+  entryGroupJid String? @map("entry_group_jid")
 
-  status ContaStatus @default(ativa)
+  status AccountStatus @default(active)
 
-  /// Limites operacionais da chave central (cota/dia, teto por conta).
+  /// Limites operacionais da chave central (cota/day, teto por account).
   cotaDiaria Int? @map("cota_diaria")
-  tetoConta  Int? @map("teto_conta")
+  accountCap Int? @map("teto_conta")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relações
-  chips                Chip[]
-  grupos               Grupo[]
-  chipGrupos           ChipGrupo[]
-  campanhas            Campanha[]
-  campanhaLinkStatuses CampanhaLinkStatus[]
-  resolucaoCaches      ResolucaoCache[]
-  chaveShopee          ChaveShopeeConta[]
-  subidMapas           SubidMapa[]
-  subidCampanhaMapas   SubidCampanhaMapa[]
-  linkAfiliadoCaches   LinkAfiliadoCache[]
-  templates            Template[]
-  variaveis            Variavel[]
-  cupons               Cupom[]
-  pedidos              Pedido[]
-  rateKeyLiberacoes    RateKeyLiberacao[]
-  outboxItens          Outbox[]
-  disparos            Disparo[]
-  reservasCooldown     ReservaCooldown[]
-  despachos            Despacho[]
-  saldosDiarios        SaldoDiario[]
-  leasesRaia           LeaseRaia[]
-  redirectWrappers     RedirectWrapper[]
-  cliqueEventos        CliqueEvento[]
-  comissoes            Comissao[]
-  comissoesForaPlataforma ComissaoForaPlataforma[]
-  recibosLeitura       ReciboLeitura[]
-  conviteLinks         ConviteLink[]
-  conviteCliqueEventos ConviteCliqueEvento[]
-  notificacoes         Notificacao[]
-  acoesForcar          AcaoForcar[]
-  lotesReverter        LoteReverter[]
-  ingestaoDedups       IngestaoDedup[]
-  pedidoTombstones     PedidoTombstone[]
-  chipOutboundDuraveis ChipOutboundDurable[]
+  chips                  Chip[]
+  groups                 Group[]
+  chipGroups             ChipGroup[]
+  campaigns              Campaign[]
+  campaignLinkStatuses   CampaignLinkStatus[]
+  resolutionCaches       ResolutionCache[]
+  shopeeKey              AccountShopeeKey[]
+  subidMaps              SubidMap[]
+  subidCampaignMaps      SubidCampaignMap[]
+  affiliateLinkCaches    AffiliateLinkCache[]
+  templates              Template[]
+  variables              Variable[]
+  coupons                Coupon[]
+  jobs                   Job[]
+  rateKeyReleases        RateKeyRelease[]
+  outboxItems            Outbox[]
+  blasts                 Blast[]
+  cooldownReservations   CooldownReservation[]
+  dispatches             Dispatch[]
+  dailyBalances          DailyBalance[]
+  laneLeases             LaneLease[]
+  redirectWrappers       RedirectWrapper[]
+  clickEvents            ClickEvent[]
+  commissions            Commission[]
+  offPlatformCommissions OffPlatformCommission[]
+  readReceipts           ReadReceipt[]
+  inviteLinks            InviteLink[]
+  inviteClickEvents      InviteClickEvent[]
+  notifications          Notification[]
+  forceActions           ForceAction[]
+  revertBatches          RevertBatch[]
+  ingestionDedups        IngestionDedup[]
+  jobTombstones          JobTombstone[]
+  chipDurableOutbounds   ChipOutboundDurable[]
 
-  @@map("conta")
+  @@map("account")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -310,44 +310,44 @@ model Conta {
 // ════════════════════════════════════════════════════════════════════════════
 
 model Chip {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  label    String
-  telefone String? // preenchido no onOpen(phone); null antes de parear
+  label String
+  phone String? // preenchido no onOpen(phone); null antes de parear
 
-  /// CRUD lifecycle: estado de vida {ativo,desabilitado,arquivado}.
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  /// CRUD lifecycle: state de vida {active,disabled,archived}.
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  limiteDiario Int @default(200) @map("limite_diario")
-  jitterMinMs  Int @default(1000) @map("jitter_min_ms")
-  jitterMaxMs  Int @default(5000) @map("jitter_max_ms")
+  dailyLimit  Int @default(200) @map("daily_limit")
+  jitterMinMs Int @default(1000) @map("jitter_min_ms")
+  jitterMaxMs Int @default(5000) @map("jitter_max_ms")
 
-  aquecimentoLigado Boolean      @default(false) @map("aquecimento_ligado")
-  estadoRampa       EstadoRampa  @default(aquecido) @map("estado_rampa")
-  rampaInicio       DateTime?    @map("rampa_inicio")
-  limiteEfetivoHoje Int          @default(200) @map("limite_efetivo_hoje")
+  warmupOn            Boolean   @default(false) @map("warmup_on")
+  rampState           RampState @default(warmed) @map("ramp_state")
+  rampStart           DateTime? @map("ramp_start")
+  effectiveLimitToday Int       @default(200) @map("effective_limit_today")
 
-  estadoSessao EstadoSessao @default(desconectado) @map("estado_sessao")
+  sessionState SessionState @default(disconnected) @map("session_state")
   proxyRef     String?      @map("proxy_ref")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relações
   auth             ChipAuth?
-  outboundDuraveis ChipOutboundDurable[]
-  chipGrupos       ChipGrupo[]
-  gruposPreferidos Grupo[]               @relation("GrupoChipPreferido")
-  despachos        Despacho[]
-  saldosDiarios    SaldoDiario[]
-  leasesRaia       LeaseRaia[]
+  durableOutbounds ChipOutboundDurable[]
+  chipGroups       ChipGroup[]
+  gruposPreferidos Group[]               @relation("GrupoChipPreferido")
+  dispatches       Dispatch[]
+  dailyBalances    DailyBalance[]
+  laneLeases       LaneLease[]
 
-  @@index([contaId, estado])
-  @@index([contaId, estadoSessao])
+  @@index([accountId, state])
+  @@index([accountId, sessionState])
   @@map("chip")
 }
 
@@ -356,29 +356,29 @@ model ChipAuth {
   chipId String @id @map("chip_id")
   chip   Chip   @relation(fields: [chipId], references: [id], onDelete: Cascade)
 
-  blobCifrado Bytes  @map("blob_cifrado")
-  keyId       String @map("key_id") // rotação sem perder secret antigo
-  iv          Bytes
-  tag         Bytes
+  encryptedBlob Bytes  @map("encrypted_blob")
+  keyId         String @map("key_id") // rotação sem perder secret antigo
+  iv            Bytes
+  tag           Bytes
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("chip_auth")
 }
 
 /// Echo-guard durável — `sent` por messageId. Gateia inbound fromMe.
 model ChipOutboundDurable {
-  chipId    String @map("chip_id")
-  chip      Chip   @relation(fields: [chipId], references: [id], onDelete: Cascade)
-  contaId   String @map("conta_id")
-  conta     Conta  @relation(fields: [contaId], references: [id])
-  messageId String @map("message_id")
+  chipId    String  @map("chip_id")
+  chip      Chip    @relation(fields: [chipId], references: [id], onDelete: Cascade)
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  messageId String  @map("message_id")
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@id([chipId, messageId])
-  @@index([contaId, messageId])
+  @@index([accountId, messageId])
   @@map("chip_outbound_durable")
 }
 
@@ -386,281 +386,281 @@ model ChipOutboundDurable {
 // 2. GRUPO
 // ════════════════════════════════════════════════════════════════════════════
 
-model Grupo {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model Group {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  jid     String // @g.us — UNIQUE (conta_id, jid)
+  jid     String // @g.us — UNIQUE (account_id, jid)
   subject String // snapshot do discovery
 
   /// Ciclo de MEMBERSHIP (dirigido pelo discovery).
-  membership GrupoMembership @default(descoberto)
+  membership GroupMembership @default(discovered)
 
   /// Ciclo de CURADORIA/operação (dirigido pelo usuário). 06-ciclo §2.2.
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  membrosCount      Int?      @map("membros_count")
-  membrosCountLidoEm DateTime? @map("membros_count_lido_em")
+  membersCount       Int?      @map("members_count")
+  membersCountReadAt DateTime? @map("members_count_read_at")
 
-  chipPreferidoId String? @map("chip_preferido_id")
-  chipPreferido   Chip?   @relation("GrupoChipPreferido", fields: [chipPreferidoId], references: [id])
+  preferredChipId String? @map("preferred_chip_id")
+  preferredChip   Chip?   @relation("GrupoChipPreferido", fields: [preferredChipId], references: [id])
 
-  volumeMedioDia Decimal @default(0) @map("volume_medio_dia") @db.Decimal(12, 2)
+  avgDailyVolume Decimal @default(0) @map("avg_daily_volume") @db.Decimal(12, 2)
 
-  habilitado Boolean @default(true)
+  enabled Boolean @default(true)
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relações
-  chipGrupos        ChipGrupo[]
-  atribuicao        AtribuicaoGrupo?
-  campanhaGrupos    CampanhaGrupo[]
-  // DECISAO: CampanhaLinkStatus NÃO tem grupo_id — é o status do LINK (mensagem
-  // do grupo de entrada) que agrega o fan-out por todos os grupos. Sem aresta a Grupo.
-  subidMapas        SubidMapa[]
-  linkAfiliadoCaches LinkAfiliadoCache[]
-  pedidos           Pedido[]
-  disparoGrupos     DisparoGrupo[]
-  reservasCooldown  ReservaCooldown[]
-  leaseRaia         LeaseRaia?
-  redirectWrappers  RedirectWrapper[]
-  cliqueEventos     CliqueEvento[]
-  conviteLinkGrupos ConviteLinkGrupo[]
-  inviteCache       GrupoInviteCache?
-  acoesForcar       AcaoForcar[]
+  chipGroups           ChipGroup[]
+  assignment           GroupAssignment?
+  campaignGroups       CampaignGroup[]
+  // DECISAO: CampaignLinkStatus NÃO tem group_id — é o status do LINK (message
+  // do grupo de entrada) que agrega o fan-out por todos os groups. Sem aresta a Group.
+  subidMaps            SubidMap[]
+  affiliateLinkCaches  AffiliateLinkCache[]
+  jobs                 Job[]
+  blastGroups          BlastGroup[]
+  cooldownReservations CooldownReservation[]
+  laneLease            LaneLease?
+  redirectWrappers     RedirectWrapper[]
+  clickEvents          ClickEvent[]
+  inviteLinkGroups     InviteLinkGroup[]
+  inviteCache          GroupInviteCache?
+  forceActions         ForceAction[]
 
-  @@unique([contaId, jid])
-  @@index([contaId, estado])
-  @@index([contaId, membership])
-  @@index([contaId, chipPreferidoId])
+  @@unique([accountId, jid])
+  @@index([accountId, state])
+  @@index([accountId, membership])
+  @@index([accountId, preferredChipId])
   @@map("grupo")
 }
 
 /// Curadoria N:N — "este chip pode enviar a este grupo".
-model ChipGrupo {
-  chipId  String @map("chip_id")
-  chip    Chip   @relation(fields: [chipId], references: [id], onDelete: Cascade)
-  grupoId String @map("grupo_id")
-  grupo   Grupo  @relation(fields: [grupoId], references: [id], onDelete: Cascade)
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model ChipGroup {
+  chipId    String  @map("chip_id")
+  chip      Chip    @relation(fields: [chipId], references: [id], onDelete: Cascade)
+  groupId   String  @map("group_id")
+  grupo     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  podeEnviar       Boolean @default(true) @map("pode_enviar")
+  canSend          Boolean @default(true) @map("can_send")
   isAdmin          Boolean @default(false) @map("is_admin")
-  participa        Boolean @default(false) // snapshot de membership
+  participates     Boolean @default(false) // snapshot de membership
   falhasMembership Int     @default(0) @map("falhas_membership")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@id([chipId, grupoId])
-  @@index([contaId])
-  @@index([grupoId])
-  @@map("chip_grupo")
+  @@id([chipId, groupId])
+  @@index([accountId])
+  @@index([groupId])
+  @@map("chip_group")
 }
 
 /// Estado de atribuição (preferência + fallback), recalculado com debounce.
 /// DECISAO: tabela própria (1:1 com grupo) p/ carregar recalculado_em e fallback.
-model AtribuicaoGrupo {
-  grupoId String @id @map("grupo_id")
-  grupo   Grupo  @relation(fields: [grupoId], references: [id], onDelete: Cascade)
+model GroupAssignment {
+  groupId String @id @map("group_id")
+  grupo   Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
-  chipPreferidoId String? @map("chip_preferido_id")
-  chipFallbackId  String? @map("chip_fallback_id")
-  recalculadoEm   DateTime @default(now()) @map("recalculado_em")
+  preferredChipId String?  @map("preferred_chip_id")
+  fallbackChipId  String?  @map("fallback_chip_id")
+  recalculatedAt  DateTime @default(now()) @map("recalculado_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@map("atribuicao_grupo")
+  @@map("group_assignment")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 3. CAMPANHA
 // ════════════════════════════════════════════════════════════════════════════
 
-model Campanha {
-  id      String @id @default(uuid(7)) // = batch_id quando origem=campanha
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model Campaign {
+  id        String  @id @default(uuid(7)) // = batch_id when source=campaign
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  nome String
+  name String
 
   templateId String?   @map("template_id")
   template   Template? @relation(fields: [templateId], references: [id])
 
-  cupomId    String? @map("cupom_id")
-  cupom      Cupom?  @relation(fields: [cupomId], references: [id])
-  cupomSnapshot Json? @map("cupom_snapshot") // cupom ad-hoc inline
+  couponId      String? @map("cupom_id")
+  cupom         Coupon? @relation(fields: [couponId], references: [id])
+  cupomSnapshot Json?   @map("cupom_snapshot") // cupom ad-hoc inline
 
-  fonte        CampanhaFonte @default(grupo_entrada)
-  fonteConfig  Json?         @map("fonte_config")
+  source       CampaignSource @default(entry_group)
+  sourceConfig Json?          @map("source_config")
 
-  converterAfiliado       Boolean @default(false) @map("converter_afiliado")
-  cooldownDuracaoOverrideMs Int?  @map("cooldown_duracao_override_ms")
+  convertAffiliate           Boolean @default(false) @map("converter_afiliado")
+  cooldownDurationOverrideMs Int?    @map("cooldown_duracao_override_ms")
 
-  /// Política de agendamento (viaja no pedido). jsonb {hora_ini,hora_fim}.
-  janela        Json?  @map("janela")
-  diasSemana    Int[]  @map("dias_semana")
-  intervaloMs   Int?   @map("intervalo_ms")
+  /// Política de agendamento (viaja no job). jsonb {hour_start,hour_end}.
+  window     Json? @map("window")
+  daysOfWeek Int[] @map("week_days")
+  intervalMs Int?  @map("intervalo_ms")
 
   // Preview config — defaults: on/on/original/#ffffff.
-  previewTitulo    Boolean       @default(true) @map("preview_titulo")
-  previewDescricao Boolean       @default(true) @map("preview_descricao")
-  previewImagem    PreviewImagem @default(original) @map("preview_imagem")
-  previewCorFundo  String        @default("#ffffff") @map("preview_cor_fundo")
-  previewModo      PreviewModo   @default(card) @map("preview_modo")
+  previewTitle           Boolean      @default(true) @map("preview_titulo")
+  previewDescription     Boolean      @default(true) @map("preview_descricao")
+  previewImage           PreviewImage @default(original) @map("preview_imagem")
+  previewBackgroundColor String       @default("#ffffff") @map("preview_cor_fundo")
+  previewMode            PreviewMode  @default(card) @map("preview_modo")
 
-  /// Status de produção (rascunho/ativa/pausada/arquivada).
-  status CampanhaStatus @default(rascunho)
+  /// Status de produção (draft/active/paused/archived).
+  status CampaignStatus @default(draft)
 
   /// Ciclo de vida transversal.
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relações
-  grupos               CampanhaGrupo[]
-  campanhaLinkStatuses CampanhaLinkStatus[]
-  linkAfiliadoCaches   LinkAfiliadoCache[]
-  subidCampanhaMapas   SubidCampanhaMapa[]
-  acoesForcar          AcaoForcar[]
+  groups               CampaignGroup[]
+  campaignLinkStatuses CampaignLinkStatus[]
+  affiliateLinkCaches  AffiliateLinkCache[]
+  subidCampaignMaps    SubidCampaignMap[]
+  forceActions         ForceAction[]
 
-  @@index([contaId, status])
-  @@index([contaId, estado])
-  @@map("campanha")
+  @@index([accountId, status])
+  @@index([accountId, state])
+  @@map("campaign")
 }
 
-/// N:N campanha ↔ grupos-alvo.
-model CampanhaGrupo {
-  campanhaId String   @map("campanha_id")
-  campanha   Campanha @relation(fields: [campanhaId], references: [id], onDelete: Cascade)
-  grupoId    String   @map("grupo_id")
-  grupo      Grupo    @relation(fields: [grupoId], references: [id], onDelete: Cascade)
+/// N:N campaign ↔ groups-alvo.
+model CampaignGroup {
+  campaignId String   @map("campaign_id")
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  groupId    String   @map("group_id")
+  grupo      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([campanhaId, grupoId])
-  @@index([grupoId])
+  @@id([campaignId, groupId])
+  @@index([groupId])
   @@map("campanha_grupo")
 }
 
 /// Status da divulgação por link de entrada (log + reação).
-model CampanhaLinkStatus {
+model CampaignLinkStatus {
   id         String   @id @default(uuid(7))
-  contaId    String   @map("conta_id")
-  conta      Conta    @relation(fields: [contaId], references: [id])
-  campanhaId String   @map("campanha_id")
-  campanha   Campanha @relation(fields: [campanhaId], references: [id])
+  accountId  String   @map("account_id")
+  account    Account  @relation(fields: [accountId], references: [id])
+  campaignId String   @map("campaign_id")
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
 
   messageId String @map("message_id") // do onInbound
   key       Json // p/ aplicar react
 
-  linkCru           String  @map("link_cru")
-  produtoCanonicoId String? @map("produto_canonico_id")
-  produtoCanonico   ProdutoCanonico? @relation(fields: [produtoCanonicoId], references: [id])
+  linkCru            String            @map("link_cru")
+  canonicalProductId String?           @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct? @relation(fields: [canonicalProductId], references: [id])
 
-  status LinkStatus @default(recebido)
-  motivo String?
+  status LinkStatus @default(received)
+  reason String?
 
-  gruposEsperados Int @default(0) @map("grupos_esperados")
-  gruposTerminais Int @default(0) @map("grupos_terminais")
-  /// Quantos grupos TERMINARAM entregue (≤ gruposTerminais). Separa "terminou" de
+  expectedGroups  Int @default(0) @map("expected_groups")
+  terminalGroups  Int @default(0) @map("terminal_groups")
+  /// Quantos groups TERMINARAM delivered (≤ terminalGroups). Separa "terminou" de
   /// "entregou" p/ decidir ✅/⚠️/❌ na agregação terminal.
-  gruposEntregues Int @default(0) @map("grupos_entregues")
+  gruposEntregues Int @default(0) @map("delivered_groups")
 
   /// Ciclo de cooldown do fan-out (= o `ciclo` das reservas geradas). Casa o
-  /// feedback terminal à linha por (campanha × produto × ciclo), sem estender o
-  /// envelope FeedbackTerminal. Null até o fan-out semear a contagem.
-  cicloCooldown BigInt? @map("ciclo_cooldown")
+  /// feedback terminal à linha por (campaign × product × ciclo), sem estender o
+  /// envelope TerminalFeedback. Null até o fan-out semear a contagem.
+  cicloCooldown BigInt? @map("cooldown_cycle")
 
-  reacaoAplicada ReacaoAplicada @default(ampulheta) @map("reacao_aplicada")
+  reactionApplied ReactionApplied @default(hourglass) @map("applied_reaction")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([contaId, campanhaId])
-  @@index([campanhaId, messageId])
-  // Lookup do handler terminal: resolve a linha por (campanha × produto × ciclo).
-  @@index([campanhaId, produtoCanonicoId, cicloCooldown])
-  @@map("campanha_link_status")
+  @@index([accountId, campaignId])
+  @@index([campaignId, messageId])
+  // Lookup do handler terminal: resolve a linha por (campaign × product × ciclo).
+  @@index([campaignId, canonicalProductId, cicloCooldown])
+  @@map("campaign_link_status")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 4. PRODUTO + RESOLUÇÃO + CACHE
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Cache compartilhado ENTRE contas — SEM conta_id (DECISAO: 01-data §4 explícito).
-model ProdutoCanonico {
+/// Cache compartilhado ENTRE accounts — SEM account_id (DECISAO: 01-data §4 explícito).
+model CanonicalProduct {
   id     String @id @default(uuid(7))
   shopId BigInt @map("shop_id")
   itemId BigInt @map("item_id")
 
-  nome         String?
-  precoMin     Decimal? @map("preco_min") @db.Decimal(12, 2)
-  imagemUrl    String?  @map("imagem_url")
-  comissaoRate Decimal? @map("comissao_rate") @db.Decimal(12, 4)
-  shopName     String?  @map("shop_name")
+  name           String?
+  priceMin       Decimal? @map("preco_min") @db.Decimal(12, 2)
+  imageUrl       String?  @map("imagem_url")
+  commissionRate Decimal? @map("comissao_rate") @db.Decimal(12, 4)
+  shopName       String?  @map("shop_name")
 
-  degradado   Boolean   @default(false)
-  resolvidoEm DateTime  @default(now()) @map("resolvido_em")
-  ttl         DateTime? // expiração do cache
+  degraded   Boolean   @default(false)
+  resolvedAt DateTime  @default(now()) @map("resolvido_em")
+  ttl        DateTime? // expiração do cache
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relações
-  thumbnail            ProdutoThumbnail?
-  resolucaoCaches      ResolucaoCache[]
-  linkAfiliadoCaches   LinkAfiliadoCache[]
-  campanhaLinkStatuses CampanhaLinkStatus[]
-  reservasCooldown     ReservaCooldown[]
-  acoesForcar          AcaoForcar[]
+  thumbnail            ProductThumbnail?
+  resolutionCaches     ResolutionCache[]
+  affiliateLinkCaches  AffiliateLinkCache[]
+  campaignLinkStatuses CampaignLinkStatus[]
+  cooldownReservations CooldownReservation[]
+  forceActions         ForceAction[]
 
   @@unique([shopId, itemId])
   @@map("produto_canonico")
 }
 
-/// Imagem segura normalizada (re-encode anti-SSRF) — cache 1× por produto.
-model ProdutoThumbnail {
-  produtoCanonicoId String          @id @map("produto_canonico_id")
-  produtoCanonico   ProdutoCanonico @relation(fields: [produtoCanonicoId], references: [id], onDelete: Cascade)
+/// Imagem segura normalizada (re-encode anti-SSRF) — cache 1× por product.
+model ProductThumbnail {
+  canonicalProductId String           @id @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id], onDelete: Cascade)
 
   jpegBlob   Bytes?  @map("jpeg_blob")
   storageRef String? @map("storage_ref")
   bytes      Int?
   dims       Json?
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("produto_thumbnail")
 }
 
-/// Cache de resolução por conta × link (não re-resolver o mesmo).
-model ResolucaoCache {
-  contaId     String @map("conta_id")
-  conta       Conta  @relation(fields: [contaId], references: [id])
-  linkCruHash String @map("link_cru_hash")
+/// Cache de resolução por account × link (não re-resolver o mesmo).
+model ResolutionCache {
+  accountId   String  @map("account_id")
+  account     Account @relation(fields: [accountId], references: [id])
+  rawLinkHash String  @map("link_cru_hash")
 
-  produtoCanonicoId String?          @map("produto_canonico_id")
-  produtoCanonico   ProdutoCanonico? @relation(fields: [produtoCanonicoId], references: [id])
+  canonicalProductId String?           @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct? @relation(fields: [canonicalProductId], references: [id])
 
-  desfecho          ResolucaoDesfecho
-  tentativas        Int       @default(0)
-  proximaTentativaEm DateTime? @map("proxima_tentativa_em")
+  outcome       ResolutionOutcome
+  attempts      Int               @default(0)
+  nextAttemptAt DateTime?         @map("proxima_tentativa_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@id([contaId, linkCruHash])
+  @@id([accountId, rawLinkHash])
   @@map("resolucao_cache")
 }
 
@@ -668,75 +668,75 @@ model ResolucaoCache {
 // 5. CHAVES SHOPEE DA CONTA
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Segredo cifrado — handle do KMS, NUNCA o valor.
-model ChaveShopeeConta {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+/// Segredo cifrado — handle do KMS, NUNCA o value.
+model AccountShopeeKey {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
   appId        String @map("app_id")
   appSecretRef String @map("app_secret_ref") // handle KMS
 
-  estado        ChaveShopeeEstado @default(sem_acesso)
-  healthCheckEm DateTime?         @map("health_check_em")
+  state         ShopeeKeyState @default(no_access)
+  healthCheckAt DateTime?      @map("health_check_at")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([contaId])
+  @@index([accountId])
   @@map("chave_shopee_conta")
 }
 
-/// subId → grupo, append-only por conta. subId2 nunca reusado p/ outro grupo.
-model SubidMapa {
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
-  subid2  String
+/// subId → grupo, append-only por account. subId2 nunca reusado p/ outro grupo.
+model SubidMap {
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  subid2    String
 
-  grupoId String @map("grupo_id")
-  grupo   Grupo  @relation(fields: [grupoId], references: [id])
+  groupId String @map("group_id")
+  grupo   Group  @relation(fields: [groupId], references: [id])
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([contaId, subid2])
-  @@index([grupoId])
-  @@map("subid_mapa")
+  @@id([accountId, subid2])
+  @@index([groupId])
+  @@map("subid_map")
 }
 
-/// subId1 → campanha, append-only por conta. Espelha SubidMapa (subId2→grupo): o
-/// pipeline grava subId1 = subIdSeguro(campanha_id) (namespaced, lossy), então a
-/// reconciliação precisa do mapa inverso p/ resolver o campanha_id interno do
+/// subId1 → campaign, append-only por account. Espelha SubidMap (subId2→grupo): o
+/// pipeline grava subId1 = subIdSeguro(campaign_id) (namespaced, lossy), então a
+/// reconciliação precisa do map inverso p/ resolver o campaign_id interno do
 /// relatório Shopee. Append-only: relatórios atrasados (até 90d) sempre resolvem.
-model SubidCampanhaMapa {
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
-  subid1  String
+model SubidCampaignMap {
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  subid1    String
 
-  campanhaId String   @map("campanha_id")
-  campanha   Campanha @relation(fields: [campanhaId], references: [id])
+  campaignId String   @map("campaign_id")
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([contaId, subid1])
-  @@index([campanhaId])
+  @@id([accountId, subid1])
+  @@index([campaignId])
   @@map("subid_campanha_mapa")
 }
 
-/// get-or-create atômico por (conta, produto, campanha, grupo).
-model LinkAfiliadoCache {
-  contaId           String          @map("conta_id")
-  conta             Conta           @relation(fields: [contaId], references: [id])
-  produtoCanonicoId String          @map("produto_canonico_id")
-  produtoCanonico   ProdutoCanonico @relation(fields: [produtoCanonicoId], references: [id])
-  campanhaId        String          @map("campanha_id")
-  campanha          Campanha        @relation(fields: [campanhaId], references: [id])
-  grupoId           String          @map("grupo_id")
-  grupo             Grupo           @relation(fields: [grupoId], references: [id])
+/// get-or-create atômico por (account, product, campaign, grupo).
+model AffiliateLinkCache {
+  accountId          String           @map("account_id")
+  account            Account          @relation(fields: [accountId], references: [id])
+  canonicalProductId String           @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id])
+  campaignId         String           @map("campaign_id")
+  campaign           Campaign         @relation(fields: [campaignId], references: [id])
+  groupId            String           @map("group_id")
+  grupo              Group            @relation(fields: [groupId], references: [id])
 
   shortLink String   @map("short_link")
-  criadoEm  DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([contaId, produtoCanonicoId, campanhaId, grupoId])
+  @@id([accountId, canonicalProductId, campaignId, groupId])
   @@map("link_afiliado_cache")
 }
 
@@ -745,91 +745,91 @@ model LinkAfiliadoCache {
 // ════════════════════════════════════════════════════════════════════════════
 
 model Template {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  nome    String
-  corpo   String // tags $slug + blocos {{tag}}/{{^tag}}
-  version Int    @default(1)
-  validado Boolean @default(false) // bloco balanceado verificado
+  name      String
+  body      String // tags $slug + blocos {{tag}}/{{^tag}}
+  version   Int     @default(1)
+  validated Boolean @default(false) // bloco balanceado verificado
 
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  campanhas Campanha[]
+  campaigns Campaign[]
 
-  @@index([contaId, estado])
+  @@index([accountId, state])
   @@map("template")
 }
 
 /// Textos alternados ($slug).
-model Variavel {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model Variable {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
   slug String // ex. $saudacao
 
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  valores VariavelValor[]
+  values VariableValue[]
 
-  @@unique([contaId, slug])
-  @@map("variavel")
+  @@unique([accountId, slug])
+  @@map("variable")
 }
 
-model VariavelValor {
+model VariableValue {
   id         String   @id @default(uuid(7))
-  variavelId String   @map("variavel_id")
-  variavel   Variavel @relation(fields: [variavelId], references: [id], onDelete: Cascade)
+  variableId String   @map("variavel_id")
+  variable   Variable @relation(fields: [variableId], references: [id], onDelete: Cascade)
 
-  valor String
+  value String
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@index([variavelId])
-  @@map("variavel_valor")
+  @@index([variableId])
+  @@map("variable_value")
 }
 
 /// Biblioteca manual por-tenant (Shopee não tem endpoint de cupom).
-model Cupom {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model Coupon {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  tipo         CupomTipo
-  valor        Decimal   @db.Decimal(12, 2)
-  tetoDesconto Decimal?  @map("teto_desconto") @db.Decimal(12, 2) // obrigatório no %
-  codigo       String
+  type        CouponType
+  value       Decimal    @db.Decimal(12, 2)
+  discountCap Decimal?   @map("discount_cap") @db.Decimal(12, 2) // obrigatório no %
+  code        String
 
-  shopIdRestricao BigInt?  @map("shop_id_restricao")
-  minimoCompra    Decimal? @map("minimo_compra") @db.Decimal(12, 2)
+  shopIdRestriction BigInt?  @map("shop_id_restricao")
+  minPurchase       Decimal? @map("minimo_compra") @db.Decimal(12, 2)
 
-  validadeInicio DateTime? @map("validade_inicio")
-  validadeFim    DateTime? @map("validade_fim")
+  validFrom  DateTime? @map("validade_inicio")
+  validUntil DateTime? @map("validade_fim")
 
-  status CupomStatus @default(ativo)
+  status CouponStatus @default(active)
 
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  campanhas Campanha[]
+  campaigns Campaign[]
 
-  @@index([contaId, estado])
+  @@index([accountId, state])
   @@map("cupom")
 }
 
@@ -837,86 +837,86 @@ model Cupom {
 // 7. PEDIDO + FILA
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Envelope producer→fila — DURÁVEL, idempotente por id_pedido (determinístico).
-model Pedido {
-  idPedido String @id @map("id_pedido")
-  contaId  String @map("conta_id")
-  conta    Conta  @relation(fields: [contaId], references: [id])
-  grupoId  String @map("grupo_id")
-  grupo    Grupo  @relation(fields: [grupoId], references: [id])
+/// Envelope producer→queue — DURÁVEL, idempotent por job_id (determinístico).
+model Job {
+  jobId     String  @id @map("job_id")
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  groupId   String  @map("group_id")
+  grupo     Group   @relation(fields: [groupId], references: [id])
 
-  origem  Origem // metadado OPACO
-  batchId String @map("batch_id") // = campanha_id OU disparo_id
+  source  Source // metadado OPACO
+  batchId String @map("batch_id") // = campaign_id OU blast_id
   rateKey String @map("rate_key")
 
-  post            Json // envelope tipado {tipo,texto,midia?,prévia?}
-  templateVersion Int? @map("template_version")
-  politicaDisparo Json? @map("politica_disparo") // {janela,dias,intervalo}; ausente = passagem-livre
+  post            Json // envelope tipado {type,texto,media?,prévia?}
+  templateVersion Int?  @map("template_version")
+  blastPolicy     Json? @map("blast_policy") // {window,dias,intervalo}; ausente = passagem-livre
 
-  estado    PedidoEstado     @default(pendente)
-  subEstado PedidoSubEstado? @map("sub_estado")
+  state    JobState     @default(pending)
+  subState JobSubState? @map("sub_state")
 
-  disponivelEm   DateTime? @map("disponivel_em")
-  depositadoEm   DateTime  @default(now()) @map("depositado_em")
-  terminalMotivo String?   @map("terminal_motivo")
+  availableAt    DateTime? @map("available_at")
+  depositedAt    DateTime  @default(now()) @map("deposited_at")
+  terminalReason String?   @map("terminal_reason")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  // Relações (1:1 com despacho/reserva via id_pedido)
-  despacho        Despacho?
-  outbox          Outbox?
+  // Relações (1:1 com dispatch/reserva via job_id)
+  dispatch Dispatch?
+  outbox   Outbox?
 
-  @@index([grupoId, depositadoEm]) // raia FIFO
-  @@index([rateKey, disponivelEm]) // gating por chave de ritmo
+  @@index([groupId, depositedAt]) // raia FIFO
+  @@index([rateKey, availableAt]) // gating por chave de ritmo
   @@index([batchId])
-  @@index([contaId, estado])
-  @@map("pedido")
+  @@index([accountId, state])
+  @@map("job")
 }
 
-/// Última liberação por chave de ritmo — enforce do intervalo_seg por campanha
-/// (C4). O tickGating só promove um pedido de uma rate_key quando
-/// `ultima_em + intervalo_seg <= agora`; o UPSERT roda na MESMA TX da promoção
+/// Última liberação por chave de ritmo — enforce do interval_sec por campaign
+/// (C4). O tickGating só promove um job de uma rate_key when
+/// `last_at + interval_sec <= agora`; o UPSERT roda na MESMA TX da promoção
 /// (atômico) → duas instâncias de gating concorrentes nunca promovem dentro do
-/// mesmo intervalo. (fila-de-envios.md §Gating "o intervalo espaça as liberações
+/// mesmo intervalo. (queue-de-envios.md §Gating "o intervalo espaça as liberações
 /// por rate_key, global por chave".)
-model RateKeyLiberacao {
-  contaId  String   @map("conta_id")
-  conta    Conta    @relation(fields: [contaId], references: [id])
-  rateKey  String   @map("rate_key")
-  ultimaEm DateTime @map("ultima_em")
+model RateKeyRelease {
+  accountId String   @map("account_id")
+  account   Account  @relation(fields: [accountId], references: [id])
+  rateKey   String   @map("rate_key")
+  ultimaEm  DateTime @map("last_at")
 
-  @@id([contaId, rateKey])
-  @@map("rate_key_liberacao")
+  @@id([accountId, rateKey])
+  @@map("rate_key_release")
 }
 
 /// Tombstone durável — sobrevive ao terminal; replay = no-op.
-/// DECISAO: tabela separada do pedido (idempotência durável explícita); o
+/// DECISAO: tabela separada do job (idempotência durável explícita); o
 /// data-model permite que seja a própria linha, mas modelei à parte.
-model PedidoTombstone {
-  idPedido       String       @id @map("id_pedido")
-  contaId        String       @map("conta_id")
-  conta          Conta        @relation(fields: [contaId], references: [id])
-  estadoFinal    PedidoEstado @map("estado_final")
-  terminalizadoEm DateTime    @default(now()) @map("terminalizado_em")
+model JobTombstone {
+  jobId          String   @id @map("job_id")
+  accountId      String   @map("account_id")
+  account        Account  @relation(fields: [accountId], references: [id])
+  finalState     JobState @map("estado_final")
+  terminalizedAt DateTime @default(now()) @map("terminalized_at")
 
-  @@map("pedido_tombstone")
+  @@map("job_tombstone")
 }
 
-/// Outbox crash-safe producer → fila; relay at-least-once.
+/// Outbox crash-safe producer → queue; relay at-least-once.
 model Outbox {
-  id       String @id @default(uuid(7))
-  contaId  String @map("conta_id")
-  conta    Conta  @relation(fields: [contaId], references: [id])
-  idPedido String @unique @map("id_pedido")
-  pedido   Pedido @relation(fields: [idPedido], references: [idPedido])
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  jobId     String  @unique @map("job_id")
+  job       Job     @relation(fields: [jobId], references: [jobId])
 
-  payload        Json
-  entregueAFila  Boolean @default(false) @map("entregue_a_fila")
+  payload          Json
+  deliveredToQueue Boolean @default(false) @map("delivered_to_queue")
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@index([contaId, entregueAFila])
+  @@index([accountId, deliveredToQueue])
   @@map("outbox")
 }
 
@@ -924,32 +924,32 @@ model Outbox {
 // 8. DISPARO RÁPIDO
 // ════════════════════════════════════════════════════════════════════════════
 
-/// = batch_id quando origem=disparo_rapido. disparo_id gerado no cliente.
-model Disparo {
-  disparoId String @id @map("disparo_id")
-  contaId   String @map("conta_id")
-  conta     Conta  @relation(fields: [contaId], references: [id])
+/// = batch_id when source=quick_blast. blast_id gerado no cliente.
+model Blast {
+  blastId   String  @id @map("blast_id")
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  mensagem       String // crua — vira o post
-  statusAgregado DisparoStatus @default(enviando) @map("status_agregado")
+  message         String // crua — vira o post
+  aggregateStatus BlastStatus @default(sending) @map("aggregate_status")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  grupos DisparoGrupo[]
+  groups BlastGroup[]
 
-  @@index([contaId])
-  @@map("disparo")
+  @@index([accountId])
+  @@map("blast")
 }
 
-model DisparoGrupo {
-  disparoId String  @map("disparo_id")
-  disparo   Disparo @relation(fields: [disparoId], references: [disparoId], onDelete: Cascade)
-  grupoId   String  @map("grupo_id")
-  grupo     Grupo   @relation(fields: [grupoId], references: [id])
+model BlastGroup {
+  blastId String @map("blast_id")
+  blast   Blast  @relation(fields: [blastId], references: [blastId], onDelete: Cascade)
+  groupId String @map("group_id")
+  grupo   Group  @relation(fields: [groupId], references: [id])
 
-  @@id([disparoId, grupoId])
-  @@index([grupoId])
+  @@id([blastId, groupId])
+  @@index([groupId])
   @@map("disparo_grupo")
 }
 
@@ -957,351 +957,351 @@ model DisparoGrupo {
 // 9. COOLDOWN
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Reserva atômica (INSERT ON CONFLICT DO NOTHING). DURÁVEL — estado de CONTA.
-model ReservaCooldown {
-  contaId           String          @map("conta_id")
-  conta             Conta           @relation(fields: [contaId], references: [id])
-  produtoCanonicoId String          @map("produto_canonico_id")
-  produtoCanonico   ProdutoCanonico @relation(fields: [produtoCanonicoId], references: [id])
-  grupoId           String          @map("grupo_id")
-  grupo             Grupo           @relation(fields: [grupoId], references: [id])
-  cicloCooldown     BigInt          @map("ciclo_cooldown") // floor(agora/duração)
+/// Reservation atômica (INSERT ON CONFLICT DO NOTHING). DURÁVEL — state de CONTA.
+model CooldownReservation {
+  accountId          String           @map("account_id")
+  account            Account          @relation(fields: [accountId], references: [id])
+  canonicalProductId String           @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id])
+  groupId            String           @map("group_id")
+  grupo              Group            @relation(fields: [groupId], references: [id])
+  cicloCooldown      BigInt           @map("cooldown_cycle") // floor(agora/duração)
   /// discriminador de força — '' p/ ciclo normal (DECISAO: default '' p/ que a
   /// reserva forçada conviva sem colidir, mas entre na PK composta).
-  forcadoSeq        String          @default("") @map("forcado_seq")
+  forcedSeq          String           @default("") @map("forced_seq")
 
-  idPedido String                @map("id_pedido")
-  estado   ReservaCooldownEstado @default(tentativa)
+  jobId String                   @map("job_id")
+  state CooldownReservationState @default(attempt)
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@id([contaId, produtoCanonicoId, grupoId, cicloCooldown, forcadoSeq])
-  @@index([idPedido])
-  @@map("reserva_cooldown")
+  @@id([accountId, canonicalProductId, groupId, cicloCooldown, forcedSeq])
+  @@index([jobId])
+  @@map("reservation_cooldown")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 10. DESPACHO + SALDO + LEASE
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Registro DONO do mapa id_pedido↔messageId↔batch_id. Commit antes do envio.
-model Despacho {
-  idPedido String @id @map("id_pedido")
-  pedido   Pedido @relation(fields: [idPedido], references: [idPedido])
-  contaId  String @map("conta_id")
-  conta    Conta  @relation(fields: [contaId], references: [id])
-  chipId   String @map("chip_id") // pedido fica PRESO a ele
-  chip     Chip   @relation(fields: [chipId], references: [id])
+/// Registro DONO do map job_id↔messageId↔batch_id. Commit antes do send.
+model Dispatch {
+  jobId     String  @id @map("job_id")
+  job       Job     @relation(fields: [jobId], references: [jobId])
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  chipId    String  @map("chip_id") // job fica PRESO a ele
+  chip      Chip    @relation(fields: [chipId], references: [id])
 
-  messageId String @map("message_id") // derivado do id_pedido (WhatsApp deduplica)
+  messageId String @map("message_id") // derivado do job_id (WhatsApp deduplica)
   batchId   String @map("batch_id")
 
-  /// Discriminador pré/pós-envio do reaper — marcado LOGO ANTES do transporte.
-  sendChamado Boolean @default(false) @map("send_chamado")
-  ackRecebido Boolean @default(false) @map("ack_recebido")
+  /// Discriminador pré/pós-send do reaper — marcado LOGO ANTES do transport.
+  sendCalled  Boolean @default(false) @map("send_called")
+  ackReceived Boolean @default(false) @map("ack_received")
 
-  despachadoEm DateTime @default(now()) @map("despachado_em")
+  despachadoEm DateTime @default(now()) @map("dispatched_at")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([chipId])
   @@index([batchId])
   @@index([messageId])
-  @@map("despacho")
+  @@map("dispatch")
 }
 
-/// Estado dos chips — fonte ÚNICA do limite. Débito atômico com despacho.
-model SaldoDiario {
-  chipId  String @map("chip_id")
-  chip    Chip   @relation(fields: [chipId], references: [id], onDelete: Cascade)
-  dia     DateTime @db.Date // no fuso da conta
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+/// Estado dos chips — source ÚNICA do limite. Débito atômico com dispatch.
+model DailyBalance {
+  chipId    String   @map("chip_id")
+  chip      Chip     @relation(fields: [chipId], references: [id], onDelete: Cascade)
+  day       DateTime @db.Date // no timezone da account
+  accountId String   @map("account_id")
+  account   Account  @relation(fields: [accountId], references: [id])
 
-  consumido      Int @default(0)
-  limiteEfetivo  Int @map("limite_efetivo")
+  consumed       Int @default(0)
+  effectiveLimit Int @map("effective_limit")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@id([chipId, dia])
-  @@index([contaId, dia])
-  @@map("saldo_diario")
+  @@id([chipId, day])
+  @@index([accountId, day])
+  @@map("daily_balance")
 }
 
 /// Consumo exclusivo por raia (= grupo). Verdade durável p/ reaper.
-model LeaseRaia {
-  grupoId String @id @map("grupo_id")
-  grupo   Grupo  @relation(fields: [grupoId], references: [id], onDelete: Cascade)
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
-  chipId  String @map("chip_id") // holder
-  chip    Chip   @relation(fields: [chipId], references: [id])
+model LaneLease {
+  groupId   String  @id @map("group_id")
+  grupo     Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  chipId    String  @map("chip_id") // holder
+  chip      Chip    @relation(fields: [chipId], references: [id])
 
-  expiraEm DateTime @map("expira_em")
-  epoch    Int      @default(0)
+  expiresAt DateTime @map("expires_at")
+  epoch     Int      @default(0)
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([contaId, expiraEm])
-  @@map("lease_raia")
+  @@index([accountId, expiresAt])
+  @@map("lane_lease")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 11. CLIQUE / REDIRECTOR
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Link 302 próprio que embrulha cada link de produto. Cache por (campanha×grupo).
+/// Link 302 próprio que embrulha cada link de product. Cache por (campaign×grupo).
 model RedirectWrapper {
-  id      String @id // slug curto na rota
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+  id        String  @id // slug curto na rota
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  batchId String @map("batch_id") // = campanha_id
-  grupoId String @map("grupo_id")
-  grupo   Grupo  @relation(fields: [grupoId], references: [id])
+  batchId String @map("batch_id") // = campaign_id
+  groupId String @map("group_id")
+  grupo   Group  @relation(fields: [groupId], references: [id])
 
   /// Refina a chave do wrapper POR PRODUTO: sem isto, todos os produtos da MESMA
-  /// campanha (batchId=campanha_id) reusariam o wrapper do 1º produto e o /r/
-  /// redirecionaria pro produto errado. As métricas seguem filtrando clique por
-  /// batchId=campanha_id (não usam esta coluna). Disparo rápido NÃO embrulha
-  /// links; quando houvesse, usaria '' (sem produto canônico).
-  produtoCanonicoId String @default("") @map("produto_canonico_id")
+  /// campaign (batchId=campaign_id) reusariam o wrapper do 1º product e o /r/
+  /// redirecionaria pro product errado. As métricas seguem filtrando click por
+  /// batchId=campaign_id (não usam esta coluna). Blast rápido NÃO embrulha
+  /// links; when houvesse, usaria '' (sem product canônico).
+  canonicalProductId String @default("") @map("canonical_product_id")
 
-  destino String // reconstruído do par canônico, NUNCA o originUrl colado
+  destination String // reconstruído do par canônico, NUNCA o originUrl colado
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@unique([batchId, grupoId, produtoCanonicoId])
-  @@index([contaId])
+  @@unique([batchId, groupId, canonicalProductId])
+  @@index([accountId])
   @@map("redirect_wrapper")
 }
 
 /// Append-only — emitido no 302.
-model CliqueEvento {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model ClickEvent {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
   batchId String @map("batch_id")
-  grupoId String @map("grupo_id")
-  grupo   Grupo  @relation(fields: [grupoId], references: [id])
+  groupId String @map("group_id")
+  grupo   Group  @relation(fields: [groupId], references: [id])
 
-  ts   DateTime   @default(now())
-  tipo CliqueTipo
+  ts   DateTime  @default(now())
+  type ClickType
 
-  @@index([batchId, grupoId])
-  @@index([contaId, ts])
-  @@map("clique_evento")
+  @@index([batchId, groupId])
+  @@index([accountId, ts])
+  @@map("click_event")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 12. COMISSÃO + RECIBO
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Reconciliação idempotente por conversionId.
-model Comissao {
-  conversionId String @id @map("conversion_id")
-  contaId      String @map("conta_id")
-  conta        Conta  @relation(fields: [contaId], references: [id])
+/// Reconciliação idempotent por conversionId.
+model Commission {
+  conversionId String  @id @map("conversion_id")
+  accountId    String  @map("account_id")
+  account      Account @relation(fields: [accountId], references: [id])
 
-  campanhaId String @map("campanha_id") // IMUTÁVEL após 1ª atribuição
-  grupoId    String @map("grupo_id")
+  campaignId String @map("campaign_id") // IMUTÁVEL após 1ª atribuição
+  groupId    String @map("group_id")
 
-  receitaAoVivo   Decimal  @default(0) @map("receita_ao_vivo") @db.Decimal(12, 2)
-  receitaValidada Decimal? @map("receita_validada") @db.Decimal(12, 2)
+  liveRevenue      Decimal  @default(0) @map("receita_ao_vivo") @db.Decimal(12, 2)
+  validatedRevenue Decimal? @map("receita_validada") @db.Decimal(12, 2)
 
-  estado   ComissaoEstado @default(ao_vivo)
-  janelaEm DateTime       @map("janela_em")
+  state    CommissionState @default(live)
+  windowAt DateTime        @map("janela_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([contaId, campanhaId])
-  @@index([contaId, grupoId])
+  @@index([accountId, campaignId])
+  @@index([accountId, groupId])
   @@map("comissao")
 }
 
-/// Balde não-atribuído.
-model ComissaoForaPlataforma {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+/// Bucket não-atribuído.
+model OffPlatformCommission {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  janelaInicio        DateTime @map("janela_inicio")
-  janelaFim           DateTime @map("janela_fim")
-  totalValidatedReport Decimal @map("total_validated_report") @db.Decimal(12, 2)
-  atribuidoNossas     Decimal  @map("atribuido_nossas") @db.Decimal(12, 2)
-  restoFora           Decimal  @map("resto_fora") @db.Decimal(12, 2)
+  windowStart          DateTime @map("janela_inicio")
+  windowEnd            DateTime @map("janela_fim")
+  totalValidatedReport Decimal  @map("total_validated_report") @db.Decimal(12, 2)
+  attributedOurs       Decimal  @map("attributed_ours") @db.Decimal(12, 2)
+  restOutside          Decimal  @map("rest_outside") @db.Decimal(12, 2)
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([contaId])
+  @@index([accountId])
   @@map("comissao_fora_plataforma")
 }
 
 /// Append-only na borda (onReceipts). Piso de alcance, NÃO censo.
-model ReciboLeitura {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model ReadReceipt {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  messageId String @map("message_id") // casa por messageId→envio
+  messageId String @map("message_id") // casa por messageId→send
   userHash  String @map("user_hash") // HMAC(salt_conta, LID) — pseudônimo, sem PII crua
 
   deliveredAt DateTime? @map("delivered_at")
   readAt      DateTime? @map("read_at")
 
-  cobertura ReciboCobertura @default(normal)
+  coverage ReceiptCoverage @default(normal)
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@unique([contaId, messageId, userHash]) // idempotência do upsert por participante
-  @@index([contaId, messageId])
-  @@index([contaId, criadoEm]) // GC de 30d
-  @@map("recibo_leitura")
+  @@unique([accountId, messageId, userHash]) // idempotência do upsert por participante
+  @@index([accountId, messageId])
+  @@index([accountId, createdAt]) // GC de 30d
+  @@map("read_receipt")
 }
 
 /// Ação de membro num grupo (entrar/sair) — base de join/left.
-enum MembroAcao {
-  entrou
-  saiu
+enum MemberAction {
+  joined
+  left
 }
 
-/// CONJUNTO MATERIALIZADO dos membros ATUAIS de um grupo (pseudonimizado).
+/// CONJUNTO MATERIALIZADO dos members ATUAIS de um grupo (pseudonimizado).
 /// Reconciliado por DIFERENÇA no discovery/Atualizar e incrementalmente no push
 /// (group-participants.update). Estado atual (add/remove) — NÃO cresce com o
-/// tempo, logo SEM GC. Base de: membros únicos, membros_count e o diff join/left.
-/// scalar-only (sem relations) — RLS pelo conta_id; integridade pela app.
-model GrupoMembro {
-  contaId  String @map("conta_id")
-  grupoId  String @map("grupo_id")
-  userHash String @map("user_hash") // HMAC(salt_conta, lid/jid do participante)
+/// tempo, logo SEM GC. Base de: members únicos, members_count e o diff join/left.
+/// scalar-only (sem relations) — RLS pelo account_id; integridade pela app.
+model GroupMember {
+  accountId String @map("account_id")
+  groupId   String @map("group_id")
+  userHash  String @map("user_hash") // HMAC(salt_conta, lid/jid do participante)
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([grupoId, userHash])
-  @@index([contaId])
-  @@index([grupoId])
-  @@map("grupo_membro")
+  @@id([groupId, userHash])
+  @@index([accountId])
+  @@index([groupId])
+  @@map("group_member")
 }
 
 /// LOG append-only de entrar/sair por grupo (pseudonimizado). Alimentado pelo
 /// push (tempo real) e pelo backfill do diff no reconcile. GC de 30d.
-/// scalar-only — RLS pelo conta_id.
-model MembroEvento {
-  id       String @id @default(uuid(7))
-  contaId  String @map("conta_id")
-  grupoId  String @map("grupo_id")
-  userHash String @map("user_hash")
+/// scalar-only — RLS pelo account_id.
+model MemberEvent {
+  id        String @id @default(uuid(7))
+  accountId String @map("account_id")
+  groupId   String @map("group_id")
+  userHash  String @map("user_hash")
 
-  acao MembroAcao
-  ts   DateTime @default(now())
+  action MemberAction
+  ts     DateTime     @default(now())
 
-  @@index([contaId, grupoId, ts])
-  @@index([contaId, ts]) // GC de 30d
-  @@map("membro_evento")
+  @@index([accountId, groupId, ts])
+  @@index([accountId, ts]) // GC de 30d
+  @@map("member_event")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 13. ROTEADOR DE CONVITE
 // ════════════════════════════════════════════════════════════════════════════
 
-model ConviteLink {
-  id      String @id // slug no subdomínio da conta
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model InviteLink {
+  id        String  @id // slug no subdomínio da account
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  nome        String
-  criterio    ConviteCriterio @default(menos_cheio)
-  origemLabel String?         @map("origem_label")
+  name        String
+  criterion   InviteCriterion @default(least_full)
+  sourceLabel String?         @map("source_label")
 
-  estado         EstadoCiclo @default(ativo)
-  desabilitadoEm DateTime?   @map("desabilitado_em")
-  arquivadoEm    DateTime?   @map("arquivado_em")
+  state      LifecycleState @default(active)
+  disabledAt DateTime?      @map("desabilitado_em")
+  archivedAt DateTime?      @map("arquivado_em")
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  grupos  ConviteLinkGrupo[]
-  cliques ConviteCliqueEvento[]
+  groups InviteLinkGroup[]
+  clicks InviteClickEvent[]
 
-  @@index([contaId, estado])
+  @@index([accountId, state])
   @@map("convite_link")
 }
 
-model ConviteLinkGrupo {
-  conviteLinkId String      @map("convite_link_id")
-  conviteLink   ConviteLink @relation(fields: [conviteLinkId], references: [id], onDelete: Cascade)
-  grupoId       String      @map("grupo_id")
-  grupo         Grupo       @relation(fields: [grupoId], references: [id], onDelete: Cascade)
+model InviteLinkGroup {
+  inviteLinkId String     @map("invite_link_id")
+  inviteLink   InviteLink @relation(fields: [inviteLinkId], references: [id], onDelete: Cascade)
+  groupId      String     @map("group_id")
+  grupo        Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
-  espacoEstimado Int @default(0) @map("espaco_estimado")
+  estimatedSpace Int @default(0) @map("estimated_space")
 
-  @@id([conviteLinkId, grupoId])
-  @@index([grupoId])
-  @@map("convite_link_grupo")
+  @@id([inviteLinkId, groupId])
+  @@index([groupId])
+  @@map("invite_link_group")
 }
 
 /// Invite code estável cacheado por chip admin.
-model GrupoInviteCache {
-  grupoId    String @id @map("grupo_id")
-  grupo      Grupo  @relation(fields: [grupoId], references: [id], onDelete: Cascade)
-  inviteCode String @map("invite_code")
-  lidoEm     DateTime @default(now()) @map("lido_em")
-  valido     Boolean  @default(true)
+model GroupInviteCache {
+  groupId    String   @id @map("group_id")
+  grupo      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  inviteCode String   @map("invite_code")
+  readAt     DateTime @default(now()) @map("read_at")
+  valid      Boolean  @default(true)
 
-  @@map("grupo_invite_cache")
+  @@map("group_invite_cache")
 }
 
-/// Clique de captação — distinto do clique de produto.
-model ConviteCliqueEvento {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+/// Clique de captação — distinto do click de product.
+model InviteClickEvent {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  conviteLinkId String      @map("convite_link_id")
-  conviteLink   ConviteLink @relation(fields: [conviteLinkId], references: [id])
-  origemLabel   String?     @map("origem_label")
+  inviteLinkId String     @map("invite_link_id")
+  inviteLink   InviteLink @relation(fields: [inviteLinkId], references: [id])
+  sourceLabel  String?    @map("source_label")
 
-  ts                DateTime @default(now())
-  roteadoParaGrupoId String? @map("roteado_para_grupo_id")
-  semGrupoElegivel  Boolean  @default(false) @map("sem_grupo_elegivel")
+  ts              DateTime @default(now())
+  routedToGroupId String?  @map("roteado_para_grupo_id")
+  noEligibleGroup Boolean  @default(false) @map("no_eligible_group")
 
-  @@index([conviteLinkId, ts])
-  @@index([contaId, ts])
-  @@map("convite_clique_evento")
+  @@index([inviteLinkId, ts])
+  @@index([accountId, ts])
+  @@map("invite_click_event")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 14. NOTIFICAÇÕES
 // ════════════════════════════════════════════════════════════════════════════
 
-model Notificacao {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model Notification {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  tipo       NotificacaoTipo
-  severidade NotificacaoSeveridade @default(info)
-  titulo     String
-  corpo      String
-  payload    Json?
+  type     NotificationType
+  severity NotificationSeverity @default(info)
+  title    String
+  body     String
+  payload  Json?
 
-  /// Chave de dedup (mesmo evento não vira 2 notificações). 01-data §14.
+  /// Chave de dedup (mesmo event não vira 2 notificações). 01-data §14.
   dedupKey String? @map("dedup_key")
 
-  lida Boolean @default(false)
+  read Boolean @default(false)
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@unique([contaId, dedupKey])
-  @@index([contaId, lida, criadoEm])
-  @@map("notificacao")
+  @@unique([accountId, dedupKey])
+  @@index([accountId, read, createdAt])
+  @@map("notification")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1309,65 +1309,65 @@ model Notificacao {
 // ════════════════════════════════════════════════════════════════════════════
 
 /// Override explícito e auditado (Forçar).
-model AcaoForcar {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
+model ForceAction {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
 
-  campanhaId String   @map("campanha_id")
-  campanha   Campanha @relation(fields: [campanhaId], references: [id])
+  campaignId String   @map("campaign_id")
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
   linkCru    String   @map("link_cru")
 
-  produtoCanonicoId String          @map("produto_canonico_id")
-  produtoCanonico   ProdutoCanonico @relation(fields: [produtoCanonicoId], references: [id])
-  grupoId           String          @map("grupo_id")
-  grupo             Grupo           @relation(fields: [grupoId], references: [id])
+  canonicalProductId String           @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id])
+  groupId            String           @map("group_id")
+  grupo              Group            @relation(fields: [groupId], references: [id])
 
-  idempotencyKey String @map("idempotency_key") // deriva o forcado_seq
-  forcadoSeq     String @map("forcado_seq")
+  idempotencyKey String @map("idempotency_key") // deriva o forced_seq
+  forcedSeq      String @map("forced_seq")
 
-  quem    String
-  quando  DateTime @default(now())
+  who  String
+  when DateTime @default(now())
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@unique([contaId, idempotencyKey])
-  @@index([contaId, campanhaId])
-  @@map("acao_forcar")
+  @@unique([accountId, idempotencyKey])
+  @@index([accountId, campaignId])
+  @@map("force_action")
 }
 
-/// Reverter lote — idempotente por batch_id.
-model LoteReverter {
-  id      String @id @default(uuid(7))
-  contaId String @map("conta_id")
-  conta   Conta  @relation(fields: [contaId], references: [id])
-  batchId String @map("batch_id")
+/// Reverter lote — idempotent por batch_id.
+model RevertBatch {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+  batchId   String  @map("batch_id")
 
-  relatorio Json // por pedido: {cancelado|revogado|fora_da_janela|nao_acionavel|revogacao_pendente}
+  report Json // por job: {cancelled|revoked|out_of_window|not_actionable|revocation_pending}
 
-  criadoEm     DateTime @default(now()) @map("criado_em")
-  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@unique([contaId, batchId])
-  @@map("lote_reverter")
+  @@unique([accountId, batchId])
+  @@map("revert_batch")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // 16. INGESTÃO — DEDUP DURÁVEL
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Dedup durável cross-chip por (grupo_entrada × messageId).
-model IngestaoDedup {
-  contaId         String @map("conta_id")
-  conta           Conta  @relation(fields: [contaId], references: [id])
-  grupoEntradaJid String @map("grupo_entrada_jid")
-  messageId       String @map("message_id")
+/// Dedup durável cross-chip por (entry_group × messageId).
+model IngestionDedup {
+  accountId     String  @map("account_id")
+  account       Account @relation(fields: [accountId], references: [id])
+  entryGroupJid String  @map("entry_group_jid")
+  messageId     String  @map("message_id")
 
-  vencedorKey       Json    @map("vencedor_key")
-  entregueCampanha  Boolean @default(false) @map("entregue_campanha")
+  vencedorKey       Json    @map("winner_key")
+  deliveredCampaign Boolean @default(false) @map("delivered_campaign")
 
-  criadoEm DateTime @default(now()) @map("criado_em")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([contaId, grupoEntradaJid, messageId])
-  @@map("ingestao_dedup")
+  @@id([accountId, entryGroupJid, messageId])
+  @@map("ingestion_dedup")
 }

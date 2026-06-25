@@ -14,22 +14,22 @@
 
 import type { FastifyReply, FastifyRequest } from "fastify";
 
-import { prisma as prismaSingleton, CONTA_PADRAO } from "@divulga/db";
+import { prisma as prismaSingleton, DEFAULT_ACCOUNT } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 
-import { criarShopeeDoEnv } from "@divulga/shopee";
+import { createShopeeFromEnv } from "@divulga/shopee";
 import type { ShopeeClient } from "@divulga/shopee";
 
 import {
-  emitir as emitirNotificacao,
-  resolver as resolverNotificacao,
-  hub as notificacaoHub,
+  emit as emitNotification,
+  resolve as resolveNotification,
+  hub as notificationHub,
   NOTIF_NOOP,
 } from "@divulga/domain";
 import type {
-  NotificacoesDeps,
-  NotificacoesPort,
-  NotificacaoHub,
+  NotificationsDeps,
+  NotificationsPort,
+  NotificationHub,
 } from "@divulga/domain";
 
 /**
@@ -38,19 +38,19 @@ import type {
  * (reverter, etc.) recebem como dep opcional. Best-effort: NÃO propaga throw —
  * emitir notificação é efeito colateral, nunca caminho crítico.
  */
-export function criarNotificacoesPort(
-  deps: NotificacoesDeps,
-  contaId: string,
-): NotificacoesPort {
+export function createNotificationsPort(
+  deps: NotificationsDeps,
+  accountId: string,
+): NotificationsPort {
   return {
-    async emitir(e) {
+    async emit(e) {
       try {
-        await emitirNotificacao(deps, contaId, {
-          tipo: e.tipo,
-          entidadeRef: e.entidadeRef,
-          severidade: e.severidade,
-          titulo: e.titulo,
-          corpo: e.corpo,
+        await emitNotification(deps, accountId, {
+          type: e.type,
+          entityRef: e.entityRef,
+          severity: e.severity,
+          title: e.title,
+          body: e.body,
           dedupKey: e.dedupKey,
           payload: e.payload,
         });
@@ -58,11 +58,11 @@ export function criarNotificacoesPort(
         /* best-effort */
       }
     },
-    async resolver(e) {
+    async resolve(e) {
       try {
-        await resolverNotificacao(deps, contaId, {
-          tipo: e.tipo,
-          entidadeRef: e.entidadeRef,
+        await resolveNotification(deps, accountId, {
+          type: e.type,
+          entityRef: e.entityRef,
           dedupKey: e.dedupKey,
         });
       } catch {
@@ -73,47 +73,47 @@ export function criarNotificacoesPort(
 }
 
 /** Deps de domínio fiadas e reusadas entre requests (mesmo processo). */
-export interface DepsDominio {
+export interface DomainDeps {
   /** PrismaClient compartilhado. */
   db: PrismaClient;
   /** Cliente Shopee REAL (sempre real; construído do ambiente). */
   shopee: ShopeeClient;
   /** Deps do módulo de notificações (db + hub do processo). */
-  notificacoesDeps: NotificacoesDeps;
+  notificationsDeps: NotificationsDeps;
   /** Hub de eventos de notificação — fonte do SSE /stream/notificacoes. */
-  notificacaoHub: NotificacaoHub;
+  notificationHub: NotificationHub;
 }
 
 /** Overrides p/ teste (injeta fakes sem subir infra). */
-export interface CriarContextOpts {
-  contaId?: string;
-  deps?: Partial<DepsDominio>;
+export interface CreateContextOpts {
+  accountId?: string;
+  deps?: Partial<DomainDeps>;
 }
 
 /** Constrói (uma vez) as deps de domínio default do processo. */
-export function criarDepsDominio(overrides: Partial<DepsDominio> = {}): DepsDominio {
+export function createDomainDeps(overrides: Partial<DomainDeps> = {}): DomainDeps {
   const db = overrides.db ?? prismaSingleton;
-  const shopee = overrides.shopee ?? criarShopeeDoEnv();
-  const hub = overrides.notificacaoHub ?? notificacaoHub;
-  const notificacoesDeps: NotificacoesDeps = overrides.notificacoesDeps ?? {
+  const shopee = overrides.shopee ?? createShopeeFromEnv();
+  const hub = overrides.notificationHub ?? notificationHub;
+  const notificationsDeps: NotificationsDeps = overrides.notificationsDeps ?? {
     db,
     hub,
   };
-  return { db, shopee, notificacoesDeps, notificacaoHub: hub };
+  return { db, shopee, notificationsDeps, notificationHub: hub };
 }
 
 /** Contexto disponível em todo procedure. */
 export interface Context {
   /** Conta implícita (single-workspace). NUNCA vem do cliente. */
-  contaId: string;
+  accountId: string;
   db: PrismaClient;
   shopee: ShopeeClient;
   /** Deps do módulo de notificações (p/ list/marcar/contar). */
-  notificacoesDeps: NotificacoesDeps;
+  notificationsDeps: NotificationsDeps;
   /** Porta de notificações já ligada à conta (p/ as ações de domínio). */
-  notif: NotificacoesPort;
+  notif: NotificationsPort;
   /** Hub de eventos (SSE). */
-  notificacaoHub: NotificacaoHub;
+  notificationHub: NotificationHub;
   /** Idempotency-Key do header (mutations de efeito externo). Pode ser undefined. */
   idempotencyKey?: string;
   /** Acesso à request/reply Fastify quando houver (SSE/headers). */
@@ -122,7 +122,7 @@ export interface Context {
 }
 
 /** Lê o header Idempotency-Key (case-insensitive) da request, se houver. */
-export function lerIdempotencyKey(req?: FastifyRequest): string | undefined {
+export function readIdempotencyKey(req?: FastifyRequest): string | undefined {
   const raw = req?.headers["idempotency-key"];
   if (Array.isArray(raw)) return raw[0];
   return typeof raw === "string" ? raw : undefined;
@@ -132,19 +132,19 @@ export function lerIdempotencyKey(req?: FastifyRequest): string | undefined {
  * Fábrica do contexto por-request. Em produção o adapter Fastify passa
  * {req,res}; no smoke test passa-se `opts.deps` com fakes e nenhum req.
  */
-export function makeCreateContext(deps: DepsDominio, contaIdPadrao = CONTA_PADRAO) {
+export function makeCreateContext(deps: DomainDeps, defaultAccountId = DEFAULT_ACCOUNT) {
   return function createContext(
     args: { req?: FastifyRequest; res?: FastifyReply } = {},
   ): Context {
-    const contaId = contaIdPadrao;
+    const accountId = defaultAccountId;
     return {
-      contaId,
+      accountId,
       db: deps.db,
       shopee: deps.shopee,
-      notificacoesDeps: deps.notificacoesDeps,
-      notif: criarNotificacoesPort(deps.notificacoesDeps, contaId),
-      notificacaoHub: deps.notificacaoHub,
-      idempotencyKey: lerIdempotencyKey(args.req),
+      notificationsDeps: deps.notificationsDeps,
+      notif: createNotificationsPort(deps.notificationsDeps, accountId),
+      notificationHub: deps.notificationHub,
+      idempotencyKey: readIdempotencyKey(args.req),
       req: args.req,
       res: args.res,
     };
@@ -152,10 +152,10 @@ export function makeCreateContext(deps: DepsDominio, contaIdPadrao = CONTA_PADRA
 }
 
 /** Atalho p/ testes: contexto completo com deps default+overrides, sem Fastify. */
-export function criarContextDireto(opts: CriarContextOpts = {}): Context {
-  const deps = criarDepsDominio(opts.deps);
-  return makeCreateContext(deps, opts.contaId ?? CONTA_PADRAO)({});
+export function createContextDirect(opts: CreateContextOpts = {}): Context {
+  const deps = createDomainDeps(opts.deps);
+  return makeCreateContext(deps, opts.accountId ?? DEFAULT_ACCOUNT)({});
 }
 
 // Reexporta p/ conveniência dos routers/ações.
-export { NOTIF_NOOP, CONTA_PADRAO };
+export { NOTIF_NOOP, DEFAULT_ACCOUNT };
