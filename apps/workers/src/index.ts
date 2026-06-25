@@ -689,9 +689,9 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         onInbound(
           {
             ...pipelineDeps,
-            loadCampaignByEntryGroup: (cid, jid) =>
-              loadCampaignByEntryGroup(prisma, cid, jid),
-            isEcho: (cid, mid) => echoGuard.isOurs(cid as ChipIdContract, mid as MessageId),
+            loadCampaignByEntryGroup: (accountId, jid) =>
+              loadCampaignByEntryGroup(prisma, accountId, jid),
+            isEcho: (chipId, mid) => echoGuard.isOurs(chipId as ChipIdContract, mid as MessageId),
             applyReact: async (m, reaction) => {
               await transport.react(
                 m.entryGroupJid as Jid,
@@ -857,8 +857,8 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   // banco. Idempotente: sem item pendente → no-op.
   const revertDeps: RevertDeps = {
     db: prisma,
-    queue: { cancel: (cid, target) => queue.cancel(cid as AccountId, target) },
-    transportByChip: (cid) => opts.transportByChip?.(cid) ?? null,
+    queue: { cancel: (accountId, target) => queue.cancel(accountId as AccountId, target) },
+    transportByChip: (chipId) => opts.transportByChip?.(chipId) ?? null,
     groupJid: async (groupId) => {
       const g = await prisma.group.findUnique({
         where: { id: groupId },
@@ -890,7 +890,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       ),
     // NotParticipant no envio = prova que o chip saiu do grupo → participa=false
     // (e membership=saiu se nenhum chip restante cobre). Auto-cura sem pull.
-    onNotParticipant: (_cid, groupId) =>
+    onNotParticipant: (_accountId, groupId) =>
       void withAccount(
         accountId,
         async (tx) => {

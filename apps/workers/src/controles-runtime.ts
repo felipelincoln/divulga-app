@@ -55,7 +55,7 @@ export function publishRuntimeControls(
   REGISTRY.set(accountId, {
     // adapta a assinatura: o domínio passa contaId:string; a Fila exige ContaId.
     queue: {
-      cancel: (cid, target) => queue.cancel(cid as AccountId, target),
+      cancel: (accountId, target) => queue.cancel(accountId as AccountId, target),
     },
     transportByChip: (chipId) => registry.transportOf(chipId),
     allChips: () => registry.all().map((c) => c.chipId),
