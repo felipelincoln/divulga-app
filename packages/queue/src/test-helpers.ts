@@ -70,8 +70,27 @@ export function newJob(
   };
 }
 
+/**
+ * HARD GUARD. `cleanup()` does GLOBAL `deleteMany` on chips/groups/jobs/etc, so
+ * running the suite against the DEV database WIPES it (this happened once and lost
+ * the paired chip + campaign + groups). Refuse unless DATABASE_URL clearly names a
+ * TEST database, or ALLOW_DEV_DB_WIPE=1 is set explicitly.
+ */
+function assertTestDatabase(): void {
+  const url = process.env.DATABASE_URL ?? "";
+  const looksLikeTest = /test/i.test(url);
+  if (!looksLikeTest && process.env.ALLOW_DEV_DB_WIPE !== "1") {
+    throw new Error(
+      "[test-helpers] cleanup() refuses to run — DATABASE_URL is not a TEST database " +
+        `(${url.replace(/:[^:@/]*@/, ":***@")}). Point the tests at a dedicated test DB ` +
+        "(e.g. divulga_test) or set ALLOW_DEV_DB_WIPE=1 to override. This guards the dev DB.",
+    );
+  }
+}
+
 /** Deletes the account's jobs/tombstones/leases — isolation between tests. */
 export async function cleanup(): Promise<void> {
+  assertTestDatabase();
   await withAccount(DEFAULT_ACCOUNT, async (tx) => {
     await tx.dispatch.deleteMany({});
     await tx.outbox.deleteMany({});
