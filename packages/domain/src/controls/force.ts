@@ -32,6 +32,7 @@ import type { Job } from "@divulga/contracts";
 
 import { cooldownCycle } from "../producers/ids.js";
 import { jobRow } from "../producers/pipeline.js";
+import { firstWindowOpen } from "../producers/schedule.js";
 import { deriveForcedSeq, forcedJobId } from "./ids.js";
 
 export interface ForceDeps {
@@ -62,6 +63,12 @@ export interface ForceInput {
   rateKey: string;
   /** The campaign's blast policy (absent = free-pass). */
   blastPolicy?: Job["blast_policy"];
+  /**
+   * Account IANA timezone — the campaign window/days are evaluated in THIS tz to
+   * compute the forced job's `available_at` (a forced send RESPECTS the window).
+   * Default `America/Sao_Paulo`. Ignored when there is no `blastPolicy` (free-pass).
+   */
+  timezone?: string;
   /** Duration of the active cooldown (to derive the cycle). Default 12h. */
   cooldownDurationMs?: number;
 }
@@ -179,8 +186,23 @@ export async function force(
         post: e.post,
         ...(e.blastPolicy ? { blast_policy: e.blastPolicy } : {}),
       };
+      // WINDOW-RESPECTING FORCE (Bug 3): the redesigned `tickGating` no longer
+      // windows anything (it only promotes available_at <= now), so a forced job
+      // born `eligible` at e.g. 02:00 would fire IMMEDIATELY, outside the campaign
+      // window. We compute the round's `available_at` = the first window open
+      // (now if already inside the window, else the next open) and pass it into
+      // jobRow → the force fires now when in-window, else holds to the next open.
+      // No blastPolicy (free-pass / quick-blast has no force route) → unchanged now.
+      const availableAt = e.blastPolicy
+        ? firstWindowOpen(
+            now,
+            e.blastPolicy.window,
+            e.blastPolicy.week_days,
+            e.timezone ?? "America/Sao_Paulo",
+          )
+        : now;
       await tx.job.createMany({
-        data: [jobRow(envelope, now)],
+        data: [jobRow(envelope, now, availableAt)],
         skipDuplicates: true,
       });
       await tx.outbox.createMany({

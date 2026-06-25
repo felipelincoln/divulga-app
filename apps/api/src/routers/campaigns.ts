@@ -24,6 +24,7 @@ import { withAccount, Prisma } from "@divulga/db";
 import {
   revertJob as revertJobDomain,
   classifyDispatchAction,
+  campaignJobId,
   buildPost,
   restampRounds,
   PREVIEW_DEFAULT,
@@ -496,91 +497,146 @@ export const campaignsRouter = router({
     }),
 
   // ── DISPATCHES (per (link × output group), for the per-dispatch UI) ─────────
-  // One row per (CampaignLinkStatus × CampaignGroup) so the UI can act on a single
-  // dispatch. The deterministic campaignJobId is NOT recomputed in SQL: we join
-  // through `reservation_cooldown` (rc), the SOURCE OF TRUTH that holds the job_id
-  // of the (product × group × cycle) the link actually reserved (forced_seq='' =
-  // the normal/original reservation). A missing rc row for a resolved link means
-  // the reservation INSERT returned 0 → cooldown-blocked (scenario B). Then
-  // LEFT JOIN job + dispatch on rc.job_id. `action`:
+  // One row per (CampaignLinkStatus × its STORED targetGroup) so the UI can act on
+  // a single dispatch. We derive the fan-out from `cls.target_groups` (captured at
+  // ingestion) — NOT from `campaign_group`, which `update()` mutably replaces and
+  // would mis-attribute a link's historical targets.
+  //
+  // For each (link × stored group) we recompute the DETERMINISTIC
+  //   jobId = campaignJobId(account, cls.canonicalProductId, group, cls.cooldownCycle)
+  // (the same id the pipeline minted) and LEFT JOIN job + dispatch on it. `action`:
   //   'revert' — a delivered Job/Dispatch (a real sent message) exists;
-  //   'force'  — resolved link but NO reservation/job for that group (blocked);
+  //   'force'  — resolved link but NO job for that group (cooldown-blocked) → the
+  //              row carries rawLink + group so the UI can `forceDispatch`;
   //   'none'   — job pending / in-flight (nothing to undo yet).
-  // Keyset-paginated by campaign_link_status.id (the link is the cursor anchor).
+  //
+  // Keyset-paginated by cls.id ONLY (one cursor per LINK): we LIMIT links, then
+  // expand each link's bounded `target_groups` in memory → a link never splits
+  // across a page boundary (the prior LIMIT-on-(link×group) dropped rows).
   dispatches: publicProcedure
     .input(z.object({ campaignId: z.string().uuid() }).merge(cursorInput))
     .query(async ({ ctx, input }) => {
       const limit = input.limit ?? 50;
-      const rows = await withAccount(
+
+      // (1) Page the LINKS (keyset by cls.id). Each carries its stored fan-out
+      //     target set + the product/cycle anchor for the deterministic job_id.
+      const links = await withAccount(
         ctx.accountId,
         (tx) =>
-          tx.$queryRaw<
-            Array<{
-              linkStatusId: string;
-              rawLink: string;
-              canonicalProductId: string | null;
-              groupId: string;
-              groupSubject: string;
-              jobId: string | null;
-              state: string | null;
-              messageId: string | null;
-              chipId: string | null;
-              hasDispatch: boolean;
-            }>
-          >`
-            SELECT cls.id                 AS "linkStatusId",
-                   cls.raw_link           AS "rawLink",
-                   cls.canonical_product_id AS "canonicalProductId",
-                   cg.group_id            AS "groupId",
-                   g.subject              AS "groupSubject",
-                   j.job_id               AS "jobId",
-                   j.state::text          AS "state",
-                   d.message_id           AS "messageId",
-                   d.chip_id              AS "chipId",
-                   (d.job_id IS NOT NULL) AS "hasDispatch"
-            FROM campaign_link_status cls
-            JOIN campaign_group cg ON cg.campaign_id = cls.campaign_id
-            JOIN "group" g ON g.id = cg.group_id
-            LEFT JOIN reservation_cooldown rc
-              ON  rc.account_id            = cls.account_id
-              AND rc.canonical_product_id  = cls.canonical_product_id
-              AND rc.group_id              = cg.group_id
-              AND rc.cooldown_cycle        = cls.cooldown_cycle
-              AND rc.forced_seq            = ''
-            LEFT JOIN job j ON j.job_id = rc.job_id
-            LEFT JOIN dispatch d ON d.job_id = j.job_id
-            WHERE cls.account_id = ${ctx.accountId}
-              AND cls.campaign_id = ${input.campaignId}
-              ${input.cursor ? Prisma.sql`AND cls.id < ${input.cursor}` : Prisma.empty}
-            ORDER BY cls.id DESC, cg.group_id ASC
-            LIMIT ${limit + 1}
-          `,
+          tx.campaignLinkStatus.findMany({
+            where: { accountId: ctx.accountId, campaignId: input.campaignId },
+            orderBy: { id: "desc" },
+            take: limit + 1,
+            ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
+            select: {
+              id: true,
+              rawLink: true,
+              canonicalProductId: true,
+              cooldownCycle: true,
+              targetGroups: true,
+            },
+          }),
         ctx.db,
       );
 
-      const hasMore = rows.length > limit;
-      const sliced = hasMore ? rows.slice(0, limit) : rows;
-      const items = sliced.map((r) => ({
-        linkStatusId: r.linkStatusId,
-        rawLink: r.rawLink,
-        groupId: r.groupId,
-        groupSubject: r.groupSubject,
-        jobId: r.jobId,
-        state: r.state,
-        messageId: r.messageId,
-        chipId: r.chipId,
-        // 'revert' (delivered) | 'force' (cooldown-blocked) | 'none' (pending/in-flight).
-        action: classifyDispatchAction({
-          canonicalProductId: r.canonicalProductId,
-          jobId: r.jobId,
-          state: r.state,
-          hasDispatch: r.hasDispatch,
-        }),
-      }));
+      const hasMore = links.length > limit;
+      const pageLinks = hasMore ? links.slice(0, limit) : links;
+
+      // (2) Expand each link's STORED targetGroups → (link, group) pairs, and mint
+      //     the deterministic campaignJobId per pair (only when product+cycle are
+      //     known; a fully-blocked link still has them, see closeLinkStatusFanout).
+      type Pair = {
+        linkStatusId: string;
+        rawLink: string;
+        canonicalProductId: string | null;
+        groupId: string;
+        jobId: string | null;
+      };
+      const pairs: Pair[] = [];
+      for (const l of pageLinks) {
+        for (const groupId of l.targetGroups) {
+          const jobId =
+            l.canonicalProductId !== null && l.cooldownCycle !== null
+              ? campaignJobId({
+                  accountId: ctx.accountId,
+                  canonicalProductId: l.canonicalProductId,
+                  groupId,
+                  cycle: l.cooldownCycle,
+                })
+              : null;
+          pairs.push({
+            linkStatusId: l.id,
+            rawLink: l.rawLink,
+            canonicalProductId: l.canonicalProductId,
+            groupId,
+            jobId,
+          });
+        }
+      }
+
+      // (3) Batch-resolve the jobs/dispatches (by jobId) and group subjects (by
+      //     groupId). A missing job for a (resolved-link, group) = cooldown-blocked.
+      const jobIds = [...new Set(pairs.map((p) => p.jobId).filter((x): x is string => x !== null))];
+      const groupIds = [...new Set(pairs.map((p) => p.groupId))];
+
+      const [jobs, dispatchesRows, groups] = await withAccount(
+        ctx.accountId,
+        (tx) =>
+          Promise.all([
+            jobIds.length
+              ? tx.job.findMany({
+                  where: { accountId: ctx.accountId, jobId: { in: jobIds } },
+                  select: { jobId: true, state: true },
+                })
+              : Promise.resolve([] as { jobId: string; state: string }[]),
+            jobIds.length
+              ? tx.dispatch.findMany({
+                  where: { accountId: ctx.accountId, jobId: { in: jobIds } },
+                  select: { jobId: true, messageId: true, chipId: true },
+                })
+              : Promise.resolve([] as { jobId: string; messageId: string; chipId: string }[]),
+            groupIds.length
+              ? tx.group.findMany({
+                  where: { id: { in: groupIds } },
+                  select: { id: true, subject: true },
+                })
+              : Promise.resolve([] as { id: string; subject: string }[]),
+          ]),
+        ctx.db,
+      );
+
+      const jobState = new Map(jobs.map((j) => [j.jobId, j.state]));
+      const dispatchByJob = new Map(dispatchesRows.map((d) => [d.jobId, d]));
+      const subjectByGroup = new Map(groups.map((g) => [g.id, g.subject]));
+
+      const items = pairs.map((p) => {
+        // The job exists only when a row was actually minted for this (link,group).
+        const state = p.jobId !== null ? (jobState.get(p.jobId) ?? null) : null;
+        const hasJob = p.jobId !== null && state !== null;
+        const d = p.jobId !== null ? (dispatchByJob.get(p.jobId) ?? null) : null;
+        return {
+          linkStatusId: p.linkStatusId,
+          rawLink: p.rawLink,
+          groupId: p.groupId,
+          groupSubject: subjectByGroup.get(p.groupId) ?? "",
+          jobId: hasJob ? p.jobId : null,
+          state,
+          messageId: d?.messageId ?? null,
+          chipId: d?.chipId ?? null,
+          // 'revert' (delivered) | 'force' (cooldown-blocked) | 'none' (pending/in-flight).
+          action: classifyDispatchAction({
+            canonicalProductId: p.canonicalProductId,
+            jobExists: hasJob,
+            state,
+            hasDispatch: d !== null,
+          }),
+        };
+      });
 
       return {
         items,
-        nextCursor: hasMore ? sliced[sliced.length - 1]!.linkStatusId : undefined,
+        // Cursor anchors on the LAST link of the page (one cursor per link).
+        nextCursor: hasMore ? pageLinks[pageLinks.length - 1]!.id : undefined,
       };
     }),
 
@@ -673,16 +729,29 @@ async function requeuePending(
   const tz = account?.timezone ?? "America/Sao_Paulo";
 
   // Pull the pending jobs ordered by round (available_at) then arrival.
-  const pending = await tx.job.findMany({
-    where: {
-      accountId,
-      batchId: campaignId,
-      state: "pending",
-      subState: { in: ["awaiting_window", "eligible"] },
-    },
-    select: { jobId: true, availableAt: true, depositedAt: true },
-    orderBy: [{ availableAt: "asc" }, { depositedAt: "asc" }],
-  });
+  //
+  // EXCLUDE FORCED JOBS (Bug 2): a forced send (controls/force.ts) is born
+  // pending/eligible and ALSO carries batch_id = campaignId, so a naive sweep
+  // would re-stamp a freshly-FORCED, not-yet-leased job into a FUTURE round —
+  // delaying the operator's deliberate override. A forced job writes its
+  // reservation_cooldown with forced_seq != '' (the normal/round jobs use ''),
+  // so we keep ONLY the jobs whose reservation is the normal one. The LEFT JOIN +
+  // `forced_seq = ''` guard also keeps any (defensive) job without a reservation.
+  const pending = await tx.$queryRaw<
+    Array<{ jobId: string; availableAt: Date | null; depositedAt: Date | null }>
+  >`
+    SELECT j.job_id        AS "jobId",
+           j.available_at  AS "availableAt",
+           j.deposited_at  AS "depositedAt"
+    FROM job j
+    LEFT JOIN reservation_cooldown rc ON rc.job_id = j.job_id
+    WHERE j.account_id = ${accountId}
+      AND j.batch_id   = ${campaignId}
+      AND j.state      = 'pending'::"JobState"
+      AND j.sub_state IN ('awaiting_window'::"JobSubState", 'eligible'::"JobSubState")
+      AND (rc.job_id IS NULL OR rc.forced_seq = '')
+    ORDER BY j.available_at ASC, j.deposited_at ASC
+  `;
 
   // Reset the campaign cursor first (no rounds scheduled yet).
   await tx.campaign.update({

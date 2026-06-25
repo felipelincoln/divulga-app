@@ -105,11 +105,24 @@ function tzOffsetMinutes(instant: Date, tz: string): number {
 
 /**
  * Constructs the UTC `Date` for "calendar day (y/m/d) at `minutesOfDay` local in
- * `tz`". Correct across the tz offset: we take the naive UTC instant for that wall
- * clock, then re-derive the actual offset AT that instant and subtract it (a
- * second pass would matter only around a DST transition at that exact minute —
- * out of scope for the fixed-offset SP target; the single correction is exact for
- * fixed offsets and within one DST step otherwise).
+ * `tz`". Correct across the tz offset AND across DST transitions.
+ *
+ * `naiveUtc` is the wall clock read AS IF it were UTC. The real instant is
+ * `naiveUtc - offset`, where `offset` is tz's UTC offset (local − UTC). But the
+ * offset is itself a function of the instant: around a DST step, the offset at the
+ * naive instant can differ from the offset at the corrected instant, which is an
+ * off-by-one (one DST step, typically ±60min). So we iterate to a FIXPOINT:
+ * subtract the offset, re-derive the offset AT that candidate, and if it changed,
+ * correct once more with the new offset. One DST step needs ≤1 extra pass; we cap
+ * at 2 iterations and stop on convergence. For fixed-offset zones (São Paulo) the
+ * offset never changes, so this stays exact and costs no extra correction.
+ *
+ * Edge cases at the boundary:
+ *  - SPRING-FORWARD gap (local 02:00–03:00 in New York on 2026-03-08 doesn't
+ *    exist): the fixpoint maps the wall clock FORWARD past the gap (02:30 → 03:30),
+ *    consistently.
+ *  - FALL-BACK overlap (local 01:00–02:00 occurs twice): we pick the FIRST
+ *    occurrence (the pre-transition offset) consistently.
  */
 function localWallToUtc(
   year: number,
@@ -121,10 +134,18 @@ function localWallToUtc(
   const h = Math.floor(minutesOfDay / 60);
   const m = minutesOfDay % 60;
   const naiveUtc = Date.UTC(year, month - 1, day, h, m, 0);
-  const offset = tzOffsetMinutes(new Date(naiveUtc), tz);
-  // local = utc + offset  ⇒  utc = local - offset. `naiveUtc` IS the wall clock
-  // read as UTC, so the real UTC instant is naiveUtc - offset.
-  return new Date(naiveUtc - offset * 60000);
+  // local = utc + offset  ⇒  utc = naiveUtc - offset.
+  let offset = tzOffsetMinutes(new Date(naiveUtc), tz);
+  let utc = naiveUtc - offset * 60000;
+  // Fixpoint: re-derive the offset AT the candidate; if it differs from the offset
+  // we applied (a DST step), re-correct with the new offset. ≤2 passes converge.
+  for (let i = 0; i < 2; i++) {
+    const offsetAtCandidate = tzOffsetMinutes(new Date(utc), tz);
+    if (offsetAtCandidate === offset) break;
+    offset = offsetAtCandidate;
+    utc = naiveUtc - offset * 60000;
+  }
+  return new Date(utc);
 }
 
 /** Does this local weekday belong to the active set? Empty set = all days. */

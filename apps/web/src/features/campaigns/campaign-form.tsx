@@ -387,14 +387,18 @@ export function CampaignFormFields({
       select: (d): { state: string } => d as unknown as { state: string },
     })
   )
-  const shopeeActive = shopeeQuery.data?.state === 'active'
+  // Only trust active/inactive once the query has SETTLED — during the initial
+  // fetch `data` is undefined, so `shopeeActive` would be a false negative and
+  // wrongly force-off a persisted convertAffiliate on edit (see audit #1).
+  const shopeeResolved = shopeeQuery.isSuccess
+  const shopeeActive = shopeeResolved && shopeeQuery.data?.state === 'active'
 
-  // Force convertAffiliate off whenever Shopee isn't active.
+  // Force convertAffiliate off only once we KNOW Shopee isn't active.
   useEffect(() => {
-    if (!shopeeActive && values.convertAffiliate) {
+    if (shopeeResolved && !shopeeActive && values.convertAffiliate) {
       setValues((v) => ({ ...v, convertAffiliate: false }))
     }
-  }, [shopeeActive, values.convertAffiliate, setValues])
+  }, [shopeeResolved, shopeeActive, values.convertAffiliate, setValues])
 
   function patch(p: Partial<CampaignFormValues>) {
     setValues((v) => ({ ...v, ...p }))
@@ -551,6 +555,9 @@ export function CampaignFormFields({
                 )
               })}
             </div>
+            <p className='text-xs text-muted-foreground'>
+              Nenhum dia selecionado = todos os dias.
+            </p>
           </div>
         </div>
 
@@ -597,15 +604,17 @@ export function CampaignFormFields({
           <div className='space-y-0.5'>
             <Label htmlFor='campanha-converter'>Converter afiliado</Label>
             <p className='text-xs text-muted-foreground'>
-              {shopeeActive
-                ? 'Reescreve links para o seu identificador de afiliado.'
-                : 'Cadastre e valide suas credenciais Shopee para ativar'}
+              {!shopeeResolved
+                ? 'Verificando suas credenciais Shopee…'
+                : shopeeActive
+                  ? 'Reescreve links para o seu identificador de afiliado.'
+                  : 'Cadastre e valide suas credenciais Shopee para ativar'}
             </p>
           </div>
           <Switch
             id='campanha-converter'
             checked={values.convertAffiliate}
-            disabled={!shopeeActive}
+            disabled={!shopeeResolved || !shopeeActive}
             onCheckedChange={(checked) =>
               patch({ convertAffiliate: shopeeActive ? checked : false })
             }
@@ -784,6 +793,12 @@ export function buildCampaignPayload(
   if (!Number.isFinite(intervalMin) || intervalMin <= 0) {
     return { ok: false, message: 'Intervalo deve ser maior que zero.' }
   }
+  // A campaign with no output groups makes no sense — and the backend only
+  // re-syncs groups when targetGroupIds is present, so clearing all of them on
+  // edit would silently no-op and keep blasting the old set (audit #3).
+  if (values.targetGroupIds.length === 0) {
+    return { ok: false, message: 'Selecione ao menos um grupo de saída.' }
+  }
 
   return {
     ok: true,
@@ -792,9 +807,7 @@ export function buildCampaignPayload(
       templateBody: values.templateBody,
       templateValidated: validation.ok,
       ...(values.couponId !== NONE ? { couponId: values.couponId } : {}),
-      ...(values.targetGroupIds.length > 0
-        ? { targetGroupIds: values.targetGroupIds }
-        : {}),
+      targetGroupIds: values.targetGroupIds,
       window: { start: values.windowStart, end: values.windowEnd },
       ...(values.daysOfWeek.length > 0 ? { daysOfWeek: values.daysOfWeek } : {}),
       intervalMs: Math.round(intervalMin * 60_000),

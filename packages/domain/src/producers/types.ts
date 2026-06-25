@@ -111,6 +111,13 @@ export interface ProcessLinkInput {
 export interface ProcessLinkResult {
   outcome: "resolved" | "link_invalid" | "transient_error";
   canonicalProductId?: string;
+  /**
+   * The group ids this link fanned out to (the resolved target set at ingestion).
+   * Persisted on the CampaignLinkStatus (`targetGroups`) so the per-dispatch log
+   * derives its (link × group) rows from the HISTORICAL fan-out target, not the
+   * mutable `campaign_group`. Empty when there was no resolution/coverage.
+   */
+  targetGroups: string[];
   /** eligible targets (membership/curation ok). */
   expectedGroups: number;
   /** ones that actually became job+outbox. */

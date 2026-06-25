@@ -290,6 +290,7 @@ export async function processLink(
   const now = (deps.now ?? (() => new Date()))();
   const empty: ProcessLinkResult = {
     outcome: "resolved",
+    targetGroups: [],
     expectedGroups: 0,
     firedGroups: 0,
     groupsInCooldown: 0,
@@ -437,6 +438,10 @@ export async function processLink(
   return {
     outcome: "resolved",
     canonicalProductId,
+    // The fan-out target set captured at ingestion — every group we attempted a
+    // reservation for (fired OR cooldown-blocked). The per-dispatch log derives
+    // its (link × group) rows from THIS, persisted on the CampaignLinkStatus.
+    targetGroups: [...groups],
     expectedGroups: groups.length,
     firedGroups,
     groupsInCooldown,

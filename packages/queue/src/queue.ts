@@ -52,7 +52,6 @@ interface JobRow {
   batch_id: string;
   rate_key: string;
   post: unknown;
-  template_version: number | null;
   blast_policy: unknown;
   state: string;
   sub_state: string | null;
@@ -277,7 +276,7 @@ class QueueImpl implements Queue {
         //    held lanes. SKIP LOCKED guarantees concurrent pulls never collide.
         const rows = await tx.$queryRaw<JobRow[]>`
           SELECT job_id, account_id, group_id, source, batch_id, rate_key,
-                 post, template_version, blast_policy, state, sub_state,
+                 post, blast_policy, state, sub_state,
                  available_at, deposited_at, terminal_reason
           FROM job
           WHERE account_id = ${req.account_id}
@@ -718,7 +717,6 @@ function rowToJob(row: JobRow): Job {
     batch_id: row.batch_id as never,
     rate_key: row.rate_key as never,
     post: row.post as Job["post"],
-    template_version: row.template_version ?? undefined,
     blast_policy: (row.blast_policy as Job["blast_policy"]) ?? undefined,
   };
 }

@@ -146,14 +146,14 @@ export async function revert(
   const dispatches = await withAccount(
     accountId,
     (tx) => tx.$queryRaw<BatchDispatch[]>`
-      SELECT d.job_id       AS "idPedido",
+      SELECT d.job_id       AS "jobId",
              d.chip_id         AS "chipId",
              d.message_id      AS "messageId",
-             p.group_id        AS "grupoId",
-             d.send_called    AS "sendChamado",
-             d.ack_received    AS "ackRecebido",
+             p.group_id        AS "groupId",
+             d.send_called    AS "sendCalled",
+             d.ack_received    AS "ackReceived",
              p.state          AS "state",
-             p.sub_state      AS "subEstado"
+             p.sub_state      AS "subState"
       FROM dispatch d
       JOIN job p ON p.job_id = d.job_id
       WHERE d.account_id = ${accountId} AND d.batch_id = ${batchId}

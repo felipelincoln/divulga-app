@@ -166,7 +166,11 @@ export type ForceLinkResult =
  *
  * Idempotent by idempotency_key (same key for all groups of the click; the domain
  * dedups by force_action). The campaign's blast policy travels in the forced job
- * (same windows/interval); rate_key = group (as in the campaign).
+ * (same windows/interval); rate_key = group (as in the campaign). The forced job
+ * RESPECTS the campaign window: domain `force` stamps its `available_at` from
+ * firstWindowOpen(now, window, days, tz) — it fires now if inside the window, else
+ * holds to the next window open (no 3am blasts), since the redesigned `tickGating`
+ * no longer windows anything (it merely promotes available_at <= now).
  */
 export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
   const deps = await defaultDepsForAccount(e.accountId);
@@ -209,6 +213,9 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
         post: p.post,
         rateKey: p.rateKey,
         ...(blastPolicy ? { blastPolicy } : {}),
+        // The campaign window/days are evaluated in the account's tz so the forced
+        // job's available_at respects the window (no 3am blasts — Bug 3).
+        timezone: campaign.timezone,
         cooldownDurationMs: campaign.cooldownDurationMs,
       },
     );

@@ -9,6 +9,7 @@ import type { ProcessLinkResult } from "./types.js";
 function res(p: Partial<ProcessLinkResult>): ProcessLinkResult {
   return {
     outcome: "resolved",
+    targetGroups: [],
     expectedGroups: 0,
     firedGroups: 0,
     groupsInCooldown: 0,

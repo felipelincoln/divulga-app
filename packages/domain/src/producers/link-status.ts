@@ -90,14 +90,17 @@ export async function seedLinkStatusCount(
   // transient_error keeps ⌛: nothing to seed nor fix (reschedulable).
   if (r.outcome === "transient_error") return null;
 
-  // No group fired → no terminal will come: close now (❌ or ⚠️).
+  // No group fired → no terminal will come: close now (❌ or ⚠️). We STILL thread
+  // product/cycle/targetGroups through so the fully-blocked row carries the fan-out
+  // anchor the per-dispatch log needs (it derives `force` rows from these).
   if (r.firedGroups === 0) {
-    return closeLinkStatusFanout(deps, linkStatusId, accountId, r);
+    return closeLinkStatusFanout(deps, linkStatusId, accountId, r, cycle);
   }
 
   // There are groups with jobs in flight → mark in_progress and seed the expected
-  // count + product/cycle for the terminal handler to match. CAS on hourglass
-  // ensures it's seeded only once (idempotent for fan-out replay).
+  // count + product/cycle + targetGroups for the terminal handler AND the per-
+  // dispatch log to match. CAS on hourglass ensures it's seeded only once
+  // (idempotent for fan-out replay).
   await withAccount(
     accountId,
     (tx) => tx.$executeRaw`
@@ -108,6 +111,7 @@ export async function seedLinkStatusCount(
           delivered_groups = 0,
           canonical_product_id = COALESCE(canonical_product_id, ${r.canonicalProductId ?? null}),
           cooldown_cycle = ${cycle},
+          target_groups = ${r.targetGroups},
           updated_at = ${now}
       WHERE id = ${linkStatusId}
         AND applied_reaction = 'hourglass'
@@ -153,6 +157,7 @@ export async function closeLinkStatusFanout(
   linkStatusId: string,
   accountId: string,
   r: ProcessLinkResult,
+  cycle?: bigint | null,
 ): Promise<FinalReaction | null> {
   const now = (deps.now ?? (() => new Date()))();
   const t = fanoutTransition(r);
@@ -163,6 +168,12 @@ export async function closeLinkStatusFanout(
   return withAccount(
     accountId,
     async (tx) => {
+      // ALSO persist product/cycle/targetGroups on the fully-blocked path (the
+      // fired path seeds them via `seedLinkStatusCount`). Without this, a fully-
+      // cooldown-blocked link would carry NULL anchors and the per-dispatch log
+      // could never reach its `force` rows. COALESCE keeps the product if already
+      // set (monotonic); cycle/targetGroups only land when supplied (close-now
+      // edge of `seedLinkStatusCount`), else leave them untouched.
       const upd = await tx.$executeRaw`
         UPDATE campaign_link_status
         SET status = ${t.status}::"LinkStatus",
@@ -170,6 +181,11 @@ export async function closeLinkStatusFanout(
             reason = ${t.reason ?? null},
             expected_groups = ${r.expectedGroups},
             terminal_groups = ${r.firedGroups},
+            canonical_product_id = COALESCE(canonical_product_id, ${r.canonicalProductId ?? null}),
+            cooldown_cycle = COALESCE(${cycle ?? null}, cooldown_cycle),
+            target_groups = CASE WHEN cardinality(target_groups) = 0
+                                 THEN ${r.targetGroups}
+                                 ELSE target_groups END,
             updated_at = ${now}
         WHERE id = ${linkStatusId}
           AND applied_reaction = 'hourglass'

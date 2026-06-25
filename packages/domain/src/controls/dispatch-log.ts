@@ -12,18 +12,20 @@
 //   'none'   — anything else (pending / in-flight / unresolved): nothing to undo
 //              yet, nothing was blocked.
 //
-// The SQL edge (campaigns.dispatches) joins CampaignLinkStatus × CampaignGroup
-// LEFT JOIN reservation_cooldown (the job_id source of truth) LEFT JOIN job +
-// dispatch, and feeds the row shape below into this pure classifier.
+// The edge (campaigns.dispatches) expands each link's STORED `targetGroups`
+// (captured at ingestion) into (link × group) pairs, recomputes the deterministic
+// campaignJobId per pair, LEFT JOINs job + dispatch on it, and feeds the row shape
+// below into this pure classifier. `jobExists` is the answer to "did a job get
+// minted for this (link, group)?" — false = the group was cooldown-blocked.
 
 export type DispatchAction = "revert" | "force" | "none";
 
-/** Row shape from the dispatches join needed to classify the action. */
+/** Row shape (one per link × stored group) needed to classify the action. */
 export interface DispatchLogRow {
   /** the link's resolved canonical product (null = link didn't resolve). */
   canonicalProductId: string | null;
-  /** the deterministic job_id for (product × group × cycle), or null if none. */
-  jobId: string | null;
+  /** true if a job row exists for this (link, group) — false = cooldown-blocked. */
+  jobExists: boolean;
   /** the job's state (e.g. 'delivered'), or null when there is no job. */
   state: string | null;
   /** true if a Dispatch row exists for the job (a real sent message). */
@@ -32,15 +34,15 @@ export interface DispatchLogRow {
 
 /**
  * Classifies the action for one (link × group) dispatch row. Pure.
- *  - delivered Job/Dispatch (real sent message) → 'revert';
- *  - resolved link but NO job for the group (cooldown-blocked) → 'force';
- *  - otherwise → 'none'.
+ *  - a job exists AND it's a real sent message (delivered OR has a Dispatch) → 'revert';
+ *  - resolved link (product known) but NO job for the group (cooldown-blocked) → 'force';
+ *  - otherwise (job pending/in-flight, or unresolved link) → 'none'.
  */
 export function classifyDispatchAction(r: DispatchLogRow): DispatchAction {
-  const delivered = r.jobId !== null && (r.hasDispatch || r.state === "delivered");
+  const delivered = r.jobExists && (r.hasDispatch || r.state === "delivered");
   if (delivered) return "revert";
-  // resolved link (product known) but no reservation/job for this group → blocked.
-  const blocked = r.canonicalProductId !== null && r.jobId === null;
+  // resolved link (product known) but no job for this group → cooldown-blocked.
+  const blocked = r.canonicalProductId !== null && !r.jobExists;
   if (blocked) return "force";
   return "none";
 }

@@ -567,6 +567,12 @@ model CampaignLinkStatus {
   canonicalProductId String?           @map("canonical_product_id")
   canonicalProduct   CanonicalProduct? @relation(fields: [canonicalProductId], references: [id])
 
+  /// Group ids p/ os quais este link fez fan-out, capturados NA INGESTÃO (tanto no
+  /// caminho fired quanto no fully-blocked). O per-dispatch log deriva as linhas
+  /// (link × group) DESTE array — nunca do `campaign_group` corrente (que o
+  /// `update()` substitui mutavelmente, perdendo o alvo histórico do disparo).
+  targetGroups String[] @map("target_groups")
+
   status LinkStatus @default(received)
   reason String?
 

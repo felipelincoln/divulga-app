@@ -27,8 +27,13 @@ export type TemplateValidation =
 // Balanced-block validation: every {{cupom}} / {{^cupom}} must be matched by a
 // {{/cupom}}, properly nested, and no stray closing tag. Mirrors the domain
 // parser's contract without calling the backend.
+//
+// NO internal whitespace allowed: the domain parser (packages/domain/src/
+// assembly/template-parse.ts RE_OPEN/RE_CLOSE) has no `\s*`, so `{{ cupom }}`
+// is rendered as LITERAL text there. Tolerating it here would let a template
+// "validate" yet leak raw braces into the WhatsApp message (audit #2).
 export function validateTemplateBody(body: string): TemplateValidation {
-  const tokenRe = /\{\{\s*(\^?cupom|\/cupom)\s*\}\}/g
+  const tokenRe = /\{\{(\^?cupom|\/cupom)\}\}/g
   const stack: string[] = []
   let match: RegExpExecArray | null
   while ((match = tokenRe.exec(body)) !== null) {
