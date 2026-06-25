@@ -22,8 +22,8 @@ function tb() {
   });
 }
 
-describe("INVARIANTE chave central nunca gera link", () => {
-  it("o cliente central não expõe gerarLinkAfiliado (capacidade física ausente)", () => {
+describe("INVARIANT central key never generates a link", () => {
+  it("the central client does not expose generateAffiliateLink (physical capability absent)", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
@@ -38,7 +38,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     expect(c.central.generatesLink).toBe(false);
   });
 
-  it("só o cliente da conta gera link (geraLink === true)", () => {
+  it("only the account client generates a link (generatesLink === true)", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
@@ -52,7 +52,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     expect(c.account!.generatesLink).toBe(true);
   });
 
-  it("sem chaves de conta, a fachada NÃO expõe conversão (link genérico)", () => {
+  it("without account keys, the facade does NOT expose conversion (generic link)", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       transport: async () => ({ status: 200, json: {} }),
@@ -63,7 +63,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     expect(c.account).toBeUndefined();
   });
 
-  it("PROVA: generateShortLink só é chamado com a assinatura das chaves da CONTA, nunca da central", async () => {
+  it("PROOF: generateShortLink is only called with the ACCOUNT keys' signature, never the central's", async () => {
     const CENTRAL = { appId: "CENTRAL_APP", appSecret: "central-secret" };
     const ACCOUNT = { appId: "CONTA_APP", appSecret: "conta-secret" };
 
@@ -117,7 +117,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     expect(centralCalledShortLink).toBe(false);
   });
 
-  it("chaves de conta NÃO ativas → fachada não expõe conversão (pausa+notifica, nunca genérico em silêncio)", () => {
+  it("account keys NOT active → facade does not expose conversion (pause+notify, never silently generic)", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
@@ -130,7 +130,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     expect(c.account).toBeUndefined();
   });
 
-  it("endpoint é sempre o BR", async () => {
+  it("endpoint is always the BR one", async () => {
     const eps: string[] = [];
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },

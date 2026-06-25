@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { cooldownCycle, campaignJobId, blastJobId } from "./ids.js";
 
-describe("idPedidoCampanha", () => {
+describe("campaignJobId", () => {
   const base = {
     accountId: "conta-1",
     canonicalProductId: "prod-1",
@@ -12,22 +12,22 @@ describe("idPedidoCampanha", () => {
     cycle: 42n,
   };
 
-  it("é determinístico: mesmos componentes → mesmo id", () => {
+  it("is deterministic: same components → same id", () => {
     expect(campaignJobId(base)).toBe(campaignJobId(base));
   });
 
-  it("muda quando o ciclo muda (cooldown novo → pedido novo)", () => {
+  it("changes when the cycle changes (new cooldown → new job)", () => {
     expect(campaignJobId(base)).not.toBe(campaignJobId({ ...base, cycle: 43n }));
   });
 
-  it("muda por grupo, produto e conta", () => {
+  it("changes per group, product and account", () => {
     const id = campaignJobId(base);
     expect(id).not.toBe(campaignJobId({ ...base, groupId: "grupo-2" }));
     expect(id).not.toBe(campaignJobId({ ...base, canonicalProductId: "prod-2" }));
     expect(id).not.toBe(campaignJobId({ ...base, accountId: "conta-2" }));
   });
 
-  it("não colide com disparo rápido do mesmo conta/grupo", () => {
+  it("does not collide with a quick blast of the same account/group", () => {
     const campaign = campaignJobId(base);
     const blast = blastJobId({
       accountId: base.accountId,
@@ -37,26 +37,26 @@ describe("idPedidoCampanha", () => {
     expect(campaign).not.toBe(blast);
   });
 
-  it("formato: 64 chars hex (sha-256)", () => {
+  it("format: 64 hex chars (sha-256)", () => {
     expect(campaignJobId(base)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 
-describe("idPedidoDisparo", () => {
+describe("blastJobId", () => {
   const base = { accountId: "conta-1", blastId: "disp-1", groupId: "grupo-1" };
 
-  it("é determinístico: replay do mesmo disparoId → mesmo id", () => {
+  it("is deterministic: replay of the same blastId → same id", () => {
     expect(blastJobId(base)).toBe(blastJobId(base));
   });
 
-  it("muda por grupo e disparoId", () => {
+  it("changes per group and blastId", () => {
     expect(blastJobId(base)).not.toBe(blastJobId({ ...base, groupId: "grupo-2" }));
     expect(blastJobId(base)).not.toBe(blastJobId({ ...base, blastId: "disp-2" }));
   });
 });
 
-describe("cicloCooldown", () => {
-  it("floor(agora/duracao): mesmo ciclo dentro da janela", () => {
+describe("cooldownCycle", () => {
+  it("floor(now/duration): same cycle within the window", () => {
     const dur = 43_200_000; // 12h
     const t0 = 0;
     const t1 = dur - 1;
@@ -65,7 +65,7 @@ describe("cicloCooldown", () => {
     expect(cooldownCycle(dur, dur)).toBe(1n);
   });
 
-  it("rejeita duração não-positiva", () => {
+  it("rejects a non-positive duration", () => {
     expect(() => cooldownCycle(1000, 0)).toThrow(RangeError);
   });
 });

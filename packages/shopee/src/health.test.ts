@@ -22,19 +22,19 @@ function fixedTransport(resp: HttpResponse | (() => Promise<never>)) {
 }
 
 describe("bodyHealthProbe", () => {
-  it("é um body JSON fixo (assinável byte-a-byte)", () => {
+  it("is a fixed JSON body (signable byte-by-byte)", () => {
     expect(bodyHealthProbe()).toBe(bodyHealthProbe());
     expect(JSON.parse(bodyHealthProbe())).toHaveProperty("query");
   });
 });
 
-describe("sondarChavesConta — classifica o estado real", () => {
-  it("200 + data (sem erros) → ativa", async () => {
+describe("probeAccountKeys — classifies the real state", () => {
+  it("200 + data (no errors) → active", async () => {
     const { t } = fixedTransport({ status: 200, json: { data: { shopeeOfferV2: { nodes: [] } } } });
     expect(await probeAccountKeys(KEYS, t)).toBe("active");
   });
 
-  it("erro 10035 (Open API não aprovada) → sem_acesso", async () => {
+  it("error 10035 (Open API not approved) → no_access", async () => {
     const { t } = fixedTransport({
       status: 200,
       json: { errors: [{ extensions: { code: 10035 } }] },
@@ -42,29 +42,29 @@ describe("sondarChavesConta — classifica o estado real", () => {
     expect(await probeAccountKeys(KEYS, t)).toBe("no_access");
   });
 
-  it("erro de assinatura (10020/10024) → invalida", async () => {
+  it("signature error (10020/10024) → invalid", async () => {
     const { t: t1 } = fixedTransport({ status: 200, json: { errors: [{ extensions: { code: 10020 } }] } });
     expect(await probeAccountKeys(KEYS, t1)).toBe("invalid");
     const { t: t2 } = fixedTransport({ status: 200, json: { errors: [{ extensions: { code: 10024 } }] } });
     expect(await probeAccountKeys(KEYS, t2)).toBe("invalid");
   });
 
-  it("outros códigos de auth → invalida", async () => {
+  it("other auth codes → invalid", async () => {
     const { t } = fixedTransport({ status: 200, json: { errors: [{ extensions: { code: 99999 } }] } });
     expect(await probeAccountKeys(KEYS, t)).toBe("invalid");
   });
 
-  it("5xx → null (transitório: NÃO rebaixa)", async () => {
+  it("5xx → null (transient: does NOT downgrade)", async () => {
     const { t } = fixedTransport({ status: 503, json: {} });
     expect(await probeAccountKeys(KEYS, t)).toBeNull();
   });
 
-  it("rede (throw) → null (transitório: NÃO rebaixa)", async () => {
+  it("network (throw) → null (transient: does NOT downgrade)", async () => {
     const { t } = fixedTransport(() => Promise.reject(new Error("ECONNRESET")));
     expect(await probeAccountKeys(KEYS, t)).toBeNull();
   });
 
-  it("assina com as chaves DA CONTA (Authorization carrega o appId da conta)", async () => {
+  it("signs with the ACCOUNT's keys (Authorization carries the account's appId)", async () => {
     const { t, calls } = fixedTransport({ status: 200, json: { data: {} } });
     await probeAccountKeys(KEYS, t, 1_700_000_000_000);
     expect(calls).toHaveLength(1);
@@ -73,7 +73,7 @@ describe("sondarChavesConta — classifica o estado real", () => {
     expect(calls[0]!.payload).toBe(bodyHealthProbe());
   });
 
-  it("usa o relógio injetado p/ o timestamp (janela ~5min)", async () => {
+  it("uses the injected clock for the timestamp (~5min window)", async () => {
     const spy = vi.fn<[], number>();
     const { t, calls } = fixedTransport({ status: 200, json: { data: {} } });
     await probeAccountKeys(KEYS, t, 1_700_000_000_000);

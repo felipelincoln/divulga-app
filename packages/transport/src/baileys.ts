@@ -140,7 +140,7 @@ function resolveWAVersion(): Promise<WAVersion> {
     } catch (e) {
       // NEVER accepts the built-in fallback silently: logs/alerts and falls back to the pinned version.
       console.warn(
-        `[baileys] fetchLatestBaileysVersion falhou; usando versão pinada ${WA_VERSION_PINNED.join(".")}`,
+        `[baileys] fetchLatestBaileysVersion failed; using pinned version ${WA_VERSION_PINNED.join(".")}`,
         e,
       );
       return WA_VERSION_PINNED;
@@ -751,7 +751,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     // Consecutive-reconnect cap → PARKS the chip and alerts (doesn't keep
     // hitting the cap forever). Reuses the loggedOut channel (session state).
     if (this.consecutiveReconnects >= MAX_RECONNECTS) {
-      console.warn(`[baileys] chip ${this.deps.chip_id} estacionado: teto de reconexões`);
+      console.warn(`[baileys] chip ${this.deps.chip_id} parked: reconnect cap reached`);
       this.teardownSocket();
       this.emit(this.loggedOutHooks, {
         klass: "transient",
@@ -766,7 +766,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     // lease) and becomes an ALARM, not an eternal reconnect.
     if (klass === "replaced") {
       if (this.replacedReconnects >= MAX_RECONNECTS_REPLACED) {
-        console.warn(`[baileys] chip ${this.deps.chip_id} 440 em loop — ALARME (lease)`);
+        console.warn(`[baileys] chip ${this.deps.chip_id} 440 in a loop — ALARM (lease)`);
         this.teardownSocket();
         this.emit(this.loggedOutHooks, {
           klass: "replaced",
@@ -825,7 +825,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       // Membership is a best-effort snapshot; a discovery failure doesn't drop the socket.
       // (readParticipatingGroups THROWS if the socket didn't respond → does NOT emit an
       // empty snapshot, otherwise the downstream reaper would zero out coverage by mistake.)
-      console.warn(`[baileys] groupFetchAllParticipating falhou (${this.deps.chip_id})`, e);
+      console.warn(`[baileys] groupFetchAllParticipating failed (${this.deps.chip_id})`, e);
     }
   }
 
@@ -835,7 +835,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   // didn't respond (null map) — so the caller NEVER treats failure as "0 groups".
   async readParticipatingGroups(): Promise<GroupsEvent> {
     const map = await this.sock?.groupFetchAllParticipating();
-    if (!map) throw new Error("groupFetchAllParticipating: socket indisponível");
+    if (!map) throw new Error("groupFetchAllParticipating: socket unavailable");
     return Object.values(map).map((g) => {
       // Normalizes the id (collapses the device suffix) BEFORE the hash, so the same
       // person doesn't become 2 hashes. (Does NOT resolve lid↔phone — see §multi-chip.)
@@ -880,19 +880,19 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     // age-based drop is LOGGED, never silent.
     const tsSec = longToNumber(msg.messageTimestamp);
     if (!tsSec) {
-      console.warn(`[baileys] inbound sem timestamp descartado (${groupJid}/${messageId})`);
+      console.warn(`[baileys] inbound without timestamp dropped (${groupJid}/${messageId})`);
       return;
     }
     const ageMs = now - tsSec * 1000;
     if (ageMs > ANTI_REPLAY_MAX_AGE_MS) {
       console.warn(
-        `[baileys] inbound replay descartado idade=${ageMs}ms (${groupJid}/${messageId})`,
+        `[baileys] inbound replay dropped age=${ageMs}ms (${groupJid}/${messageId})`,
       );
       return;
     }
     if (ageMs < -ANTI_REPLAY_SKEW_FUTURE_MS) {
       console.warn(
-        `[baileys] inbound futuro além do skew descartado (${groupJid}/${messageId})`,
+        `[baileys] inbound in the future beyond skew dropped (${groupJid}/${messageId})`,
       );
       return;
     }
@@ -1002,7 +1002,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     // Socket unavailable → distinct SYNCHRONOUS error (NotConnected), no ack, no
     // consume, no internal enqueue. The delivery stays in the queue for retry.
     if (!this.open || !this.sock || this.endedTerminal) {
-      throw this.error("NotConnected", "socket não está open");
+      throw this.error("NotConnected", "socket is not open");
     }
 
     // Durable echo-guard BEFORE the wire (NEVER after the ack): the fromMe inbound of
@@ -1046,7 +1046,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
    * socket (`send` only reaches here with an open socket).
    */
   private get waUploadToServer(): WAMediaUploadFunction {
-    if (!this.sock) throw this.error("NotConnected", "socket não está open (waUploadToServer)");
+    if (!this.sock) throw this.error("NotConnected", "socket is not open (waUploadToServer)");
     return this.sock.waUploadToServer;
   }
 
@@ -1112,7 +1112,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     } catch (e) {
       // best-effort — doesn't propagate, but LOGS (it used to be a silent catch → invisible failure).
       console.warn(
-        `[baileys] react falhou em ${jid}/${messageId as string}:`,
+        `[baileys] react failed on ${jid}/${messageId as string}:`,
         (e as Error)?.message ?? e,
       );
     }
@@ -1136,7 +1136,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   //    as ineligible. They mirror `send`'s open-socket guard. ─────────────────────
   async readGroupMetadata(jid: Jid): Promise<GroupMetadata> {
     if (!this.open || !this.sock || this.endedTerminal) {
-      throw this.readError("NotConnected", "socket não está open");
+      throw this.readError("NotConnected", "socket is not open");
     }
     let md: Awaited<ReturnType<WASocket["groupMetadata"]>>;
     try {
@@ -1162,7 +1162,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
 
   async readInviteCode(jid: Jid): Promise<string> {
     if (!this.open || !this.sock || this.endedTerminal) {
-      throw this.readError("NotConnected", "socket não está open");
+      throw this.readError("NotConnected", "socket is not open");
     }
     // groupInviteCode ONLY works for an admin — Baileys rejects it for non-admins (403/
     // "not-authorized"). We map that case to NotAdmin; the caller treats it as
@@ -1175,7 +1175,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       const msg = e instanceof Error ? e.message : String(e);
       throw this.readError(classifyInviteError(msg), msg);
     }
-    if (!code) throw this.readError("NoCode", "groupInviteCode vazio");
+    if (!code) throw this.readError("NoCode", "groupInviteCode empty");
     return code;
   }
 

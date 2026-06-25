@@ -180,14 +180,14 @@ function createNotifPort(accountId: string): NotificationsPort {
       try {
         await emit({ db: prisma }, accountId, e);
       } catch (err) {
-        console.error(`[${APP_NAME}] notif.emitir ${e.type}`, err);
+        console.error(`[${APP_NAME}] notif.emit ${e.type}`, err);
       }
     },
     async resolve(e) {
       try {
         await resolve({ db: prisma }, accountId, e);
       } catch (err) {
-        console.error(`[${APP_NAME}] notif.resolver ${e.type}`, err);
+        console.error(`[${APP_NAME}] notif.resolve ${e.type}`, err);
       }
     },
   };
@@ -668,7 +668,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         accountId,
         receipts,
       );
-    })().catch((e) => console.error(`[${APP_NAME}] recibos chip ${chipId}`, e));
+    })().catch((e) => console.error(`[${APP_NAME}] receipts chip ${chipId}`, e));
   });
 
   // C1 — INGESTION (§5). Mirrors the receipts pattern: subscribes to the
@@ -890,7 +890,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     // Post-ack: fires revoke-on-confirm (C12). Best-effort/idempotent.
     onAckConfirmed: (jobId) =>
       void revokeOnConfirm(revertDeps, accountId, jobId as string).catch((e) =>
-        console.error(`[${APP_NAME}] revogar-ao-confirmar ${jobId}`, e),
+        console.error(`[${APP_NAME}] revoke-on-confirm ${jobId}`, e),
       ),
     // NotParticipant on send = proof the chip left the group → participates=false
     // (and membership=left if no remaining chip covers it). Self-heals without a pull.
@@ -913,7 +913,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
           }
         },
         prisma,
-      ).catch((e) => console.error(`[${APP_NAME}] nao-participante ${groupId}`, e)),
+      ).catch((e) => console.error(`[${APP_NAME}] not-participant ${groupId}`, e)),
     // Post-reservation: learns the held lanes (epoch) so the heartbeat renews the
     // lease with the exact epoch and so the leaseGuard reflects REAL ownership.
     // Reconciles the Map to the set held NOW (drops lanes the owner no longer holds).
@@ -963,7 +963,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       try {
         await session.lostLease();
       } catch (e) {
-        console.error(`[${APP_NAME}] parar chip ${chipId}`, e);
+        console.error(`[${APP_NAME}] stop chip ${chipId}`, e);
       }
     },
   };
@@ -1076,7 +1076,7 @@ export function startCommissionScheduler(opts: {
         {
           campaignIdResolver: (subId1) => map.get(subId1) ?? subId1,
           onAnomaly: (i) =>
-            console.warn(`[${APP_NAME}] comissão anomalia atribuição`, i),
+            console.warn(`[${APP_NAME}] commission attribution anomaly`, i),
         },
       );
 
@@ -1100,7 +1100,7 @@ export function startCommissionScheduler(opts: {
       try {
         await tick();
       } catch (e) {
-        console.error(`[${APP_NAME}] scheduler-comissao`, e);
+        console.error(`[${APP_NAME}] scheduler-commission`, e);
       }
       await sleep(opts.intervalMs, opts.signal);
     }
@@ -1280,15 +1280,15 @@ function createInviteReader(
     async readInviteCode(groupId) {
       const jid = await groupJid(groupId);
       const reader = await resolveAdminReader(accountId, groupId, jid, registry);
-      if (!reader) throw new Error("sem chip admin vivo");
+      if (!reader) throw new Error("no live admin chip");
       const md = await reader.readGroupMetadata(jid as Jid);
-      if (!md.amAdmin) throw new Error("chip não-admin");
+      if (!md.amAdmin) throw new Error("non-admin chip");
       return reader.readInviteCode(jid as Jid);
     },
     async readMemberCount(groupId) {
       const jid = await groupJid(groupId);
       const reader = await resolveAdminReader(accountId, groupId, jid, registry);
-      if (!reader) throw new Error("sem chip admin vivo");
+      if (!reader) throw new Error("no live admin chip");
       return (await reader.readGroupMetadata(jid as Jid)).members;
     },
   };
@@ -1394,7 +1394,7 @@ export function startInviteCacheScheduler(opts: {
         }
       } catch (e) {
         // A broken group doesn't stall the tick.
-        console.error(`[${APP_NAME}] invite-cache grupo ${g.id}`, e);
+        console.error(`[${APP_NAME}] invite-cache group ${g.id}`, e);
       }
     }
   };
@@ -1475,7 +1475,7 @@ export function startWarmupRamp(opts: {
       try {
         await tick();
       } catch (e) {
-        console.error(`[${APP_NAME}] rampa`, e);
+        console.error(`[${APP_NAME}] ramp`, e);
       }
       await sleep(opts.intervalMs, opts.signal);
     }
@@ -1530,7 +1530,7 @@ export function startDailyReset(opts: {
       try {
         await tick();
       } catch (e) {
-        console.error(`[${APP_NAME}] reset-diario`, e);
+        console.error(`[${APP_NAME}] daily-reset`, e);
       }
       await sleep(opts.intervalMs, opts.signal);
     }
@@ -1620,7 +1620,7 @@ export function startCampaignFeedback(opts: {
 }): Unsubscribe {
   return opts.queue.onTerminal((f: TerminalFeedback) => {
     void reactCampaignTerminal(opts, f).catch((e) =>
-      console.error(`[${APP_NAME}] feedback campanha`, e),
+      console.error(`[${APP_NAME}] campaign feedback`, e),
     );
   });
 }
@@ -1870,7 +1870,7 @@ export async function startOrchestration(opts: {
   // all see the same group). Best-effort: never propagates a throw.
   const applyReaction = (linkStatusId: string, reaction: FinalReaction): void => {
     void applyFinalReaction(accountId, sup.registry, linkStatusId, reaction).catch((e) =>
-      console.error(`[${APP_NAME}] aplicar-reacao ${linkStatusId}`, e),
+      console.error(`[${APP_NAME}] apply-reaction ${linkStatusId}`, e),
     );
   };
 
@@ -1943,7 +1943,7 @@ export async function startOrchestration(opts: {
     signal,
   });
 
-  console.log(`[${APP_NAME}] orquestração iniciada (conta=${accountId}, fuso=${accountTz})`);
+  console.log(`[${APP_NAME}] orchestration started (account=${accountId}, tz=${accountTz})`);
 
   return {
     queue,
@@ -2029,7 +2029,7 @@ async function main(): Promise<void> {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((e) => {
-    console.error(`[${APP_NAME}] falha no bootstrap`, e);
+    console.error(`[${APP_NAME}] bootstrap failure`, e);
     process.exit(1);
   });
 }

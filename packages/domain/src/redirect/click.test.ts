@@ -99,8 +99,8 @@ function productDeps(over?: Partial<ProductClickDeps>): {
 
 // ───────────────────────────── PRODUTO ─────────────────────────────
 
-describe("registrarCliqueProduto", () => {
-  it("clique válido (por slug) grava 1 evento e 302 pro destino real", async () => {
+describe("registerProductClick", () => {
+  it("valid click (by slug) records 1 event and 302 to the real destination", async () => {
     const { deps, clicks } = productDeps();
 
     const r = await registerProductClick(deps, {
@@ -122,7 +122,7 @@ describe("registrarCliqueProduto", () => {
     });
   });
 
-  it("slug inexistente/forjado → 404 e NÃO grava evento", async () => {
+  it("nonexistent/forged slug → 404 and does NOT record an event", async () => {
     const { deps, clicks } = productDeps();
 
     const r = await registerProductClick(deps, { slug: "naoExiste9" });
@@ -131,7 +131,7 @@ describe("registrarCliqueProduto", () => {
     expect(clicks.events).toHaveLength(0);
   });
 
-  it("APPEND-ONLY: 2 cliques no mesmo slug = 2 eventos", async () => {
+  it("APPEND-ONLY: 2 clicks on the same slug = 2 events", async () => {
     const { deps, clicks } = productDeps();
     const params = { slug: SLUG };
 
@@ -146,7 +146,7 @@ describe("registrarCliqueProduto", () => {
     ]);
   });
 
-  it("ua/ip ausentes viram null (não undefined)", async () => {
+  it("missing ua/ip become null (not undefined)", async () => {
     const { deps, clicks } = productDeps();
     await registerProductClick(deps, { slug: SLUG });
     expect(clicks.events[0]).toMatchObject({ uaHash: null, ipHash: null });
@@ -161,8 +161,8 @@ const linkRow: ResolvedInviteLink = {
   sourceLabel: "insta",
 };
 
-describe("registrarCliqueConvite", () => {
-  it("grava captação e 302 pro convite do grupo escolhido", async () => {
+describe("registerInviteClick", () => {
+  it("records the capture and 302 to the chosen group's invite", async () => {
     const invites = fakeInvites({
       link: linkRow,
       invite: { groupId: "g-9", inviteCode: "ABCdef123" },
@@ -193,7 +193,7 @@ describe("registrarCliqueConvite", () => {
     });
   });
 
-  it("usa a label default do link quando a origem do caminho falta", async () => {
+  it("uses the link's default label when the path source is missing", async () => {
     const invites = fakeInvites({
       link: linkRow,
       invite: { groupId: "g-9", inviteCode: "X" },
@@ -208,7 +208,7 @@ describe("registrarCliqueConvite", () => {
     expect(invites.events[0]).toMatchObject({ sourceLabel: "insta" });
   });
 
-  it("sem grupo elegível → evento sem_grupo_elegivel + 302 página de espera", async () => {
+  it("no eligible group → no_eligible_group event + 302 wait page", async () => {
     const invites = fakeInvites({ link: linkRow, invite: null });
     const deps: InviteClickDeps = {
       invites,
@@ -230,7 +230,7 @@ describe("registrarCliqueConvite", () => {
     });
   });
 
-  it("link inexistente → 404 e NÃO grava captação", async () => {
+  it("nonexistent link → 404 and does NOT record a capture", async () => {
     const invites = fakeInvites({ link: null });
     const deps: InviteClickDeps = {
       invites,
@@ -244,7 +244,7 @@ describe("registrarCliqueConvite", () => {
     expect(invites.events).toHaveLength(0);
   });
 
-  it("APPEND-ONLY: 2 cliques de convite = 2 eventos", async () => {
+  it("APPEND-ONLY: 2 invite clicks = 2 events", async () => {
     const invites = fakeInvites({
       link: linkRow,
       invite: { groupId: "g-9", inviteCode: "X" },

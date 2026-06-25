@@ -19,7 +19,7 @@ const participants: AdminParticipant[] = [
   { id: "5511777@s.whatsapp.net", admin: null },
 ];
 
-describe("derivarSouAdmin", () => {
+describe("deriveAmAdmin", () => {
   it("superadmin → true", () => {
     expect(deriveAmAdmin(participants, "5511999:3@s.whatsapp.net", sameUser)).toBe(
       true,
@@ -30,29 +30,29 @@ describe("derivarSouAdmin", () => {
       true,
     );
   });
-  it("membro comum (admin null) → false", () => {
+  it("regular member (admin null) → false", () => {
     expect(deriveAmAdmin(participants, "5511777@s.whatsapp.net", sameUser)).toBe(
       false,
     );
   });
-  it("número não está no grupo → false", () => {
+  it("number is not in the group → false", () => {
     expect(deriveAmAdmin(participants, "5511000@s.whatsapp.net", sameUser)).toBe(
       false,
     );
   });
-  it("meuId ausente → false (sem como casar)", () => {
+  it("myId absent → false (nothing to match)", () => {
     expect(deriveAmAdmin(participants, undefined, sameUser)).toBe(false);
   });
 });
 
-describe("classificarErroConvite", () => {
-  it("not-authorized → NotAdmin (chip não serve)", () => {
+describe("classifyInviteError", () => {
+  it("not-authorized → NotAdmin (chip doesn't qualify)", () => {
     expect(classifyInviteError("not-authorized")).toBe("NotAdmin");
   });
   it("forbidden/403 → NotAdmin", () => {
     expect(classifyInviteError("Request failed: 403 forbidden")).toBe("NotAdmin");
   });
-  it("erro genérico → ReadFailed", () => {
+  it("generic error → ReadFailed", () => {
     expect(classifyInviteError("connection closed")).toBe("ReadFailed");
   });
 });

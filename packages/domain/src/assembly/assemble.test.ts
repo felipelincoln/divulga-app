@@ -37,8 +37,8 @@ function makeInput(over: Partial<AssemblyInput> = {}): AssemblyInput {
   };
 }
 
-describe("De/Por com cupom e tachado", () => {
-  it("COM cupom: De ~R$99~ / Por *R$66* 🎟️ CODE", () => {
+describe("From/To with coupon and strikethrough", () => {
+  it("WITH coupon: From ~R$99~ / To *R$66* 🎟️ CODE", () => {
     const { post, templateVersion } = buildPost(
       makeInput({
         coupon: {
@@ -62,14 +62,14 @@ describe("De/Por com cupom e tachado", () => {
     expect(post.text).toContain("https://x.short/abc");
   });
 
-  it("SEM cupom: bloco cupom some, mostra só Por: *R$99*", () => {
+  it("WITHOUT coupon: coupon block disappears, shows only To: *R$99*", () => {
     const { post } = buildPost(makeInput({ coupon: null }));
     expect(post.text).toContain("Por: *R$ 99,00*");
     expect(post.text).not.toContain("De:");
     expect(post.text).not.toContain("🎟️");
   });
 
-  it("cupom inaplicável (vencido) degrada gracioso: cai no ramo {{^cupom}}", () => {
+  it("inapplicable coupon (expired) degrades gracefully: falls into the {{^cupom}} branch", () => {
     const { post } = buildPost(
       makeInput({
         coupon: {
@@ -91,8 +91,8 @@ describe("De/Por com cupom e tachado", () => {
   });
 });
 
-describe("prévia do card conforme controles", () => {
-  it("default (título on/descrição on/original): título=nome, descrição=preço, imagem original", () => {
+describe("card preview per controls", () => {
+  it("default (title on/description on/original): title=name, description=price, original image", () => {
     const { post } = buildPost(makeInput());
     expect(post.type).toBe("card");
     expect(post.preview?.title).toBe("Fone Bluetooth");
@@ -100,7 +100,7 @@ describe("prévia do card conforme controles", () => {
     expect(post.preview?.image).toBe("img://fone");
   });
 
-  it("título off / descrição off: prévia omite ambos", () => {
+  it("title off / description off: preview omits both", () => {
     const { post } = buildPost(
       makeInput({ preview: { ...PREVIEW_DEFAULT, title: false, description: false } }),
     );
@@ -109,7 +109,7 @@ describe("prévia do card conforme controles", () => {
     expect(post.preview?.image).toBe("img://fone");
   });
 
-  it("paisagem: imagem vira quadro 1200×630 com cor de fundo", () => {
+  it("landscape: image becomes a 1200×630 frame with background color", () => {
     const { post } = buildPost(
       makeInput({ preview: { ...PREVIEW_DEFAULT, image: "landscape", backgroundColor: "#000000" } }),
     );
@@ -117,7 +117,7 @@ describe("prévia do card conforme controles", () => {
     expect(post.preview?.image).toContain("bg=#000000");
   });
 
-  it("descrição usa o preço COM cupom quando há cupom", () => {
+  it("description uses the price WITH coupon when there is a coupon", () => {
     const { post } = buildPost(
       makeInput({
         coupon: {
@@ -136,14 +136,14 @@ describe("prévia do card conforme controles", () => {
     expect(post.preview?.description).toBe("R$ 66,00");
   });
 
-  it("sem imagem do produto → sem card (previa ausente)", () => {
+  it("no product image → no card (preview absent)", () => {
     const { post } = buildPost(makeInput({ product: { ...PRODUCT, safeImage: null } }));
     expect(post.preview).toBeUndefined();
   });
 });
 
-describe("modo mídia", () => {
-  it("modo midia: tipo=midia, imagem real como mídia com caption", () => {
+describe("media mode", () => {
+  it("media mode: type=media, real image as media with caption", () => {
     const { post } = buildPost(makeInput({ mode: "media" }));
     expect(post.type).toBe("media");
     expect(post.media?.ref).toBe("img://fone");
@@ -152,19 +152,19 @@ describe("modo mídia", () => {
   });
 });
 
-describe("ramo degradado — recusa montar", () => {
-  it("link vazio → ProdutoInvalidoError (não renderiza link vazio)", () => {
+describe("degraded branch — refuses to assemble", () => {
+  it("empty link → InvalidProductError (does not render an empty link)", () => {
     expect(() => buildPost(makeInput({ link: "" }))).toThrow(InvalidProductError);
     expect(() => buildPost(makeInput({ link: "   " }))).toThrow(InvalidProductError);
   });
 
-  it("template mal-formado → TemplateMalFormadoError", () => {
+  it("malformed template → MalformedTemplateError", () => {
     expect(() => buildPost(makeInput({ template: { body: "{{cupom}}x", version: 1 } }))).toThrow(
       MalformedTemplateError,
     );
   });
 
-  it("produto degradado NÃO é recusado — monta (card genérico)", () => {
+  it("degraded product is NOT refused — assembles (generic card)", () => {
     const { post } = buildPost(
       makeInput({ product: { ...PRODUCT, degraded: true, name: null, price: null } }),
     );
@@ -174,8 +174,8 @@ describe("ramo degradado — recusa montar", () => {
   });
 });
 
-describe("determinismo por id_pedido", () => {
-  it("mesmo id_pedido ⇒ MESMO Post (texto idêntico)", () => {
+describe("determinism by jobId", () => {
+  it("same jobId ⇒ SAME Post (identical text)", () => {
     const e = makeInput({
       variables: [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }],
     });
@@ -184,7 +184,7 @@ describe("determinismo por id_pedido", () => {
     expect(a.post.text).toBe(b.post.text);
   });
 
-  it("ids diferentes podem variar a saudação sorteada", () => {
+  it("different ids may vary the drawn greeting", () => {
     const vars = [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }];
     const texts = new Set<string>();
     for (let i = 0; i < 50; i++) {

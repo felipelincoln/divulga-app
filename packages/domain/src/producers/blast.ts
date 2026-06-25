@@ -21,7 +21,7 @@ import type { QuickBlastInput, PipelineDeps } from "./types.js";
 /** Quick-blast validation error (→ 400 in the API; nothing written). */
 export class InvalidBlastError extends Error {
   constructor(reason: string) {
-    super(`disparo rápido inválido: ${reason}`);
+    super(`invalid quick blast: ${reason}`);
     this.name = "DisparoInvalidoError";
   }
 }
@@ -39,10 +39,10 @@ export async function blastQuick(
   // 1. Validation. Non-empty message (or media) and non-empty groups.
   const hasContent = e.message.trim().length > 0 || e.media !== undefined;
   if (!hasContent) {
-    throw new InvalidBlastError("mensagem vazia e sem mídia");
+    throw new InvalidBlastError("empty message and no media");
   }
   if (e.groups.length === 0) {
-    throw new InvalidBlastError("nenhum grupo selecionado");
+    throw new InvalidBlastError("no group selected");
   }
 
   let accepted = 0;

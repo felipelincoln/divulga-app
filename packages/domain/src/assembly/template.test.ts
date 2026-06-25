@@ -13,26 +13,26 @@ function render(body: string, m: Record<string, string>): string {
   return renderTemplate(parseTemplate(body), envFrom(m));
 }
 
-describe("parse + render — tags simples", () => {
-  it("substitui tag por valor", () => {
+describe("parse + render — simple tags", () => {
+  it("replaces tag with value", () => {
     expect(render("Olá $nome!", { nome: "Mundo" })).toBe("Olá Mundo!");
   });
 
-  it("tag ausente resolve VAZIO", () => {
+  it("missing tag resolves to EMPTY", () => {
     expect(render("[$nome]", {})).toBe("[]");
   });
 
-  it("tag desconhecida resolve vazio (sem quebrar texto em volta)", () => {
+  it("unknown tag resolves to empty (without breaking surrounding text)", () => {
     expect(render("a$fooz", {})).toBe("a"); // $fooz consumed as a tag → empty; nothing after
     expect(render("a $foo z", {})).toBe("a  z");
   });
 });
 
-describe("blocos condicionais {{cupom}} / {{^cupom}}", () => {
+describe("conditional blocks {{cupom}} / {{^cupom}}", () => {
   const tpl =
     "{{cupom}}De: ~$preco~\nPor: *$preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}Por: *$preco*{{/cupom}}";
 
-  it("COM cupom: renderiza o bloco positivo (De/Por)", () => {
+  it("WITH coupon: renders the positive block (De/Por)", () => {
     const out = render(tpl, {
       cupom: "ACHADINHO",
       preco: "R$ 99,00",
@@ -41,26 +41,26 @@ describe("blocos condicionais {{cupom}} / {{^cupom}}", () => {
     expect(out).toBe("De: ~R$ 99,00~\nPor: *R$ 66,00* 🎟️ ACHADINHO");
   });
 
-  it("SEM cupom: renderiza o bloco negativo, some o positivo inteiro", () => {
+  it("WITHOUT coupon: renders the negative block, drops the whole positive one", () => {
     const out = render(tpl, { preco: "R$ 99,00" });
     expect(out).toBe("Por: *R$ 99,00*");
   });
 
-  it("bloco positivo some inteiro (texto literal + tags lá dentro) quando vazio", () => {
+  it("positive block drops entirely (literal text + tags inside) when empty", () => {
     expect(render("X{{cupom}}qualquer $preco coisa{{/cupom}}Y", { preco: "R$ 10" })).toBe("XY");
   });
 
-  it("{{^tag}} é o inverso — aparece só quando NÃO há valor", () => {
+  it("{{^tag}} is the inverse — appears only when there is NO value", () => {
     expect(render("{{^cupom}}sem cupom{{/cupom}}", {})).toBe("sem cupom");
     expect(render("{{^cupom}}sem cupom{{/cupom}}", { cupom: "X" })).toBe("");
   });
 
-  it("predicado vale p/ qualquer tag (ex. {{preco}})", () => {
+  it("predicate holds for any tag (e.g. {{preco}})", () => {
     expect(render("{{preco}}tem preço{{/preco}}", { preco: "R$ 5" })).toBe("tem preço");
     expect(render("{{preco}}tem preço{{/preco}}", {})).toBe("");
   });
 
-  it("blocos aninhados resolvem por dentro", () => {
+  it("nested blocks resolve inside-out", () => {
     const t = "{{a}}A{{b}}B{{/b}}{{/a}}";
     expect(render(t, { a: "1", b: "1" })).toBe("AB");
     expect(render(t, { a: "1" })).toBe("A");
@@ -68,16 +68,16 @@ describe("blocos condicionais {{cupom}} / {{^cupom}}", () => {
   });
 });
 
-describe("hermeticidade — valor nunca re-parseado", () => {
-  it("$ dentro de um valor sai como texto, não reabre tag", () => {
+describe("hermeticity — value never re-parsed", () => {
+  it("$ inside a value comes out as text, does not reopen a tag", () => {
     expect(render("$nome", { nome: "$preco" })).toBe("$preco");
   });
 
-  it("{{ dentro de um valor não reabre bloco", () => {
+  it("{{ inside a value does not reopen a block", () => {
     expect(render("$nome", { nome: "{{cupom}}X{{/cupom}}" })).toBe("{{cupom}}X{{/cupom}}");
   });
 
-  it("nome de produto com $ e {{ passa literal", () => {
+  it("product name with $ and {{ passes through literal", () => {
     const out = render("Produto: $nome_produto", {
       nome_produto: "Cabo $USB {{50% off}}",
     });
@@ -85,24 +85,24 @@ describe("hermeticidade — valor nunca re-parseado", () => {
   });
 });
 
-describe("validação de balanceamento", () => {
-  it("rejeita {{cupom}} sem fecho", () => {
+describe("balance validation", () => {
+  it("rejects {{cupom}} without a close", () => {
     expect(() => parseTemplate("{{cupom}}oi")).toThrow(MalformedTemplateError);
   });
 
-  it("rejeita {{/cupom}} órfão", () => {
+  it("rejects orphan {{/cupom}}", () => {
     expect(() => parseTemplate("oi{{/cupom}}")).toThrow(MalformedTemplateError);
   });
 
-  it("rejeita fecho que não casa o slug aberto", () => {
+  it("rejects a close that does not match the open slug", () => {
     expect(() => parseTemplate("{{a}}x{{/b}}")).toThrow(MalformedTemplateError);
   });
 
-  it("aceita template balanceado (positivo + negativo)", () => {
+  it("accepts a balanced template (positive + negative)", () => {
     expect(validateTemplate("{{a}}x{{/a}}{{^a}}y{{/a}}")).toEqual({ valid: true });
   });
 
-  it("validarTemplate devolve motivo em vez de lançar", () => {
+  it("validateTemplate returns a reason instead of throwing", () => {
     const r = validateTemplate("{{a}}x");
     expect(r.valid).toBe(false);
     if (!r.valid) expect(r.reason).toContain("sem fecho");

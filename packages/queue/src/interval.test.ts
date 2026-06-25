@@ -7,26 +7,26 @@ import { intervalReleased } from "./queue.js";
 
 const T = (ms: number) => new Date(ms);
 
-describe("intervaloLiberado — enforce do intervalo_seg por rate_key", () => {
-  it("nunca liberada (null) → libera", () => {
+describe("intervalReleased — enforce interval_sec per rate_key", () => {
+  it("never released (null) → releases", () => {
     expect(intervalReleased(null, 60, T(1_000_000))).toBe(true);
     expect(intervalReleased(undefined, 60, T(1_000_000))).toBe(true);
   });
 
-  it("dentro do intervalo desde a última liberação → NÃO libera", () => {
+  it("within the interval since the last release → does NOT release", () => {
     // last at 1000s, interval 60s, now 1030s → still inside.
     expect(intervalReleased(T(1_000_000), 60, T(1_030_000))).toBe(false);
   });
 
-  it("exatamente no limite (ultima + intervalo == agora) → libera", () => {
+  it("exactly at the boundary (last + interval == now) → releases", () => {
     expect(intervalReleased(T(1_000_000), 60, T(1_060_000))).toBe(true);
   });
 
-  it("após o intervalo → libera", () => {
+  it("after the interval → releases", () => {
     expect(intervalReleased(T(1_000_000), 60, T(1_120_000))).toBe(true);
   });
 
-  it("intervalo 0 (disparo rápido) → sempre libera após a última", () => {
+  it("interval 0 (quick blast) → always releases after the last one", () => {
     expect(intervalReleased(T(1_000_000), 0, T(1_000_000))).toBe(true);
     expect(intervalReleased(T(1_000_000), 0, T(1_000_001))).toBe(true);
   });

@@ -26,8 +26,8 @@ const baseCoupon: Coupon = {
   active: true,
 };
 
-describe("percentual + teto", () => {
-  it("aplica 30% sobre R$100 = R$70 (abaixo do teto)", () => {
+describe("percentage + cap", () => {
+  it("applies 30% on R$100 = R$70 (below the cap)", () => {
     const r = applyCoupon(PRODUCT, { ...baseCoupon, value: 30, discountCap: 50 });
     expect(r.applicable).toBe(true);
     if (r.applicable) {
@@ -36,25 +36,25 @@ describe("percentual + teto", () => {
     }
   });
 
-  it("limita o desconto ao TETO (50% de 100 = 50, mas teto 20 → preço 80)", () => {
+  it("caps the discount at the CAP (50% of 100 = 50, but cap 20 → price 80)", () => {
     const r = applyCoupon(PRODUCT, { ...baseCoupon, value: 50, discountCap: 20 });
     expect(r.applicable).toBe(true);
     if (r.applicable) expect(r.priceWithCoupon).toBe(80);
   });
 
-  it("percentual SEM teto → não entra (teto obrigatório)", () => {
+  it("percentage WITHOUT cap → does not apply (cap required)", () => {
     const r = applyCoupon(PRODUCT, { ...baseCoupon, discountCap: null });
     expect(r.applicable).toBe(false);
   });
 
-  it("teto 0 → desconto efetivo zero → não entra", () => {
+  it("cap 0 → effective discount zero → does not apply", () => {
     const r = applyCoupon(PRODUCT, { ...baseCoupon, value: 50, discountCap: 0 });
     expect(r.applicable).toBe(false);
   });
 });
 
-describe("fixo em reais", () => {
-  it("desconto fixo R$25 sobre R$100 = R$75", () => {
+describe("fixed in reais", () => {
+  it("fixed discount R$25 on R$100 = R$75", () => {
     const r = applyCoupon(PRODUCT, {
       ...baseCoupon,
       type: "fixed_reais",
@@ -65,7 +65,7 @@ describe("fixo em reais", () => {
     if (r.applicable) expect(r.priceWithCoupon).toBe(75);
   });
 
-  it("fixo ≥ preço → não entra (sem De/Por sem economia)", () => {
+  it("fixed ≥ price → does not apply (no From/To without savings)", () => {
     const r = applyCoupon(PRODUCT, {
       ...baseCoupon,
       type: "fixed_reais",
@@ -75,7 +75,7 @@ describe("fixo em reais", () => {
     expect(r.applicable).toBe(false);
   });
 
-  it("nunca negativo: fixo > preço bloqueia em vez de virar negativo", () => {
+  it("never negative: fixed > price blocks instead of going negative", () => {
     const r = applyCoupon(PRODUCT, {
       ...baseCoupon,
       type: "fixed_reais",
@@ -86,28 +86,28 @@ describe("fixo em reais", () => {
   });
 });
 
-describe("elegibilidade (casa antes de aplicar)", () => {
-  it("cupom inativo não entra", () => {
+describe("eligibility (matches before applying)", () => {
+  it("inactive coupon does not apply", () => {
     expect(applyCoupon(PRODUCT, { ...baseCoupon, active: false }).applicable).toBe(false);
   });
 
-  it("produto sem preço não calcula desconto", () => {
+  it("product without price does not compute discount", () => {
     expect(applyCoupon({ ...PRODUCT, price: null }, baseCoupon).applicable).toBe(false);
   });
 
-  it("restrição de loja: shopId diferente → não entra", () => {
+  it("shop restriction: different shopId → does not apply", () => {
     expect(applyCoupon(PRODUCT, { ...baseCoupon, shopIdRestriction: 999n }).applicable).toBe(false);
   });
 
-  it("restrição de loja: shopId igual → entra", () => {
+  it("shop restriction: same shopId → applies", () => {
     expect(applyCoupon(PRODUCT, { ...baseCoupon, shopIdRestriction: 100n }).applicable).toBe(true);
   });
 
-  it("mínimo de compra não alcançado → não entra", () => {
+  it("minimum purchase not reached → does not apply", () => {
     expect(applyCoupon(PRODUCT, { ...baseCoupon, minPurchase: 200 }).applicable).toBe(false);
   });
 
-  it("validade: vencido não entra", () => {
+  it("validity: expired does not apply", () => {
     const r = applyCoupon(
       PRODUCT,
       { ...baseCoupon, validUntil: new Date("2020-01-01") },
@@ -116,7 +116,7 @@ describe("elegibilidade (casa antes de aplicar)", () => {
     expect(r.applicable).toBe(false);
   });
 
-  it("validade: antes do início não entra", () => {
+  it("validity: before the start does not apply", () => {
     const r = applyCoupon(
       PRODUCT,
       { ...baseCoupon, validFrom: new Date("2030-01-01") },
@@ -125,7 +125,7 @@ describe("elegibilidade (casa antes de aplicar)", () => {
     expect(r.applicable).toBe(false);
   });
 
-  it("validade: dentro da janela entra", () => {
+  it("validity: within the window applies", () => {
     const r = applyCoupon(
       PRODUCT,
       {
@@ -138,14 +138,14 @@ describe("elegibilidade (casa antes de aplicar)", () => {
     expect(r.applicable).toBe(true);
   });
 
-  it("cupom ausente → não entra", () => {
+  it("missing coupon → does not apply", () => {
     expect(applyCoupon(PRODUCT, null).applicable).toBe(false);
     expect(applyCoupon(PRODUCT, undefined).applicable).toBe(false);
   });
 });
 
-describe("arredondamento (centavos)", () => {
-  it("33% de 99.90 com teto alto = 66.93", () => {
+describe("rounding (cents)", () => {
+  it("33% of 99.90 with high cap = 66.93", () => {
     const r = applyCoupon(
       { ...PRODUCT, price: 99.9 },
       { ...baseCoupon, value: 33, discountCap: 100 },

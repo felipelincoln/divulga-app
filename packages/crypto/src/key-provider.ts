@@ -23,17 +23,17 @@ export class StaticKeyProvider implements KeyProvider {
 
   constructor(keys: Map<string, Buffer>, currentKeyId: string) {
     if (keys.size === 0) {
-      throw new Error("crypto: KeyProvider precisa de ao menos uma chave");
+      throw new Error("crypto: KeyProvider needs at least one key");
     }
     for (const [id, key] of keys) {
       if (key.length !== KEY_BYTES) {
         throw new Error(
-          `crypto: chave "${id}" tem ${key.length} bytes, esperado ${KEY_BYTES} (AES-256)`,
+          `crypto: key "${id}" has ${key.length} bytes, expected ${KEY_BYTES} (AES-256)`,
         );
       }
     }
     if (!keys.has(currentKeyId)) {
-      throw new Error(`crypto: currentKeyId "${currentKeyId}" não está no mapa de chaves`);
+      throw new Error(`crypto: currentKeyId "${currentKeyId}" is not in the key map`);
     }
     this.keys = keys;
     this.current = currentKeyId;
@@ -42,7 +42,7 @@ export class StaticKeyProvider implements KeyProvider {
   getKey(keyId: string): Buffer {
     const key = this.keys.get(keyId);
     if (key === undefined) {
-      throw new Error(`crypto: keyId desconhecido "${keyId}" (chave rotacionada/ausente?)`);
+      throw new Error(`crypto: unknown keyId "${keyId}" (key rotated/missing?)`);
     }
     return key;
   }
@@ -70,28 +70,28 @@ export function keyProviderFromEnv(
 ): StaticKeyProvider {
   const raw = env.KMS_KEYS;
   if (!raw || raw.trim() === "") {
-    throw new Error("crypto: KMS_KEYS não definido no ambiente");
+    throw new Error("crypto: KMS_KEYS not defined in the environment");
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error("crypto: KMS_KEYS não é JSON válido");
+    throw new Error("crypto: KMS_KEYS is not valid JSON");
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error('crypto: KMS_KEYS deve ser um objeto {"keyId":"base64",...}');
+    throw new Error('crypto: KMS_KEYS must be an object {"keyId":"base64",...}');
   }
 
   const keys = new Map<string, Buffer>();
   for (const [keyId, value] of Object.entries(parsed as Record<string, unknown>)) {
     if (typeof value !== "string") {
-      throw new Error(`crypto: valor de KMS_KEYS["${keyId}"] não é string base64`);
+      throw new Error(`crypto: value of KMS_KEYS["${keyId}"] is not a base64 string`);
     }
     const key = Buffer.from(value, "base64");
     if (key.length !== KEY_BYTES) {
       throw new Error(
-        `crypto: KMS_KEYS["${keyId}"] decodifica em ${key.length} bytes, esperado ${KEY_BYTES}`,
+        `crypto: KMS_KEYS["${keyId}"] decodes to ${key.length} bytes, expected ${KEY_BYTES}`,
       );
     }
     keys.set(keyId, key);
@@ -105,7 +105,7 @@ export function keyProviderFromEnv(
     current = [...keys.keys()][0]!;
   } else {
     throw new Error(
-      "crypto: KMS_CURRENT_KEY_ID é obrigatório quando KMS_KEYS tem mais de uma chave",
+      "crypto: KMS_CURRENT_KEY_ID is required when KMS_KEYS has more than one key",
     );
   }
 

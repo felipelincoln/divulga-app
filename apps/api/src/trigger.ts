@@ -91,7 +91,7 @@ export async function triggerPaste(
   const d = deps ?? (await defaultDepsForAccount(accountId));
   const campaign = await loadCampaignSnapshot(accountId, campaignId);
   if (!campaign) {
-    throw new Error(`campanha ${campaignId} não encontrada`);
+    throw new Error(`campaign ${campaignId} not found`);
   }
 
   // A3 — opens the ⌛ log row BEFORE processing (paste has no wire message).
@@ -171,7 +171,7 @@ export type ForceLinkResult =
 export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
   const deps = await defaultDepsForAccount(e.accountId);
   const campaign = await loadCampaignSnapshot(e.accountId, e.campaignId);
-  if (!campaign) throw new Error(`campanha ${e.campaignId} não encontrada`);
+  if (!campaign) throw new Error(`campaign ${e.campaignId} not found`);
 
   const prep = await prepareCampaignPosts(
     deps,

@@ -46,11 +46,11 @@ const SYSTEM_TAGS = new Set([
  */
 function validateProduct(p: CanonicalProduct, link: string): void {
   if (!link || link.trim() === "") {
-    throw new InvalidProductError("link ausente (a montagem não renderiza link vazio)");
+    throw new InvalidProductError("link missing (assembly does not render an empty link)");
   }
   // the canonical pair must exist (product identity).
   if (p.shopId === undefined || p.shopId === null || p.itemId === undefined || p.itemId === null) {
-    throw new InvalidProductError("produto sem par canônico (shop × item)");
+    throw new InvalidProductError("product without canonical pair (shop × item)");
   }
 }
 

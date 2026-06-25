@@ -31,7 +31,7 @@ function fakeAuthState(): ChipAuthState {
 }
 
 describe("BufferJSON-like round-trip", () => {
-  it("preserva Buffers aninhados pela ida e volta", () => {
+  it("preserves nested Buffers through the round-trip", () => {
     const state = fakeAuthState();
     const restored = deserializeWithBuffers<ChipAuthState>(serializeWithBuffers(state));
     const creds = restored.creds as Record<string, any>;
@@ -41,7 +41,7 @@ describe("BufferJSON-like round-trip", () => {
     expect(creds.me.id).toBe("5511999999999@s.whatsapp.net");
   });
 
-  it("converte Uint8Array em Buffer na desserialização", () => {
+  it("converts Uint8Array to Buffer on deserialization", () => {
     const json = serializeWithBuffers({ k: new Uint8Array([1, 2, 3, 4]) });
     const out = deserializeWithBuffers<{ k: Buffer }>(json);
     expect(Buffer.isBuffer(out.k)).toBe(true);
@@ -50,7 +50,7 @@ describe("BufferJSON-like round-trip", () => {
 });
 
 describe("encryptChipAuth/decryptChipAuth", () => {
-  it("cifra e decifra o auth-state preservando Buffers", () => {
+  it("encrypts and decrypts the auth-state preserving Buffers", () => {
     const state = fakeAuthState();
     const blob = encryptChipAuth(state, keys);
     const restored = decryptChipAuth(blob, keys);
@@ -70,7 +70,7 @@ describe("encryptChipAuth/decryptChipAuth", () => {
     ).toBe(true);
   });
 
-  it("o blob cifrado não vaza o plaintext", () => {
+  it("the encrypted blob does not leak the plaintext", () => {
     const state = fakeAuthState();
     const blob = encryptChipAuth(state, keys);
     expect(blob.ciphertext).not.toContain("whatsapp.net");

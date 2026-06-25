@@ -12,18 +12,18 @@ const M1 = "m1" as MessageId;
 const M2 = "m2" as MessageId;
 
 describe("EchoGuard (InMemoryOutboundStore)", () => {
-  it("ehNosso=false antes de registrar", async () => {
+  it("isOurs=false before registering", async () => {
     const g = createEchoGuard(new InMemoryOutboundStore());
     expect(await g.isOurs(A, M1)).toBe(false);
   });
 
-  it("registrar torna ehNosso=true", async () => {
+  it("registering makes isOurs=true", async () => {
     const g = createEchoGuard(new InMemoryOutboundStore());
     await g.register(A, M1);
     expect(await g.isOurs(A, M1)).toBe(true);
   });
 
-  it("registrar é idempotente (mesmo id determinístico não duplica)", async () => {
+  it("registering is idempotent (same deterministic id does not duplicate)", async () => {
     const store = new InMemoryOutboundStore();
     const g = createEchoGuard(store);
     await g.register(A, M1);
@@ -31,13 +31,13 @@ describe("EchoGuard (InMemoryOutboundStore)", () => {
     expect(store.size).toBe(1);
   });
 
-  it("escopo por chip: M1 de A não é nosso em B", async () => {
+  it("scoped per chip: M1 from A is not ours in B", async () => {
     const g = createEchoGuard(new InMemoryOutboundStore());
     await g.register(A, M1);
     expect(await g.isOurs(B, M1)).toBe(false);
   });
 
-  it("escopo por messageId: M2 não casa M1", async () => {
+  it("scoped per messageId: M2 does not match M1", async () => {
     const g = createEchoGuard(new InMemoryOutboundStore());
     await g.register(A, M1);
     expect(await g.isOurs(A, M2)).toBe(false);

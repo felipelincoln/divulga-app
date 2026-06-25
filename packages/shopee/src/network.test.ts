@@ -12,8 +12,8 @@ function response(status: number, body: string, headers: Record<string, string> 
   return new Response(body, { status, headers });
 }
 
-describe("transporteFetch", () => {
-  it("faz POST no endpoint com headers + payload byte-a-byte", async () => {
+describe("transportFetch", () => {
+  it("POSTs to the endpoint with headers + payload byte-by-byte", async () => {
     const fetchImpl = vi.fn(async () =>
       response(200, JSON.stringify({ data: { productOfferV2: { nodes: [] } } })),
     );
@@ -33,7 +33,7 @@ describe("transporteFetch", () => {
     expect(init!.headers).toBe(headers);
   });
 
-  it("corpo não-JSON (5xx HTML) → json={} e status preservado", async () => {
+  it("non-JSON body (5xx HTML) → json={} and status preserved", async () => {
     const fetchImpl = vi.fn(async () => response(503, "<html>oops</html>"));
     const t = transportFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await t(ENDPOINT_BR, {}, "{}");
@@ -41,7 +41,7 @@ describe("transporteFetch", () => {
     expect(r.json).toEqual({});
   });
 
-  it("erro de rede sobe pro caller (vira falha_transitoria lá em cima)", async () => {
+  it("network error bubbles to the caller (becomes transient_failure up top)", async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error("ECONNRESET");
     });
@@ -50,8 +50,8 @@ describe("transporteFetch", () => {
   });
 });
 
-describe("fetcherImagem (um hop)", () => {
-  it("3xx → devolve só o Location (não lê corpo)", async () => {
+describe("imageFetcher (one hop)", () => {
+  it("3xx → returns only the Location (does not read body)", async () => {
     const fetchImpl = vi.fn(async () =>
       response(302, "", { location: "https://shopee.com.br/product/1/2" }),
     );
@@ -62,7 +62,7 @@ describe("fetcherImagem (um hop)", () => {
     expect(r.body).toBeUndefined();
   });
 
-  it("200 → lê content-type + body", async () => {
+  it("200 → reads content-type + body", async () => {
     const fetchImpl = vi.fn(async () =>
       response(200, "JPEGBYTES", { "content-type": "image/jpeg" }),
     );
@@ -74,10 +74,10 @@ describe("fetcherImagem (um hop)", () => {
   });
 });
 
-describe("resolvedorEncurtadoSeguro", () => {
+describe("secureShortlinkResolver", () => {
   const publicDns = async () => ["1.2.3.4"];
 
-  it("segue o 302 do encurtado e extrai (shopId, itemId)", async () => {
+  it("follows the shortlink's 302 and extracts (shopId, itemId)", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.includes("s.shopee.com.br")) {
         return response(302, "", { location: "https://shopee.com.br/product/789/1011" });
@@ -92,12 +92,12 @@ describe("resolvedorEncurtadoSeguro", () => {
     expect(pair).toEqual({ shopId: 789n, itemId: 1011n });
   });
 
-  it("recusa host fora da allowlist (anti-SSRF)", async () => {
+  it("refuses a host outside the allowlist (anti-SSRF)", async () => {
     const r = secureShortlinkResolver(publicDns, imageFetcher({ fetchImpl: (async () => response(200, "")) as unknown as typeof fetch }));
     await expect(r("https://evil.example.com/x")).rejects.toThrow(/allowlist/);
   });
 
-  it("recusa quando o host resolve pra IP privado (anti-SSRF)", async () => {
+  it("refuses when the host resolves to a private IP (anti-SSRF)", async () => {
     const privateDns = async () => ["169.254.169.254"]; // metadata
     const r = secureShortlinkResolver(privateDns, imageFetcher({ fetchImpl: (async () => response(200, "")) as unknown as typeof fetch }));
     await expect(r("https://s.shopee.com.br/AbCdEf")).rejects.toThrow(/privado/);

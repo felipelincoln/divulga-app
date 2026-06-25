@@ -34,7 +34,7 @@ function clientWithAccount(transport: Transport) {
 }
 
 describe("bodyConversionReport / bodyValidatedReport", () => {
-  it("conversionReport: janela em segundos, sem scrollId na 1ª página", () => {
+  it("conversionReport: window in seconds, no scrollId on the 1st page", () => {
     const body = bodyConversionReport(1000, 2000);
     const q = JSON.parse(body).query as string;
     expect(q).toContain("purchaseTimeStart:1000");
@@ -43,12 +43,12 @@ describe("bodyConversionReport / bodyValidatedReport", () => {
     expect(q).not.toContain("scrollId:");
   });
 
-  it("inclui o scrollId (entre aspas) nas páginas seguintes", () => {
+  it("includes the scrollId (quoted) on subsequent pages", () => {
     const q = JSON.parse(bodyConversionReport(1, 2, "CURSOR99")).query as string;
     expect(q).toContain('scrollId:"CURSOR99"');
   });
 
-  it("validatedReport NÃO tem janela de tempo (só limit/scrollId)", () => {
+  it("validatedReport has NO time window (only limit/scrollId)", () => {
     const q = JSON.parse(bodyValidatedReport()).query as string;
     expect(q).toContain("validatedReport");
     expect(q).toContain("limit:500");
@@ -60,14 +60,14 @@ describe("bodyConversionReport / bodyValidatedReport", () => {
     expect(q).not.toContain("scrollId:");
   });
 
-  it("validatedReport inclui o scrollId (entre aspas) nas páginas seguintes", () => {
+  it("validatedReport includes the scrollId (quoted) on subsequent pages", () => {
     const q = JSON.parse(bodyValidatedReport("CURSOR99")).query as string;
     expect(q).toContain('scrollId:"CURSOR99"');
   });
 });
 
-describe("puxarRelatorioComissao — parse + paginação", () => {
-  it("normaliza nodes ao-vivo em ConversionShopee (receitaValidada null)", async () => {
+describe("pullCommissionReport — parse + pagination", () => {
+  it("normalizes live nodes into ShopeeConversion (validatedRevenue null)", async () => {
     const resp: HttpResponse = {
       status: 200,
       json: {
@@ -94,7 +94,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     ]);
   });
 
-  it("segue o scrollId até hasNextPage=false (paginação)", async () => {
+  it("follows the scrollId until hasNextPage=false (pagination)", async () => {
     const pages: HttpResponse[] = [
       {
         status: 200,
@@ -135,7 +135,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     expect(payloads[1]).toContain('scrollId:\\"P2\\"');
   });
 
-  it("validado: receitaValidada vem de totalCommission (não há validatedCommission)", async () => {
+  it("validated: validatedRevenue comes from totalCommission (there is no validatedCommission)", async () => {
     const resp: HttpResponse = {
       status: 200,
       json: {
@@ -162,7 +162,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     expect(payloads[0]).not.toContain("purchaseTimeStart");
   });
 
-  it("assina com as chaves DA CONTA (Authorization carrega o appId da conta)", async () => {
+  it("signs with the ACCOUNT keys (Authorization carries the account's appId)", async () => {
     const headersSeen: Record<string, string>[] = [];
     const cli = clientWithAccount(async (_e, headers) => {
       headersSeen.push(headers);
@@ -175,7 +175,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     expect(headersSeen[0]!.Authorization).toContain(`Credential=${ACCOUNT_KEYS.appId}`);
   });
 
-  it("5xx → erro transitório (não falha de chave)", async () => {
+  it("5xx → transient error (not a key failure)", async () => {
     const cli = clientWithAccount(async () => ({ status: 502, json: {} }));
     await expect(
       cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "live" }),

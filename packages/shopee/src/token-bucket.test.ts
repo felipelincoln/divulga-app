@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { TokenBucket } from "./token-bucket.js";
 
 describe("TokenBucket", () => {
-  it("limita o burst global (capacidade) e depois degrada", () => {
+  it("limits the global burst (capacity) and then degrades", () => {
     let t = 0;
     const tb = new TokenBucket(
       { globalCapacity: 3, globalRefillPerSec: 0, perAccountCapacity: 100, perAccountRefillPerSec: 0 },
@@ -17,7 +17,7 @@ describe("TokenBucket", () => {
     expect(tb.tryConsume("a")).toBe(false); // global exceeded
   });
 
-  it("teto por conta impede monopólio mesmo com folga global", () => {
+  it("per-account ceiling prevents monopoly even with global slack", () => {
     let t = 0;
     const tb = new TokenBucket(
       { globalCapacity: 100, globalRefillPerSec: 0, perAccountCapacity: 2, perAccountRefillPerSec: 0 },
@@ -30,7 +30,7 @@ describe("TokenBucket", () => {
     expect(tb.tryConsume("outra")).toBe(true);
   });
 
-  it("recarrega com o tempo (refill por segundo)", () => {
+  it("refills over time (refill per second)", () => {
     let t = 0;
     const tb = new TokenBucket(
       { globalCapacity: 1, globalRefillPerSec: 1, perAccountCapacity: 100, perAccountRefillPerSec: 100 },
@@ -42,7 +42,7 @@ describe("TokenBucket", () => {
     expect(tb.tryConsume("a")).toBe(true);
   });
 
-  it("não acumula acima da capacidade", () => {
+  it("does not accumulate above capacity", () => {
     let t = 0;
     const tb = new TokenBucket(
       { globalCapacity: 2, globalRefillPerSec: 10, perAccountCapacity: 100, perAccountRefillPerSec: 100 },

@@ -5,16 +5,16 @@ import { describe, expect, it } from "vitest";
 import { resolveVariables, drawValue } from "./variables.js";
 import type { VariableLib } from "./types.js";
 
-describe("sortearValor — determinismo", () => {
+describe("drawValue — determinism", () => {
   const values = ["A", "B", "C", "D"];
 
-  it("mesmo id_pedido ⇒ MESMO valor (estável entre retentativas)", () => {
+  it("same id_pedido ⇒ SAME value (stable across retries)", () => {
     const v1 = drawValue("saudacao", values, "pedido-xyz");
     const v2 = drawValue("saudacao", values, "pedido-xyz");
     expect(v1).toBe(v2);
   });
 
-  it("ids diferentes distribuem (não colapsa num só valor)", () => {
+  it("different ids spread out (do not collapse into a single value)", () => {
     const chosen = new Set<string>();
     for (let i = 0; i < 200; i++) {
       chosen.add(drawValue("saudacao", values, `pedido-${i}`));
@@ -23,13 +23,13 @@ describe("sortearValor — determinismo", () => {
     expect(chosen.size).toBe(4);
   });
 
-  it("sempre escolhe um valor da lista", () => {
+  it("always picks a value from the list", () => {
     for (let i = 0; i < 50; i++) {
       expect(values).toContain(drawValue("s", values, `p-${i}`));
     }
   });
 
-  it("slug entra no hash: variáveis distintas não correlacionam o índice", () => {
+  it("slug goes into the hash: distinct variables do not correlate the index", () => {
     // they must not be ALWAYS equal for the same job.
     let differed = false;
     for (let i = 0; i < 50; i++) {
@@ -40,24 +40,24 @@ describe("sortearValor — determinismo", () => {
     expect(differed).toBe(true);
   });
 
-  it("lista vazia ⇒ vazio (nunca falha)", () => {
+  it("empty list ⇒ empty (never fails)", () => {
     expect(drawValue("s", [], "qualquer")).toBe("");
   });
 
-  it("lista de 1 ⇒ sempre esse valor", () => {
+  it("list of 1 ⇒ always that value", () => {
     expect(drawValue("s", ["único"], "p1")).toBe("único");
     expect(drawValue("s", ["único"], "p2")).toBe("único");
   });
 });
 
-describe("resolverVariaveis — mapa por pedido", () => {
+describe("resolveVariables — map by order", () => {
   const lib: VariableLib[] = [
     { slug: "saudacao", values: ["Oi", "Olá", "E aí"] },
     { slug: "chamada", values: ["Corre!", "Aproveite!"] },
     { slug: "vazia", values: [] },
   ];
 
-  it("resolve cada slug e é estável por id_pedido", () => {
+  it("resolves each slug and is stable per id_pedido", () => {
     const m1 = resolveVariables(lib, "ped-1");
     const m2 = resolveVariables(lib, "ped-1");
     expect(m1.get("saudacao")).toBe(m2.get("saudacao"));
@@ -65,11 +65,11 @@ describe("resolverVariaveis — mapa por pedido", () => {
     expect(lib[0]!.values).toContain(m1.get("saudacao"));
   });
 
-  it("variável de lista vazia resolve string vazia", () => {
+  it("empty-list variable resolves to empty string", () => {
     expect(resolveVariables(lib, "ped-1").get("vazia")).toBe("");
   });
 
-  it("slug duplicado: o primeiro vence", () => {
+  it("duplicate slug: the first one wins", () => {
     const dup: VariableLib[] = [
       { slug: "x", values: ["primeiro"] },
       { slug: "x", values: ["segundo"] },

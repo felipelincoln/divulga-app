@@ -4,19 +4,19 @@ import { describe, expect, it } from "vitest";
 
 import { parseImageRef } from "./thumbnail.js";
 
-describe("parsearRefImagem", () => {
-  it("sem sufixo → original, bg branco, url = o todo", () => {
+describe("parseImageRef", () => {
+  it("no suffix → original, white bg, url = the whole thing", () => {
     const url = "https://cf.shopee.com.br/file/abc123";
     expect(parseImageRef(url)).toEqual({ url, mode: "original", bg: "#ffffff" });
   });
 
-  it("com sufixo paisagem → separa url + bg", () => {
+  it("with landscape suffix → splits url + bg", () => {
     const url = "https://cf.shopee.com.br/file/abc123";
     const ref = `${url}#paisagem-1200x630;bg=#112233`;
     expect(parseImageRef(ref)).toEqual({ url, mode: "landscape", bg: "#112233" });
   });
 
-  it("sufixo paisagem sem bg → default branco", () => {
+  it("landscape suffix without bg → defaults to white", () => {
     const url = "https://cf.shopee.com.br/file/x";
     const ref = `${url}#paisagem-1200x630;bg=`;
     expect(parseImageRef(ref)).toEqual({ url, mode: "landscape", bg: "#ffffff" });

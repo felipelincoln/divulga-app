@@ -191,7 +191,7 @@ async function readWithCap(stream: ReadableStream<Uint8Array>): Promise<Buffer> 
       if (value) {
         total += value.byteLength;
         if (total > READ_CAP_BYTES) {
-          throw new ShopeeError("ssrf_blocked", `corpo excedeu teto de leitura ${READ_CAP_BYTES}B`);
+          throw new ShopeeError("ssrf_blocked", `body exceeded read cap ${READ_CAP_BYTES}B`);
         }
         chunks.push(value);
       }
@@ -243,7 +243,7 @@ export function secureShortlinkResolver(
 
       if (resp.status >= 300 && resp.status < 400) {
         if (!resp.location) {
-          throw new ShopeeError("ssrf_blocked", `3xx sem Location ao seguir encurtado: ${currentUrl}`);
+          throw new ShopeeError("ssrf_blocked", `3xx without Location while following shortlink: ${currentUrl}`);
         }
         currentUrl = new URL(resp.location, currentUrl).toString();
         continue;
@@ -253,7 +253,7 @@ export function secureShortlinkResolver(
       return extractCanonicalPair(currentUrl);
     }
 
-    throw new ShopeeError("ssrf_blocked", `excedeu ${maxHops} hops ao seguir o encurtado`);
+    throw new ShopeeError("ssrf_blocked", `exceeded ${maxHops} hops while following the shortlink`);
   };
 }
 

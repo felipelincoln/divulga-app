@@ -219,8 +219,8 @@ class RealAccount implements AccountClient {
   ) {}
 
   async generateAffiliateLink(product: CanonicalPair, subIds: SubIds): Promise<string> {
-    assertSubIdValid(subIds.campaign, "campanha (subId1)");
-    assertSubIdValid(subIds.group, "grupo (subId2)");
+    assertSubIdValid(subIds.campaign, "campaign (subId1)");
+    assertSubIdValid(subIds.group, "group (subId2)");
 
     // originUrl = CLEAN link rebuilt from the pair (NEVER the pasted originUrl).
     const originUrl = rebuildProductLink(product);
@@ -248,7 +248,7 @@ class RealAccount implements AccountClient {
     }
     const short = gql.data?.generateShortLink?.shortLink;
     if (!short) {
-      throw new ShopeeError("invalid_keys", "generateShortLink sem shortLink na resposta");
+      throw new ShopeeError("invalid_keys", "generateShortLink without shortLink in the response");
     }
     return short;
   }
@@ -281,7 +281,7 @@ class RealAccount implements AccountClient {
       // gateway 5xx = transient (the campaign/scheduler reschedules), NOT a key
       // failure — does not pause the account over an endpoint hiccup.
       if (resp.status >= 500) {
-        throw new ShopeeError("transient_error", `relatório de comissão 5xx (${resp.status})`);
+        throw new ShopeeError("transient_error", `commission report 5xx (${resp.status})`);
       }
 
       const gql = resp.json as GraphQLResponse<ReportResponseGraphQL>;
@@ -344,18 +344,18 @@ function parseReais(v: string | null | undefined): number {
  */
 function errorFromConversionCode(code: number): ShopeeError {
   if (code === ERR_RATE_LIMIT) {
-    return new ShopeeError("invalid_keys", `Shopee rate-limit (10030) nas chaves da conta`);
+    return new ShopeeError("invalid_keys", `Shopee rate-limit (10030) on the account keys`);
   }
   if (code === ERR_NO_ACCESS) {
-    return new ShopeeError("invalid_keys", `Shopee sem acesso à Open API (10035)`);
+    return new ShopeeError("invalid_keys", `Shopee no access to the Open API (10035)`);
   }
   if (ERRS_INVALID_SIGN.includes(code)) {
-    return new ShopeeError("invalid_keys", `Shopee assinatura inválida (${code})`);
+    return new ShopeeError("invalid_keys", `Shopee invalid signature (${code})`);
   }
   if (code === ERR_SUBID) {
-    return new ShopeeError("subid_invalid", `Shopee rejeitou o subId (11001)`);
+    return new ShopeeError("subid_invalid", `Shopee rejected the subId (11001)`);
   }
-  return new ShopeeError("invalid_keys", `Shopee falhou (código ${code})`);
+  return new ShopeeError("invalid_keys", `Shopee failed (code ${code})`);
 }
 
 function degradedFrom(pair: CanonicalPair): CanonicalProduct {

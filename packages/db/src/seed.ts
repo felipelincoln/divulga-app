@@ -62,7 +62,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       }
 
       // Dev: no real chip — the chip is born on pairing via QR (fake/fake in dev).
-      console.log(`[seed] conta padrão pronta: ${account.id}`);
+      console.log(`[seed] default account ready: ${account.id}`);
     },
     prisma,
   );

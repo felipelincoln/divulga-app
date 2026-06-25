@@ -10,19 +10,19 @@ function card(text: string, preview?: SendContent["preview"]): SendContent {
   return { type: "card", text, ...(preview ? { preview } : {}) };
 }
 
-describe("primeiroLink", () => {
-  it("extrai a 1ª URL http(s) do texto", () => {
+describe("firstLink", () => {
+  it("extracts the 1st http(s) URL from the text", () => {
     expect(firstLink("veja https://s.shopee.com.br/abc agora")).toBe(
       "https://s.shopee.com.br/abc",
     );
   });
-  it("sem link → undefined", () => {
+  it("no link → undefined", () => {
     expect(firstLink("sem link aqui")).toBeUndefined();
   });
 });
 
-describe("montarConteudoCard — prévia nativa", () => {
-  it("com prévia + link → linkPreview manual (canonical-url do link do post)", () => {
+describe("buildCardContent — native preview", () => {
+  it("with preview + link → manual linkPreview (canonical-url from the post link)", () => {
     const out = buildCardContent(
       card("Oferta! https://r.divulga.app/r/camp/grp/tok", {
         title: "Fone Bluetooth",
@@ -40,7 +40,7 @@ describe("montarConteudoCard — prévia nativa", () => {
     expect(out.linkPreview).not.toHaveProperty("jpegThumbnail");
   });
 
-  it("honra os controles: título OFF (ausente) → title vazio, descrição mantida", () => {
+  it("honors the controls: title OFF (absent) → empty title, description kept", () => {
     const out = buildCardContent(
       card("https://x.com/p", { description: "R$ 10,00", image: "img://x" }),
     );
@@ -48,18 +48,18 @@ describe("montarConteudoCard — prévia nativa", () => {
     expect(out.linkPreview?.description).toBe("R$ 10,00");
   });
 
-  it("sem prévia → texto puro (sem linkPreview forçado)", () => {
+  it("no preview → plain text (no forced linkPreview)", () => {
     const out = buildCardContent(card("só texto https://x.com/p"));
     expect(out).toEqual({ text: "só texto https://x.com/p" });
     expect(out.linkPreview).toBeUndefined();
   });
 
-  it("prévia vazia (todos os controles OFF) → texto puro", () => {
+  it("empty preview (all controls OFF) → plain text", () => {
     const out = buildCardContent(card("https://x.com/p", {}));
     expect(out.linkPreview).toBeUndefined();
   });
 
-  it("sem link no texto → texto puro (não há canonical-url)", () => {
+  it("no link in the text → plain text (no canonical-url)", () => {
     const out = buildCardContent(card("sem link", { title: "T", image: "i" }));
     expect(out.linkPreview).toBeUndefined();
   });

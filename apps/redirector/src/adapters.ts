@@ -75,10 +75,10 @@ export function cliqueAdapter(db: PrismaClient = prisma): ClickPort {
 /** Reader that does NOT talk to WhatsApp (public redirector). Forces ineligible on a miss. */
 const cacheOnlyReader: InviteTransportReader = {
   async readInviteCode() {
-    throw new Error("redirector é cache-only (sem chip admin no processo público)");
+    throw new Error("redirector is cache-only (no admin chip in the public process)");
   },
   async readMemberCount() {
-    throw new Error("redirector é cache-only (sem chip admin no processo público)");
+    throw new Error("redirector is cache-only (no admin chip in the public process)");
   },
 };
 
