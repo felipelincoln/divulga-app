@@ -7,8 +7,10 @@ import {
   MoreHorizontal,
   Power,
   PowerOff,
+  RefreshCw,
   Users2,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -113,6 +115,24 @@ export function Grupos() {
   const disable = useMutation(
     trpc.grupos.disable.mutationOptions({ onSuccess: invalidate })
   )
+  // Botão "Atualizar": re-fetch grupos+membros (pega grupo novo, atualiza
+  // contagem, reapa grupo que o chip deixou).
+  const ressincronizar = useMutation(
+    trpc.grupos.ressincronizar.mutationOptions({
+      onSuccess: (r) => {
+        invalidate()
+        if (r.chips === 0) {
+          toast.warning('Nenhum chip conectado para atualizar')
+          return
+        }
+        toast.success(
+          `Sincronizado: ${r.grupos} grupo(s) em ${r.chips} chip(s)` +
+            (r.reaped > 0 ? ` · ${r.reaped} removido(s)` : '')
+        )
+      },
+      onError: (e) => toast.error(e.message),
+    })
+  )
 
   const anyPending =
     marcarCurado.isPending ||
@@ -136,20 +156,37 @@ export function Grupos() {
               Visão global reconciliada pelo discovery dos chips.
             </p>
           </div>
-          {/* ── FILTRO POR ESTADO ─────────────────────────────────────────── */}
-          <Select value={estado} onValueChange={setEstado}>
-            <SelectTrigger className='w-44'>
-              <SelectValue placeholder='Estado' />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value='todos'>Todos (ativos)</SelectItem>
-              {ESTADO_FILTROS.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {estadoInfo[e]?.label ?? e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className='flex items-center gap-2'>
+            {/* ── ATUALIZAR — re-fetch grupos+membros (reaper + pega grupo novo) ── */}
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => ressincronizar.mutate()}
+              disabled={ressincronizar.isPending}
+            >
+              <RefreshCw
+                className={cn(
+                  'size-4',
+                  ressincronizar.isPending && 'animate-spin'
+                )}
+              />
+              Atualizar
+            </Button>
+            {/* ── FILTRO POR ESTADO ─────────────────────────────────────────── */}
+            <Select value={estado} onValueChange={setEstado}>
+              <SelectTrigger className='w-44'>
+                <SelectValue placeholder='Estado' />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='todos'>Todos (ativos)</SelectItem>
+                {ESTADO_FILTROS.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {estadoInfo[e]?.label ?? e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         {isError ? (

@@ -73,6 +73,12 @@ export interface ChipRunnerDeps {
    * altera o caminho de envio. No-op quando não há marca pendente.
    */
   aoConfirmarAck?: (idPedido: string) => void;
+  /**
+   * Auto-cura de membership: o send PROVOU que o chip não está mais no grupo
+   * (NotParticipant) → persistir participa=false (e reavaliar membership).
+   * Best-effort; não altera o caminho de envio. §refresh-membros.
+   */
+  aoNaoParticipante?: (chipId: ChipId, grupoId: GrupoId) => void;
   now?: () => Date;
   sleep?: (ms: number, sinal: AbortSignal) => Promise<void>;
 }
@@ -218,6 +224,8 @@ export class ChipRunner {
         motivo: "nao_participante",
       });
       this.retentativas.delete(idPedido);
+      // Prova em runtime de que o chip saiu do grupo → auto-cura a cobertura.
+      this.d.aoNaoParticipante?.(this.d.chip.id, reserva.grupo_id);
       return;
     }
 

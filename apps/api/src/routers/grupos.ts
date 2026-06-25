@@ -23,6 +23,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { withConta } from "@divulga/db";
+import { ressincronizarGruposDaConta } from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -203,6 +204,14 @@ export const gruposRouter = router({
         ctx.db,
       );
     }),
+
+  // ── RESSINCRONIZAR — botão "Atualizar" (re-fetch grupos+membros + reaper) ────
+  // Snapshot COMPLETO por chip vivo + reconcilia: pega grupo NOVO, atualiza a
+  // contagem de membros e REAPA grupo que o chip deixou. No all-in-one alcança os
+  // sockets vivos; em deploy split é no-op (chips:0). §refresh-membros.
+  ressincronizar: publicProcedure.mutation(async ({ ctx }) => {
+    return ressincronizarGruposDaConta(ctx.contaId);
+  }),
 
   // ── CURADORIA POR CHIP — GET (grupos do snapshot do chip) ───────────────────
   // 03-api §4: GET /chips/:id/grupos → [{ grupoId, jid, subject, podeEnviar }].

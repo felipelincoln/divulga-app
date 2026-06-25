@@ -28,6 +28,15 @@ export interface RuntimeControles {
   };
   /** Resolve o Transport VIVO do chip que despachou (registry da orquestração). */
   transportePorChip: (chipId: string) => Transport | null;
+  /** IDs de todos os chips VIVOS no registry (p/ o botão "Atualizar" varrer). */
+  todosOsChips: () => string[];
+  /**
+   * Botão "Atualizar": re-fetch + reconcilia + atualiza o estado VIVO do runner
+   * do chip (raias + jidCache, não só o banco). `null` se o chip não está vivo.
+   */
+  ressincronizarChip: (
+    chipId: string,
+  ) => Promise<{ grupos: number; reaped: number } | null>;
 }
 
 // Registro por-conta no escopo do PROCESSO (all-in-one). Map p/ suportar mais de
@@ -49,6 +58,9 @@ export function publicarRuntimeControles(
       cancelar: (cid, alvo) => fila.cancelar(cid as ContaId, alvo),
     },
     transportePorChip: (chipId) => registry.transporteDe(chipId),
+    todosOsChips: () => registry.todos().map((c) => c.chipId),
+    ressincronizarChip: (chipId) =>
+      registry.handle(chipId)?.ressincronizarMembership() ?? Promise.resolve(null),
   });
 }
 

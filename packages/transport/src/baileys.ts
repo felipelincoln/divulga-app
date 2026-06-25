@@ -54,6 +54,7 @@ import type {
   LoggedOutEvento,
   GroupsEvento,
   GrupoDescoberto,
+  MembrosDeltaEvento,
   InboundEvento,
   ReceiptsEvento,
   Recibo,
@@ -505,6 +506,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   private readonly openHooks = new Set<Hook<OpenEvento>>();
   private readonly loggedOutHooks = new Set<Hook<LoggedOutEvento>>();
   private readonly groupsHooks = new Set<Hook<GroupsEvento>>();
+  private readonly membrosDeltaHooks = new Set<Hook<MembrosDeltaEvento>>();
   private readonly inboundHooks = new Set<Hook<InboundEvento>>();
   private readonly receiptsHooks = new Set<Hook<ReceiptsEvento>>();
 
@@ -545,6 +547,9 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   }
   onGroups(cb: Hook<GroupsEvento>): Unsubscribe {
     return registrar(this.groupsHooks, cb);
+  }
+  onMembrosDelta(cb: Hook<MembrosDeltaEvento>): Unsubscribe {
+    return registrar(this.membrosDeltaHooks, cb);
   }
   onInbound(cb: Hook<InboundEvento>): Unsubscribe {
     return registrar(this.inboundHooks, cb);
@@ -656,6 +661,29 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     sock.ev.on("messages.update", (ups) => {
       this.aoMessagesUpdate(ups);
     });
+    // group-participants.update — PUSH (zero query). Variação de membros do grupo.
+    sock.ev.on("group-participants.update", (u) => {
+      this.aoMembrosUpdate(u);
+    });
+  }
+
+  // Entrar/sair de membro → delta +N/-N. promote/demote/modify não mexem no count.
+  // NÃO traz total absoluto (só o delta) — o absoluto vem do discovery/reconcile.
+  private aoMembrosUpdate(u: {
+    id: string;
+    author?: string;
+    participants: string[];
+    action?: string;
+  }): void {
+    const n = Array.isArray(u.participants) ? u.participants.length : 0;
+    const delta = u.action === "add" ? n : u.action === "remove" ? -n : 0;
+    if (delta === 0) return;
+    this.emit(this.membrosDeltaHooks, {
+      jid: u.id as MembrosDeltaEvento["jid"],
+      autor: u.author ?? "",
+      participantes: u.participants,
+      delta,
+    } satisfies MembrosDeltaEvento);
   }
 
   // connection.update → onQr / onOpen / onLoggedOut + baldes de reconexão.
@@ -790,18 +818,28 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   // Discovery — groupFetchAllParticipating no open. §Discovery.
   private async descobrirGrupos(): Promise<void> {
     try {
-      const mapa = await this.sock?.groupFetchAllParticipating();
-      if (!mapa) return;
-      const grupos: GrupoDescoberto[] = Object.values(mapa).map((g) => ({
-        jid: g.id as GrupoDescoberto["jid"],
-        subject: g.subject ?? "",
-        membros: g.size ?? (Array.isArray(g.participants) ? g.participants.length : 0),
-      }));
+      const grupos = await this.lerGruposParticipando();
       this.emit(this.groupsHooks, grupos satisfies GroupsEvento);
     } catch (e) {
       // Membership é snapshot best-effort; falha de discovery não derruba o socket.
+      // (lerGruposParticipando LANÇA se o socket não respondeu → NÃO emite snapshot
+      // vazio, senão o reaper a jusante zeraria a cobertura por engano.)
       console.warn(`[baileys] groupFetchAllParticipating falhou (${this.deps.chip_id})`, e);
     }
+  }
+
+  // Snapshot COMPLETO dos grupos onde o chip participa (1 chamada, com size).
+  // Público p/ o botão "Atualizar" e o reconcile: o caller faz set-difference
+  // contra o banco (ausência aqui = o chip saiu do grupo). LANÇA se o socket não
+  // respondeu (mapa nulo) — para o caller NUNCA tratar falha como "0 grupos".
+  async lerGruposParticipando(): Promise<GroupsEvento> {
+    const mapa = await this.sock?.groupFetchAllParticipating();
+    if (!mapa) throw new Error("groupFetchAllParticipating: socket indisponível");
+    return Object.values(mapa).map((g) => ({
+      jid: g.id as GrupoDescoberto["jid"],
+      subject: g.subject ?? "",
+      membros: g.size ?? (Array.isArray(g.participants) ? g.participants.length : 0),
+    }));
   }
 
   // ── INGESTÃO — messages.upsert filtrado em camadas. §Ingestão. ───────────────

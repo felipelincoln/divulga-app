@@ -43,6 +43,7 @@ import {
 import {
   limparRuntimeControles,
   publicarRuntimeControles,
+  runtimeControlesDaConta,
 } from "./controles-runtime.js";
 import {
   decrypt,
@@ -59,6 +60,7 @@ import type {
   MessageId,
   ChipId as ChipIdContrato,
   FeedbackTerminal,
+  GroupsEvento,
   InboundEvento,
   ReceiptsEvento,
   SendContent,
@@ -253,6 +255,12 @@ export interface RunnerHandle {
   transport: TransporteEtiquetado;
   /** Recomputa a cadência do chip vivo (A7: passo de rampa / reset diário). */
   reconfigurarCadencia: (cfg: CadenciaConfig) => void;
+  /**
+   * Botão "Atualizar": re-fetch + reconcilia + atualiza o estado VIVO do runner
+   * (raias + jidCache), não só o banco — senão grupo novo/reapado não chega ao
+   * roteamento até o próximo discovery. §refresh-membros (audit #5/#6).
+   */
+  ressincronizarMembership: () => Promise<{ grupos: number; reaped: number }>;
   parar: () => Promise<void>;
 }
 
@@ -391,6 +399,143 @@ export interface IniciarChipOpts {
   transportePorChip?: (chipId: string) => Transport | null;
 }
 
+// ── MEMBERSHIP — reconciliação + reaper + delta (refresh de membros) ─────────
+const VINTE_QUATRO_H_MS = 24 * 60 * 60 * 1000;
+
+// Dedup de POOL: o MESMO group-participants.update chega em TODO chip que
+// participa do grupo. Aplica o delta 1× por evento numa janela curta; sem isso
+// o membros_count inflaria ×N(chips). Módulo-level de propósito (compartilhado
+// entre TODAS as sessões deste processo).
+// Limitação aceita (audit #4): a chave é por CONTEÚDO (o payload do Baileys não
+// traz event-id), então add→sai→re-add do MESMO membro pelo MESMO autor em <60s
+// colide e o 2º +1 é perdido (sub-conta 1). Auto-corrige no reconcile/pull-24h.
+const DEDUP_DELTA_MS = 60_000;
+const dedupDelta = new Map<string, number>();
+function deltaInedito(chave: string, agora: number): boolean {
+  const visto = dedupDelta.get(chave);
+  if (visto != null && agora - visto < DEDUP_DELTA_MS) return false;
+  dedupDelta.set(chave, agora);
+  if (dedupDelta.size > 5_000) {
+    for (const [k, t] of dedupDelta) {
+      if (agora - t > DEDUP_DELTA_MS) dedupDelta.delete(k);
+    }
+  }
+  return true;
+}
+
+// Reconciliação por DIFERENÇA DE CONJUNTOS a partir de um snapshot COMPLETO
+// (groupFetchAllParticipating): upsert dos presentes (membership=ativo, count
+// absoluto + carimbo de frescor) E reaper dos ausentes (este chip saiu →
+// participa=false; sem NENHUM chip cobrindo → membership=saiu). O reaper só roda
+// em snapshot NÃO-VAZIO — um fetch vazio/transitório jamais zera a cobertura.
+async function reconciliarMembershipDb(
+  contaId: string,
+  chipId: string,
+  grupos: GroupsEvento,
+): Promise<{ grupos: Array<{ id: string; jid: string }>; reaped: number }> {
+  return withConta(
+    contaId,
+    async (tx) => {
+      const presentes = new Set<string>();
+      const out: Array<{ id: string; jid: string }> = [];
+      const agora = new Date();
+      for (const g of grupos) {
+        const grupo = await tx.grupo.upsert({
+          where: { contaId_jid: { contaId, jid: g.jid } },
+          // UPDATE NÃO toca membership: preserva curado/cheio/inelegivel já
+          // definidos (a promoção saiu/descoberto→ativo é condicional abaixo).
+          // CREATE nasce 'ativo'. (audit #1: não rebaixar a curadoria do usuário.)
+          update: {
+            subject: g.subject,
+            ...(g.membros != null
+              ? { membrosCount: g.membros, membrosCountLidoEm: agora }
+              : {}),
+          },
+          create: {
+            contaId,
+            jid: g.jid,
+            subject: g.subject,
+            membership: "ativo",
+            ...(g.membros != null
+              ? { membrosCount: g.membros, membrosCountLidoEm: agora }
+              : {}),
+          },
+        });
+        // Reentrou no grupo (ou recém-descoberto) → promove a 'ativo'; NUNCA
+        // rebaixa curado/cheio/inelegivel.
+        if (grupo.membership === "descoberto" || grupo.membership === "saiu") {
+          await tx.grupo.update({
+            where: { id: grupo.id },
+            data: { membership: "ativo" },
+          });
+        }
+        await tx.chipGrupo.upsert({
+          where: { chipId_grupoId: { chipId, grupoId: grupo.id } },
+          update: { participa: true },
+          create: { chipId, grupoId: grupo.id, contaId, participa: true },
+        });
+        presentes.add(g.jid);
+        out.push({ id: grupo.id, jid: g.jid });
+      }
+      let reaped = 0;
+      if (presentes.size > 0) {
+        const ausentes = await tx.chipGrupo.findMany({
+          where: {
+            chipId,
+            participa: true,
+            grupo: { contaId, jid: { notIn: [...presentes] } },
+          },
+          select: { grupoId: true },
+        });
+        for (const cg of ausentes) {
+          await tx.chipGrupo.update({
+            where: { chipId_grupoId: { chipId, grupoId: cg.grupoId } },
+            data: { participa: false },
+          });
+          const aindaCoberto = await tx.chipGrupo.count({
+            where: { grupoId: cg.grupoId, participa: true },
+          });
+          if (aindaCoberto === 0) {
+            await tx.grupo.update({
+              where: { id: cg.grupoId },
+              data: { membership: "saiu" },
+            });
+          }
+          reaped += 1;
+        }
+      }
+      return { grupos: out, reaped };
+    },
+    prisma,
+  );
+}
+
+// Botão "Atualizar" (e pega grupo novo): re-fetch COMPLETO por chip vivo +
+// reconcilia (com reaper). Awaitable, devolve resumo, recalcula a atribuição no
+// fim para o roteador refletir grupos novos/reapados. No-op se a orquestração
+// não roda NESTE processo (deploy split).
+export async function ressincronizarGruposDaConta(
+  contaId: string,
+): Promise<{ chips: number; grupos: number; reaped: number }> {
+  const rt = runtimeControlesDaConta(contaId);
+  if (!rt) return { chips: 0, grupos: 0, reaped: 0 };
+  let chips = 0;
+  let grupos = 0;
+  let reaped = 0;
+  // Delega ao runner VIVO de cada chip: ele faz fetch + reconcilia + atualiza o
+  // próprio estado (raias + jidCache), não só o banco (audit #5/#6). Chip sem
+  // socket vivo / fetch que falha → ressincronizarChip rejeita/null → pula (NÃO
+  // reapa por engano). `grupos` soma por chip (cosmético no toast).
+  for (const chipId of rt.todosOsChips()) {
+    const r = await rt.ressincronizarChip(chipId).catch(() => null);
+    if (!r) continue;
+    chips += 1;
+    grupos += r.grupos;
+    reaped += r.reaped;
+  }
+  return { chips, grupos, reaped };
+}
+
 export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> {
   const { contaId, chipId, fusoConta, keys, sinal, fila } = opts;
   const pub = opts.publicador ?? PUBLICADOR_NOOP;
@@ -504,40 +649,72 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       );
     },
     reconciliarMembership: async (grupos) => {
-      // Upsert grupo + chip_grupo.participa (snapshot do discovery) — simplificado.
-      await withConta(
+      // Reconciliação por DIFERENÇA (upsert presentes + reaper ausentes + carimbo
+      // de frescor), a MESMA reusada pelo botão "Atualizar". §refresh-membros.
+      const { grupos: upserted } = await reconciliarMembershipDb(
         contaId,
-        async (tx) => {
-          for (const g of grupos) {
-            const grupo = await tx.grupo.upsert({
-              where: { contaId_jid: { contaId, jid: g.jid } },
-              update: {
-                subject: g.subject,
-                membership: "ativo",
-                ...(g.membros != null ? { membrosCount: g.membros } : {}),
-              },
-              create: {
-                contaId,
-                jid: g.jid,
-                subject: g.subject,
-                membership: "ativo",
-                ...(g.membros != null ? { membrosCount: g.membros } : {}),
-              },
-            });
-            await tx.chipGrupo.upsert({
-              where: { chipId_grupoId: { chipId, grupoId: grupo.id } },
-              update: { participa: true },
-              create: { chipId, grupoId: grupo.id, contaId, participa: true },
-            });
-            // ponte de brand: GrupoDescoberto.jid é Zod-branded; o cache/`send`
-            // usam o brand manual de contracts — mesmo string em runtime.
-            jidCache.set(grupo.id, g.jid as unknown as Jid);
-          }
-        },
-        prisma,
+        chipId,
+        grupos,
       );
+      // ponte de brand: jid é Zod-branded; o cache/`send` usam o brand manual de
+      // contracts — mesmo string em runtime.
+      for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
       await atribuidor.recalcular(contaId);
       raias = await atribuidor.raiasDoChip(contaId, chipId);
+    },
+    aplicarMembrosDelta: async (e) => {
+      // EVENT-DRIVEN: push de entrar/sair → delta no membros_count (zero query).
+      // Dedup de pool (1×/evento), guard de base nula, e a cada >24h recalibra o
+      // absoluto (1 grupo) em vez de delta. NÃO carimba membros_count_lido_em no
+      // delta — só o pull absoluto carimba, p/ o TTL forçar recalibração.
+      const agora = Date.now();
+      const chave = `${e.jid}|${e.autor}|${[...e.participantes].sort().join(",")}|${e.delta}`;
+      if (!deltaInedito(chave, agora)) return;
+      const grupo = await withConta(
+        contaId,
+        (tx) =>
+          tx.grupo.findUnique({
+            where: { contaId_jid: { contaId, jid: e.jid } },
+            select: { id: true, membrosCount: true, membrosCountLidoEm: true },
+          }),
+        prisma,
+      );
+      if (!grupo) return; // grupo ainda não descoberto
+      const stale =
+        grupo.membrosCountLidoEm == null ||
+        agora - grupo.membrosCountLidoEm.getTime() > VINTE_QUATRO_H_MS;
+      if (stale) {
+        const md = await transport
+          .lerMetadataGrupo(e.jid as unknown as Jid)
+          .catch(() => null);
+        if (md) {
+          await withConta(
+            contaId,
+            (tx) =>
+              tx.grupo.update({
+                where: { id: grupo.id },
+                data: { membrosCount: md.membros, membrosCountLidoEm: new Date() },
+              }),
+            prisma,
+          );
+          return;
+        }
+        // audit #3: o pull absoluto FALHOU → NÃO descarta o evento; cai no delta
+        // abaixo (a chave de dedup já foi consumida; perder o delta seria pior).
+      }
+      if (grupo.membrosCount == null) return; // sem base → o reconcile semeia
+      // audit #2: increment ATÔMICO (evita lost-update entre deltas concorrentes
+      // e contra o reconcile). Piso <0 é raro e o reconcile de 24h/boot recalibra.
+      // NÃO carimba membros_count_lido_em (só a leitura absoluta carimba).
+      await withConta(
+        contaId,
+        (tx) =>
+          tx.grupo.update({
+            where: { id: grupo.id },
+            data: { membrosCount: { increment: e.delta } },
+          }),
+        prisma,
+      );
     },
     // Callbacks → publicador (antes só console.log). A máquina de estados não muda.
     publicarQr: (qr) => pub.sessao(chipId, "qr", { qr }),
@@ -630,6 +807,28 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       void revogarAoConfirmar(reverterDeps, contaId, idPedido as string).catch((e) =>
         console.error(`[${APP_NAME}] revogar-ao-confirmar ${idPedido}`, e),
       ),
+    // NotParticipant no envio = prova que o chip saiu do grupo → participa=false
+    // (e membership=saiu se nenhum chip restante cobre). Auto-cura sem pull.
+    aoNaoParticipante: (_cid, grupoId) =>
+      void withConta(
+        contaId,
+        async (tx) => {
+          await tx.chipGrupo.updateMany({
+            where: { chipId, grupoId: grupoId as string },
+            data: { participa: false },
+          });
+          const aindaCoberto = await tx.chipGrupo.count({
+            where: { grupoId: grupoId as string, participa: true },
+          });
+          if (aindaCoberto === 0) {
+            await tx.grupo.update({
+              where: { id: grupoId as string },
+              data: { membership: "saiu" },
+            });
+          }
+        },
+        prisma,
+      ).catch((e) => console.error(`[${APP_NAME}] nao-participante ${grupoId}`, e)),
     // Pós-reserva: aprende as raias detidas (epoch) p/ o heartbeat renovar o
     // lease com o epoch exato e p/ o leaseGuard refletir posse REAL. Reconcilia
     // o Map ao conjunto detido AGORA (some raias que o owner não detém mais).
@@ -650,6 +849,21 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
     transport,
     // A7 — recomputa o piso de cadência ao vivo (passo de rampa / reset diário).
     reconfigurarCadencia: (cfg) => cadencia.configurar(chipId, cfg),
+    // Botão "Atualizar": fetch + reconcilia + ATUALIZA o estado vivo do runner.
+    // Mesma sequência do callback de discovery (reconciliarMembership), por isso
+    // o jidCache e as `raias` ficam consistentes (audit #5/#6).
+    ressincronizarMembership: async () => {
+      const snap = await transport.lerGruposParticipando();
+      const { grupos: upserted, reaped } = await reconciliarMembershipDb(
+        contaId,
+        chipId,
+        snap,
+      );
+      for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
+      await atribuidor.recalcular(contaId);
+      raias = await atribuidor.raiasDoChip(contaId, chipId);
+      return { grupos: upserted.length, reaped };
+    },
     parar: async () => {
       // Descer o chip: ABORTA o loop deste runner (cessa consumo), para o
       // heartbeat, e DESTRÓI o socket (sessao.perdeuLease → transport.destroy +
@@ -1406,7 +1620,7 @@ export function iniciarSupervisorChips(opts: {
             contaId: opts.contaId,
             OR: [{ estado: "ativo" }, { estadoSessao: "qr_pendente" }],
           },
-          select: { id: true },
+          select: { id: true, estadoSessao: true },
         });
         querSet = new Set(querem.map((c) => c.id));
 
@@ -1414,7 +1628,22 @@ export function iniciarSupervisorChips(opts: {
         // quebrado (auth corrompido etc.) NÃO bloqueia o boot dos demais nem a
         // fase DESCE deste tick.
         for (const c of querem) {
-          if (ativos.has(c.id)) continue;
+          const existente = ativos.get(c.id);
+          if (existente) {
+            // Runner VIVO mas em estado TERMINAL (deslogado/estacionado) = ZUMBI:
+            // não recupera sozinho. Só o derruba p/ recriar fresco (que emite QR
+            // novo) QUANDO o usuário pediu re-pareamento (DB=qr_pendente, via
+            // botão Connect). Senão (deslogado parado, sem pedido) deixa quieto —
+            // "não auto-resolve". Sem isto, logout→Connect nunca mostra QR: o
+            // zumbi fica no mapa e o `continue` bloqueia o re-boot.
+            const st = existente.sessao.estadoAtual();
+            const zumbiPedindoQr =
+              (st === "deslogado" || st === "estacionado") &&
+              c.estadoSessao === "qr_pendente";
+            if (!zumbiPedindoQr) continue;
+            ativos.delete(c.id);
+            await existente.parar();
+          }
           try {
             ativos.set(
               c.id,

@@ -19,6 +19,7 @@
 import type {
   EstadoSessao,
   GroupsEvento,
+  MembrosDeltaEvento,
   LoggedOutEvento,
   OpenEvento,
   QrEvento,
@@ -38,6 +39,8 @@ export interface SessaoChipDeps {
   persistirEstado: (estado: EstadoSessao, telefone?: string) => Promise<void>;
   /** Discovery: reconcilia membership a partir do snapshot de grupos. */
   reconciliarMembership: (grupos: GroupsEvento) => Promise<void>;
+  /** Push de entrar/sair de membro → aplica delta no membros_count (opcional). */
+  aplicarMembrosDelta?: (e: MembrosDeltaEvento) => Promise<void>;
   /** Publica o QR cru ao front. */
   publicarQr: (qr: string) => void;
   /** Descarta a credencial cifrada + emite alerta (logout terminal). */
@@ -109,6 +112,11 @@ export class SessaoChip {
     this.unsubs.push(t.onQr((e: QrEvento) => this.onQr(e)));
     this.unsubs.push(t.onOpen((e: OpenEvento) => void this.onOpen(e)));
     this.unsubs.push(t.onGroups((e: GroupsEvento) => void this.onGroups(e)));
+    if (this.deps.aplicarMembrosDelta) {
+      this.unsubs.push(
+        t.onMembrosDelta((e: MembrosDeltaEvento) => void this.onMembrosDelta(e)),
+      );
+    }
     this.unsubs.push(t.onLoggedOut((e: LoggedOutEvento) => void this.onLoggedOut(e)));
     await t.connect();
   }
@@ -134,6 +142,10 @@ export class SessaoChip {
 
   private async onGroups(e: GroupsEvento): Promise<void> {
     await this.deps.reconciliarMembership(e);
+  }
+
+  private async onMembrosDelta(e: MembrosDeltaEvento): Promise<void> {
+    await this.deps.aplicarMembrosDelta?.(e);
   }
 
   private async onLoggedOut(e: LoggedOutEvento): Promise<void> {

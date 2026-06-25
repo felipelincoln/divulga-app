@@ -52,6 +52,17 @@ export type GrupoDescoberto = z.infer<typeof grupoDescobertoSchema>;
 export const groupsEventoSchema = z.array(grupoDescobertoSchema);
 export type GroupsEvento = z.infer<typeof groupsEventoSchema>;
 
+// onMembrosDelta — group-participants.update (push, zero query). Variação de
+// membros (+N entrar / -N sair); promote/demote/modify NÃO mexem no count. NÃO
+// traz o total absoluto, só o delta — o absoluto vem do discovery/reconcile.
+export const membrosDeltaEventoSchema = z.object({
+  jid: jidSchema,
+  autor: z.string(),
+  participantes: z.array(z.string()),
+  delta: z.number().int(),
+});
+export type MembrosDeltaEvento = z.infer<typeof membrosDeltaEventoSchema>;
+
 // onInbound — msg de grupo já filtrada na borda (notify/append, só @g.us,
 // anti-replay 90s, echo-guard via `sent`, dedup nível-1 `seen` por-conexão).
 // `key` opaca (p/ aplicar react a jusante). (integracao-zap.md §Ingestão)
@@ -174,6 +185,8 @@ export interface Transport {
   onLoggedOut(cb: (e: LoggedOutEvento) => void): Unsubscribe;
   /** Discovery de grupos no `open` (snapshot de membership). */
   onGroups(cb: (e: GroupsEvento) => void): Unsubscribe;
+  /** group-participants.update (push) — variação de membros +N/-N por grupo. */
+  onMembrosDelta(cb: (e: MembrosDeltaEvento) => void): Unsubscribe;
 
   // ── Hooks de ingestão / métricas ─────────────────────────────────────────
   /** Msg de grupo já filtrada na borda (notify/append, anti-replay, echo-guard). */
@@ -261,4 +274,10 @@ export interface LeitorGrupoTransport {
   lerCodigoConvite(jid: Jid): Promise<string>;
   /** sock.groupMetadata(jid) → contagem + flags. Rejeita NotConnected. */
   lerMetadataGrupo(jid: Jid): Promise<GrupoMetadata>;
+  /**
+   * sock.groupFetchAllParticipating() → snapshot COMPLETO dos grupos onde o chip
+   * participa (1 chamada, com size). Usado pelo botão "Atualizar" e pelo reconcile:
+   * a ausência de um grupo no retorno = o chip saiu dele (set-difference/reaper).
+   */
+  lerGruposParticipando(): Promise<GroupsEvento>;
 }
