@@ -1,11 +1,12 @@
 // QUEUE — Postgres substrate with the CLAIM/LEASE/RELEASE core.
 //
-// CENTRAL DECISION (reasoned reversal of the PLAN's BullMQ choice): the queue is
-// pure Postgres over the `job` table. Reasons: the pull model = pull with WHERE;
+// CENTRAL DECISION: the queue is Postgres-only — pure Postgres over the `job`
+// table, no external broker on the queue path (FOR UPDATE SKIP LOCKED + a
+// visibility-timeout lease). Reasons: the pull model = pull with WHERE;
 // eligibility predicates compose in SQL; INVARIANT A (≤1 in-flight per group) is a
 // self-releasing NOT EXISTS in the claim; idempotent deposit + tombstone-check are a
 // local query; a single transactional commit with dispatch/balance is the onReserve
-// seam; the job/tombstone truth already lives in PG. Redis stays OUT of the queue path.
+// seam; the job/tombstone truth lives in PG.
 //
 // Every operation runs inside withAccount(account_id, tx => ...): the transaction
 // sets `SET LOCAL app.account_id` and the RLS policies isolate per account. The

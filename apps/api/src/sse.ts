@@ -37,7 +37,7 @@ export class SseBus {
   // current state without waiting for the next emission. Since the cache keeps the
   // LAST event, once the chip pairs (`open`) it replaces the `qr` — never replays a
   // stale QR.
-  // (// WIRE-PROD: in the Redis split, the last-value comes from a shared cache.)
+  // (// WIRE-PROD: in the multi-process split, the last-value comes from a shared cache.)
   private readonly last = new Map<string, { event: string; data: unknown }>();
 
   subscribe(c: SseConnection): () => void {

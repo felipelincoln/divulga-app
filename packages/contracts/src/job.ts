@@ -75,7 +75,7 @@ export type JobQueueState = z.infer<typeof jobQueueStateSchema>;
 /**
  * OUTBOX row (producer → queue, crash-safe, at-least-once relay).
  * Reservation + job + outbox written in the SAME Postgres transaction; the relay
- * drains → BullMQ. A deterministic job_id covers the replay (upsert in the queue).
+ * drains → the Postgres queue. A deterministic job_id covers the replay (upsert in the queue).
  * (arquitetura.md §2 Outbox; 01-data-model.md §7 outbox)
  */
 export const outboxItemSchema = z.object({

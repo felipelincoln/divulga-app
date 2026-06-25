@@ -3,8 +3,8 @@
 // The queue is PASSIVE and PULLED. It does not push, knows nothing of
 // chip/product/campaign (the `post` travels opaque inside the Job). Durable truth
 // in the `job` + `job_tombstone` tables (Postgres, per-account_id RLS via
-// withAccount). Redis stays OFF the queue path (a reasoned reversal of the PLAN's
-// BullMQ).
+// withAccount). The queue is Postgres-only — the job/tombstone truth lives in PG;
+// no external broker on the queue path (FOR UPDATE SKIP LOCKED + a visibility-timeout lease).
 //
 // API: createQueue({ db }) → Queue with deposit / cancel / reserveNext (the claim) /
 // ack / nack + releaseRound / advanceCampaignGate (INVARIANT C) + onTerminal.

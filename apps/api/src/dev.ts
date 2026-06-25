@@ -1,13 +1,13 @@
 // @divulga/api — DEV all-in-one ENTRY. NOT imported in prod.
 //
 // Brings up Fastify + the worker loops in the SAME process → an in-memory shared
-// SseBus (no Redis): the worker publishes to `bus.publish(...)` and the SSE
+// SseBus (same-process): the worker publishes to `bus.publish(...)` and the SSE
 // connection open in Fastify receives it, because both live in the same heap.
 //
 // In PROD these are 2+ processes (apps/api/src/index.ts = Fastify only, N
 // replicas; apps/workers/src/index.ts = loops only, 1 singleton replica) and the
-// SseBus becomes an adapter over Redis pub/sub (// WIRE-PROD). The new SseBus()
-// vs new SseBusRedis() choice would key off process.env.REDIS_URL here.
+// SseBus becomes a shared pub/sub adapter (// WIRE-PROD), used when api and
+// workers run as separate processes in prod.
 //
 // The `createSsePublisher` bridge is the ONLY point that knows `bus`+`Topics`;
 // the worker depends only on the `SsePublisher` contract (@divulga/workers),

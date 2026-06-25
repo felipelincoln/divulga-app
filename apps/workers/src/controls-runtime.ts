@@ -11,7 +11,7 @@
 // startup; the api edge READS via `controlsRuntimeForAccount(accountId)`. In a
 // SPLIT deploy (api and workers in separate processes) the registry is EMPTY in
 // the api process and revert falls back to the no-op stubs (// WIRE-PROD:
-// cross-process revoke via Redis/RPC).
+// cross-process revoke via a shared channel/RPC).
 
 import type { Cancellation, Transport } from "@divulga/contracts";
 import type { AccountId, Queue } from "@divulga/queue";

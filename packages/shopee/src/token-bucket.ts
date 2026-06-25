@@ -9,8 +9,8 @@
 // 10030 error. The numbers here are CONFIGURABLE and measured empirically.
 //
 // EPHEMERAL by design (01-data-model §Durável vs efêmero: "token-bucket global da
-// chave central" lives in memory/Redis). This impl is in-memory (single-process);
-// in production swap for Redis keeping the same interface.
+// chave central" lives in memory). This impl is in-memory (single-process);
+// in production swap for a shared store keeping the same interface.
 
 export interface TokenBucketConfig {
   /** Global bucket capacity (max burst). */

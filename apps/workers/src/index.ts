@@ -15,8 +15,8 @@
 //    the instance, so the chip ack and the blast feedback must pull/listen on the
 //    SAME `Queue` (otherwise the listener never fires).
 //
-// In PROD api and workers are separate processes and the publisher becomes a Redis
-// adapter (// WIRE-PROD); here the default publisher is no-op.
+// In PROD api and workers are separate processes and the publisher becomes a
+// shared pub/sub adapter (// WIRE-PROD); here the default publisher is no-op.
 
 import { prisma, withAccount, DEFAULT_ACCOUNT } from "@divulga/db";
 import { createQueue } from "@divulga/queue";
@@ -141,7 +141,7 @@ const EMOJI: Record<"hourglass" | FinalReaction, string> = {
 // SsePublisher — THIN contract that the runtime edge (apps/api/dev.ts) will wire
 // to the SseBus + Topics. Defined HERE (not in @divulga/api) to keep the
 // dependency one-way: dev.ts (api) imports @divulga/workers, never the reverse.
-// In prod the Redis adapter implements the same interface.
+// In prod a shared pub/sub adapter implements the same interface.
 // ───────────────────────────────────────────────────────────────────────────
 export interface SsePublisher {
   /** A chip's session transition (/stream/chips/:id/session + /stream/chips). */
@@ -2033,7 +2033,7 @@ async function applyFinalReaction(
 // STANDALONE dev entrypoint — brings up only the loops (no api/local SSE; no-op
 // publisher). The all-in-one (api + loops, shared SseBus) lives in
 // apps/api/src/dev.ts. In prod this entry is the singleton worker (// WIRE-PROD:
-// publisher = Redis adapter).
+// publisher = a shared pub/sub adapter).
 // ───────────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   // Last-resort process guards: a stray rejection/exception must be VISIBLE, never
