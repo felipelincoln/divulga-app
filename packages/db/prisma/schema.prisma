@@ -74,12 +74,6 @@ enum GroupMembership {
   ineligible
 }
 
-/// Source de produção da campaign (campaign.md).
-enum CampaignSource {
-  entry_group
-  paste
-}
-
 /// Preview: tratamento de image (montagem-do-post).
 enum PreviewImage {
   original
@@ -226,7 +220,6 @@ enum NotificationType {
   resolution_unavailable
   quota_near
   group_without_admin_chip
-  template_removed
   group_deleted_pending
 }
 
@@ -246,16 +239,11 @@ model Account {
   /// sem guardar o identificador cru. LGPD. Gerado 1× por randomBytes.
   metricSalt String @default("") @map("metric_salt")
 
-  /// Config por account (override por campaign/product). interval do Postgres.
-  /// DECISAO: representado como ms (Int) p/ portabilidade do Prisma (sem type
-  /// `interval` nativo); a app converte. Default 12h.
+  /// Anti-rebroadcast cooldown / dedup — ACCOUNT-wide. The same product is not
+  /// re-blasted to the same group within this window (CooldownReservation cycle).
+  /// ms (Int) for Prisma portability; the app converts. Default 12h. Campaigns do
+  /// NOT override this; window + interval are campaign-owned (see Campaign).
   cooldownDurationMs Int @default(43200000) @map("cooldown_duracao_ms")
-
-  /// Window active dos chips no day (base do floor de cadência). jsonb {hour_start,hour_end}.
-  chipsActiveWindow Json @default("{\"hour_start\": 0, \"hour_end\": 24}") @map("active_chips_window")
-
-  /// Group de entrada escutado pela ingestão (pode haver mais de um → ver nota).
-  entryGroupJid String? @map("entry_group_jid")
 
   status AccountStatus @default(active)
 
@@ -277,7 +265,6 @@ model Account {
   subidMaps              SubidMap[]
   subidCampaignMaps      SubidCampaignMap[]
   affiliateLinkCaches    AffiliateLinkCache[]
-  templates              Template[]
   variables              Variable[]
   coupons                Coupon[]
   jobs                   Job[]
@@ -490,23 +477,28 @@ model Campaign {
 
   name String
 
-  templateId String?   @map("template_id")
-  template   Template? @relation(fields: [templateId], references: [id])
+  /// Inline template body — defined at campaign creation. No shared Template
+  /// table: the body lives on the campaign and is rendered into the job's post.
+  templateBody      String  @map("template_body")
+  templateValidated Boolean @default(false) @map("template_validated")
 
   couponId       String? @map("coupon_id")
   coupon         Coupon? @relation(fields: [couponId], references: [id])
   couponSnapshot Json?   @map("coupon_snapshot") // coupon ad-hoc inline
 
-  source       CampaignSource @default(entry_group)
-  sourceConfig Json?          @map("source_config")
+  /// Source: the WhatsApp entry group whose forwarded links feed this campaign.
+  /// NOT unique — several campaigns may share one entry group (an inbound link
+  /// fans into all of them). The inbound is deduped per (account × group × msg).
+  entryGroupJid String? @map("entry_group_jid")
 
-  convertAffiliate           Boolean @default(false) @map("converter_afiliado")
-  cooldownDurationOverrideMs Int?    @map("cooldown_duracao_override_ms")
+  convertAffiliate Boolean @default(false) @map("converter_afiliado")
 
-  /// Política de agendamento (viaja no job). jsonb {hour_start,hour_end}.
-  window     Json? @map("window")
+  /// Scheduling policy — CAMPAIGN-owned (travels on the job). Window + interval
+  /// are required. The anti-rebroadcast cooldown/dedup stays account-level.
+  /// window jsonb {hour_start,hour_end}; interval = inter-round spacing (ms).
+  window     Json  @map("window")
   daysOfWeek Int[] @map("week_days")
-  intervalMs Int?  @map("intervalo_ms")
+  intervalMs Int   @map("intervalo_ms")
 
   // Preview config — defaults: on/on/original/#ffffff.
   previewTitle           Boolean      @default(true) @map("preview_titulo")
@@ -535,6 +527,7 @@ model Campaign {
 
   @@index([accountId, status])
   @@index([accountId, state])
+  @@index([accountId, entryGroupJid]) // inbound resolution: group → campaign(s)
   @@map("campaign")
 }
 
@@ -744,29 +737,6 @@ model AffiliateLinkCache {
 // 6. TEMPLATE / VARIÁVEIS / CUPOM — bibliotecas por-tenant
 // ════════════════════════════════════════════════════════════════════════════
 
-model Template {
-  id        String  @id @default(uuid(7))
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-
-  name      String
-  body      String // tags $slug + blocos {{tag}}/{{^tag}}
-  version   Int     @default(1)
-  validated Boolean @default(false) // bloco balanceado verificado
-
-  state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  campaigns Campaign[]
-
-  @@index([accountId, state])
-  @@map("template")
-}
-
 /// Textos alternados ($slug).
 model Variable {
   id        String  @id @default(uuid(7))
@@ -849,9 +819,8 @@ model Job {
   batchId String @map("batch_id") // = campaign_id OU blast_id
   rateKey String @map("rate_key")
 
-  post            Json // envelope tipado {type,texto,media?,prévia?}
-  templateVersion Int?  @map("template_version")
-  blastPolicy     Json? @map("blast_policy") // {window,dias,intervalo}; ausente = passagem-livre
+  post        Json // envelope tipado {type,texto,media?,prévia?}
+  blastPolicy Json? @map("blast_policy") // {window,dias,intervalo}; ausente = passagem-livre
 
   state    JobState     @default(pending)
   subState JobSubState? @map("sub_state")
