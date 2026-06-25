@@ -6,16 +6,18 @@
 // re-presents EVERYTHING); reimplements the branching here, since the JOIN with
 // `despacho` is chips-domain state.
 //
-//  - NOT dispatched            → back to eligible (free for failover). Reservation stands.
-//  - dispatched, !send_called  → REVERTS the debit + DELETES dispatch + reopens failover.
+//  - NOT dispatched            → re-pooled (locked_by/lease cleared; round_at kept,
+//                                state pending). Free for failover by any covering chip.
+//  - dispatched, !send_called  → REVERTS the debit + DELETES dispatch + re-pools.
 //  - dispatched,  send_called  → dispatch_uncertain: closes DELIVERED conservatively +
 //                                tombstone + feedback/notification. NEVER another number.
 //
-// Also sweeps orphaned lane leases (delegated to the queue) so the assigner reacts.
+// This is the SOLE failover: a per-job lease (locked_by/lease_id/lease_expires_at)
+// expires → the Reaper re-pools or closes by dispatch state.
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
-import type { AccountId, Queue, GroupId } from "@divulga/queue";
+import type { Queue, GroupId } from "@divulga/queue";
 
 import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
 import { dayInTz } from "./balance.js";
@@ -31,22 +33,20 @@ export interface ReaperDeps {
    * `dispatch_uncertain` (advisory) on the POST-SEND branch — the number died after
    * calling send, we close "delivered" conservatively without resending.
    * entityRef = the job's group. Also emits `group_discovered` when the coverage
-   * sweep marks a campaign job `awaiting_coverage` (group without a curated chip).
+   * sweep closes a campaign job `no_coverage` (group without a curated chip).
    */
   notif?: NotificationsPort;
   now?: () => Date;
 }
 
 export interface ReaperResult {
-  /** Lanes freed by an orphaned lease (the assigner may react). */
-  freeLanes: GroupId[];
-  /** Non-dispatched jobs reopened for failover. */
+  /** Non-dispatched jobs re-pooled for failover. */
   reopenedFailover: string[];
-  /** Pre-send dispatched jobs reverted (debit returned) + reopened. */
+  /** Pre-send dispatched jobs reverted (debit returned) + re-pooled. */
   reverted: string[];
   /** Post-send jobs closed conservatively as delivered (dispatch_uncertain). */
   closedUncertain: string[];
-  /** Groups freshly marked awaiting_coverage (group_discovered emitted). */
+  /** Groups freshly closed no_coverage (group_discovered emitted). */
   noCoverage: GroupId[];
 }
 
@@ -79,24 +79,22 @@ export class Reaper {
     const now = this.now();
     const day = dayInTz(now, this.accountTz);
 
-    // A. Orphaned lane leases → free the lane (the queue makes it acquirable again).
-    const freeLanes = await this.queue.reapStaleLeases(accountId as AccountId);
-
     const reopenedFailover: string[] = [];
     const reverted: string[] = [];
     const closedUncertain: string[] = [];
     // Groups of the uncertain-closed jobs, to notify POST-COMMIT (entity=group).
     const uncertainGroups: string[] = [];
 
-    // B. Jobs with an expired JOB lease, branching by dispatch.
+    // Jobs with an expired JOB lease, branching by dispatch.
     await withAccount(
       accountId,
       async (tx) => {
         const expired = await tx.$queryRaw<ExpiredRow[]>`
           SELECT job_id, group_id FROM job
           WHERE account_id = ${accountId}
-            AND state = 'pending' AND sub_state = 'on_lease'
-            AND available_at IS NOT NULL AND available_at < ${now}
+            AND state = 'pending'
+            AND locked_by IS NOT NULL
+            AND lease_expires_at < ${now}
           FOR UPDATE SKIP LOCKED
         `;
 
@@ -107,23 +105,25 @@ export class Reaper {
           })) as DispatchMini | null;
 
           if (!d) {
-            // NOT DISPATCHED: the number died before dispatching → free for failover.
+            // NOT DISPATCHED: the number died before dispatching → re-pool for
+            // failover. Clear the lease (locked_by/lease_id/lease_expires_at) so any
+            // covering chip can re-claim; KEEP round_at; state stays pending.
             await tx.$executeRaw`
-              UPDATE job SET sub_state = 'eligible', available_at = NULL,
-                terminal_reason = NULL, updated_at = ${now}
+              UPDATE job SET locked_by = NULL, lease_id = NULL,
+                lease_expires_at = NULL, terminal_reason = NULL, updated_at = ${now}
               WHERE job_id = ${p.job_id}
             `;
             reopenedFailover.push(p.job_id);
           } else if (!d.sendCalled) {
-            // DISPATCHED, PRE-SEND: wire untouched → revert + clean up + reopen.
+            // DISPATCHED, PRE-SEND: wire untouched → revert + clean up + re-pool.
             await tx.$executeRaw`
               UPDATE daily_balance SET consumed = consumed - 1, updated_at = ${now}
               WHERE chip_id = ${d.chipId} AND day = ${day}::date AND consumed > 0
             `;
             await tx.$executeRaw`DELETE FROM dispatch WHERE job_id = ${p.job_id}`;
             await tx.$executeRaw`
-              UPDATE job SET sub_state = 'eligible', available_at = NULL,
-                terminal_reason = NULL, updated_at = ${now}
+              UPDATE job SET locked_by = NULL, lease_id = NULL,
+                lease_expires_at = NULL, terminal_reason = NULL, updated_at = ${now}
               WHERE job_id = ${p.job_id}
             `;
             reverted.push(p.job_id);
@@ -132,9 +132,9 @@ export class Reaper {
             // closes DELIVERED conservatively. NEVER reopens for another number. The
             // tombstone ensures the number's late retry fails the CAS (no-op).
             await tx.$executeRaw`
-              UPDATE job SET state = 'delivered', sub_state = NULL,
-                terminal_reason = 'dispatch_uncertain', available_at = NULL,
-                updated_at = ${now}
+              UPDATE job SET state = 'delivered', locked_by = NULL,
+                lease_id = NULL, lease_expires_at = NULL,
+                terminal_reason = 'dispatch_uncertain', updated_at = ${now}
               WHERE job_id = ${p.job_id} AND state = 'pending'
             `;
             await tx.jobTombstone.create({
@@ -160,8 +160,8 @@ export class Reaper {
       await this.notif.emit({ type: "dispatch_uncertain", entityRef: groupId });
     }
 
-    // C. COVERAGE SWEEP — campaign jobs `eligible` in groups without a curated chip
-    //    become `awaiting_coverage` (unblocks the group_discovered gate) and the
+    // COVERAGE SWEEP — campaign jobs claimable in groups without a curated chip are
+    //    closed terminally `no_coverage` (unblocks the group_discovered gate) and the
     //    link-status closes without stalling on ⌛. POST-COMMIT emits the notification
     //    per newly-discovered group (emit() rechecks the gate — now true). Best-effort.
     const discovered = await sweepCoverage(
@@ -174,7 +174,6 @@ export class Reaper {
     }
 
     return {
-      freeLanes,
       reopenedFailover,
       reverted,
       closedUncertain,

@@ -28,6 +28,9 @@ export const chipAckSchema = z.object({
   type: z.literal("ack"),
   job_id: jobIdSchema,
   terminal: z.literal("delivered"),
+  // Lease token of the claim being acked. CAS in the queue: a late ack from an
+  // expired-then-reclaimed lease updates 0 rows (anti-ABA). (dispatch redesign)
+  lease_id: z.string(),
 });
 export type ChipAck = z.infer<typeof chipAckSchema>;
 
@@ -36,6 +39,8 @@ export const chipNackSchema = z.object({
   job_id: jobIdSchema,
   terminal: z.literal("not_delivered"),
   reason: z.string(), // definitive send failure
+  // Lease token of the claim being nacked (same anti-ABA CAS as ack).
+  lease_id: z.string(),
 });
 export type ChipNack = z.infer<typeof chipNackSchema>;
 

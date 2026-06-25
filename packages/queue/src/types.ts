@@ -1,9 +1,9 @@
 // Public types of @divulga/queue — the API of the QUEUE substrate.
 //
-// The queue is PASSIVE and PULL-based: stores / delivers-once / exclusive-consumption-per-lane.
+// The queue is PASSIVE and PULL-based: stores / delivers-once / claim-lease-per-job.
 // It does NOT push. It does NOT know about chip/product/campaign (the `post` travels opaque
-// inside the Job). It only offers the primitives: deposit / cancel / reserveNext /
-// ack / nack + lane lease cycle + gating tick + feedback routing.
+// inside the Job). It offers the primitives: deposit / cancel / reserveNext (the claim) /
+// ack / nack + per-campaign release/gate + feedback routing.
 //
 // All domain types (Job, Cancellation, ChipAck/ChipNack,
 // TerminalFeedback, branded ids) come from @divulga/contracts — the single source.
@@ -26,6 +26,15 @@ export type JobId = Job["job_id"];
 export type AccountId = Job["account_id"];
 export type GroupId = Job["group_id"];
 export type ChipId = DispatchRecord["chip_id"];
+
+/**
+ * The Job as the QUEUE surfaces it on a `Reservation` — the contract envelope
+ * PLUS the queue-owned `round_at` (the immutable round schedule). The runner reads
+ * `reservation.job.round_at` to anchor the per-campaign interval gate (INVARIANT C,
+ * Open Risk #2). The contract `Job` does not carry `round_at` (it's queue state),
+ * so we widen here. `round_at` is null only for legacy/free-pass rows born at `now`.
+ */
+export type QueueJob = Job & { round_at: Date | null };
 
 // ───────────────────────────────────────────────────────────────────────────
 // deposit
@@ -64,32 +73,26 @@ export interface CancelResult {
 
 export interface ReservationReq {
   account_id: AccountId;
-  /** Who is pulling (the consumer). Holds the lease on the lanes it serves. */
-  owner: ChipId;
-  /** Groups the chip covers RIGHT NOW (membership × assignment). */
-  lanes: GroupId[];
-  /** Visibility timeout of this pull (the job lease). */
-  lease_ttl_ms: number;
+  /** The chip pulling (the consumer). It takes the per-job lease on its claim. */
+  chip: ChipId;
+  /** Groups this chip covers RIGHT NOW (membership × assignment). The claim is
+   *  scoped to these groups; work binds to `group_id` so any covering chip can
+   *  re-claim a re-pooled job (correct failover). */
+  coveredGroups: GroupId[];
+  /** Visibility timeout of this claim (the job lease). Default = LEASE_TTL_MS. */
+  lease_ttl_ms?: number;
   /**
-   * If true (default), the pull tries to acquire the lease on lanes the owner
-   * does not yet hold. If false, it only serves lanes whose lease already
-   * belongs to this owner.
-   */
-  acquire_lease?: boolean;
-  /** TTL of the lane lease when acquiring it (default = lease_ttl_ms). */
-  lane_lease_ttl_ms?: number;
-  /**
-   * Transactional hook run INSIDE the reservation TX, AFTER marking the job
-   * `in_lease` and BEFORE the commit. Receives the Prisma `tx` and the assembled
-   * `Reservation`. Whatever it writes commits ATOMICALLY with the reservation
-   * (same Postgres transaction) — it is the seam that fuses reservation +
-   * dispatch (balance debit + dispatch INSERT) and closes the double-send/
-   * double-count bug-door.
+   * Transactional hook run INSIDE the reservation TX, AFTER claiming the job
+   * (locked_by/lease_id/lease_expires_at set) and BEFORE the commit. Receives the
+   * Prisma `tx` and the assembled `Reservation`. Whatever it writes commits
+   * ATOMICALLY with the reservation (same Postgres transaction) — it is the seam
+   * that fuses reservation + dispatch (balance debit + dispatch INSERT) and closes
+   * the double-send/double-count bug-door.
    *
    *  - Throwing an exception aborts the entire TX → the reservation does NOT
    *    happen and the error propagates to the caller.
    *  - Returning `{ abort: true }` performs a CLEAN rollback (no error): the pull
-   *    reserves nothing, `reserveNext` returns `null` and the lane stays intact
+   *    reserves nothing, `reserveNext` returns `null` and the row stays unclaimed
    *    (e.g. balance hit zero in the race).
    */
   onReserve?: (
@@ -99,36 +102,14 @@ export interface ReservationReq {
 }
 
 export interface Reservation {
-  /** Full envelope (opaque post included). */
-  job: Job;
+  /** Full envelope (opaque post included) PLUS `round_at` (queue state). */
+  job: QueueJob;
   job_id: JobId;
-  /** The lane the job came from. */
+  /** The group (lane) the job came from. */
   group_id: GroupId;
-  /** Lease token of this job (for ack/nack — anti-ABA via the job epoch). */
+  /** Lease token of this claim (for ack/nack — anti-ABA CAS on lease_id). */
   lease_id: string;
   lease_expires_at: Date;
-  /**
-   * Lanes whose lease THIS owner holds after the pull (group + epoch of the
-   * lane lease acquired/renewed in this reservation). The consumer uses this to
-   * feed the lane-lease heartbeat (renewLaneLease requires the exact epoch) —
-   * WITHOUT it the heartbeat goes inert and the lane expires with the socket
-   * alive (split-brain under the cadence floor). Includes this job's `group_id`
-   * and any other held lanes. Empty only in queues that do no lane leasing.
-   */
-  held_lanes: ReadonlyArray<{ group: GroupId; epoch: number }>;
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-// lane lease (exclusive consumption) — the SAME lease that gives single-owner to
-// the transport socket. Durable truth in `lane_lease` (Postgres), not a Redis lock.
-// ───────────────────────────────────────────────────────────────────────────
-
-export interface LaneLease {
-  group_id: GroupId;
-  account_id: AccountId;
-  owner: ChipId;
-  epoch: number;
-  expires_at: Date;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -148,37 +129,25 @@ export interface Queue {
   cancel(account_id: AccountId, target: import("@divulga/contracts").Cancellation): Promise<CancelResult>;
 
   // consumption (chips → queue)
+  /** The CLAIM: atomically lease the next due job for one of the chip's groups. */
   reserveNext(req: ReservationReq): Promise<Reservation | null>;
+  /** ack carries `lease_id` — CAS so a stale lease closes nothing. */
   ack(account_id: AccountId, ack: import("@divulga/contracts").ChipAck): Promise<void>;
+  /** nack carries `lease_id` — CAS so a stale lease closes nothing. */
   nack(account_id: AccountId, nack: import("@divulga/contracts").ChipNack): Promise<void>;
 
-  // lane lease cycle (heartbeat / epoch / reaper)
-  acquireLaneLease(
+  // per-campaign INVARIANT C (interval clock)
+  /** Release step (~1s loop): advance each campaign's `current_round_at` to the
+   *  next due round when the dispatch gate has elapsed. Returns the campaign ids
+   *  advanced. */
+  releaseRound(account_id: AccountId): Promise<{ advanced: string[] }>;
+  /** Gate anchor: on the FIRST actual send of the current round, set the campaign's
+   *  dispatch gate to now + intervalMs (idempotent across concurrent sends). */
+  advanceCampaignGate(
     account_id: AccountId,
-    group_id: GroupId,
-    owner: ChipId,
-    ttl_ms: number,
-  ): Promise<LaneLease | null>;
-  renewLaneLease(
-    account_id: AccountId,
-    group_id: GroupId,
-    owner: ChipId,
-    epoch: number,
-    ttl_ms: number,
-  ): Promise<boolean>;
-  releaseLaneLease(
-    account_id: AccountId,
-    group_id: GroupId,
-    owner: ChipId,
-    epoch: number,
+    campaign_id: string,
+    sentRoundAt: Date,
   ): Promise<void>;
-
-  // maintenance (internal workers)
-  reapStaleLeases(account_id: AccountId): Promise<GroupId[]>;
-  /** Re-presents jobs whose job lease expired (back to eligible). */
-  reapStaleJobs(account_id: AccountId): Promise<JobId[]>;
-  /** Promotes awaiting-window → eligible respecting per-rate_key spacing. */
-  tickGating(account_id: AccountId): Promise<JobId[]>;
 
   // feedback (queue → producer)
   onTerminal(cb: TerminalListener): Unsubscribe;

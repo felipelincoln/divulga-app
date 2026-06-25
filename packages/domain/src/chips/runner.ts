@@ -1,15 +1,16 @@
 // CHIP RUNNER — the consumption loop of ONE chip. DESIGN §1 / §4.
 //
-// Async clock-driven loop (never busy-wait). Owns: 1 Transport, 1 set of lanes,
-// 1 session machine, 1 cadence. Canonical order:
+// Async clock-driven loop (never busy-wait). Owns: 1 Transport, 1 session
+// machine, 1 cadence. Canonical order:
 //
 //   session gate → cadence gate → balance gate →
-//   [TX: FOR UPDATE SKIP LOCKED → in_lease → debit + INSERT dispatch → commit] →
+//   [TX: FOR UPDATE SKIP LOCKED → claim (locked_by/lease_id) → debit + INSERT
+//    dispatch → commit] →
 //   send_called=true (commit) → transport.send → ack_received + queue.ack →
-//   registerSend(floor+jitter).
+//   registerSend(floor+jitter) → advanceCampaignGate (INVARIANT C).
 //
 // Failure paths handled in §4 (NotConnected/NotParticipant/SendFailed, balance
-// hit zero in the race). Lane lease heartbeat runs in parallel.
+// hit zero in the race). Failover is the Reaper's job (per-job lease expiry).
 
 import type { Jid, SendContent, SendErrorResult } from "@divulga/contracts";
 // Ids in the flavor the queue objects carry (matches Reservation without casts).
@@ -43,8 +44,6 @@ export interface ChipRunnerDeps {
   day: () => Date;
   /** Job lease TTL for this pull. */
   leaseTtlMs: number;
-  /** Lane lease TTL on acquisition. */
-  laneLeaseTtlMs: number;
   /** Wait when full (until the daily reset, approximate). */
   fullWaitMs?: number;
   /** Short backoff when the pull returns null (lane empty/contended). */
@@ -58,13 +57,16 @@ export interface ChipRunnerDeps {
    */
   onSendOk?: (chipId: ChipId) => void;
   /**
-   * OPTIONAL hook after reservation (before the send). Receives the lanes whose
-   * lane_lease THIS chip holds NOW (group + epoch), as returned by reserveNext.
-   * The wiring (apps/workers) uses this to feed the lane lease heartbeat
-   * (renewLaneLease requires the exact epoch) and the socket's leaseGuard.
-   * Best-effort/additive: does NOT alter the send path.
+   * Advance the per-campaign interval gate on an actual send (INVARIANT C).
+   * Called after `cadence.registerSend` on a successful wire send. `campaignId`
+   * is null for quick_blast jobs (the wiring no-ops). Best-effort/additive: a
+   * throw is swallowed and never escapes the loop.
    */
-  onHeldLanes?: (lanes: ReadonlyArray<{ group: GroupId; epoch: number }>) => void;
+  advanceCampaignGate?: (
+    campaignId: string | null,
+    roundAt: Date | null,
+    now: Date,
+  ) => Promise<void>;
   /**
    * OPTIONAL hook after a confirmed ack (additive side effect). When the job's
    * ack finally arrives, controls/revert may have marked a "revoke-on-confirm"
@@ -152,11 +154,9 @@ export class ChipRunner {
     const now = this.now();
     const reservation = await this.d.queue.reserveNext({
       account_id: this.d.chip.accountId as AccountId,
-      owner: this.d.chip.id,
-      lanes: this.d.lanes(),
+      chip: this.d.chip.id,
+      coveredGroups: this.d.lanes(),
       lease_ttl_ms: this.d.leaseTtlMs,
-      acquire_lease: true,
-      lane_lease_ttl_ms: this.d.laneLeaseTtlMs,
       onReserve: (tx, r) =>
         this.d.dispatchStore.dispatchInTx(tx, r, this.d.chip.id, day, now),
     });
@@ -166,11 +166,6 @@ export class ChipRunner {
       await this.sleep(this.d.emptyBackoffMs ?? 300, signal);
       return;
     }
-
-    // 5b. Learn the held lanes (current epoch) so the heartbeat renews the lease
-    //     with the exact epoch — without this the lane expires while the socket
-    //     is alive (split-brain under the cadence floor). Additive/best-effort.
-    this.d.onHeldLanes?.(reservation.held_lanes);
 
     // 6. send_called + send.
     await this.send(reservation, signal);
@@ -210,12 +205,28 @@ export class ChipRunner {
         type: "ack",
         job_id: jobId,
         terminal: "delivered",
+        lease_id: reservation.lease_id,
       });
     } catch (e) {
       console.error(`[runner] chip ${this.d.chip.id} post-send ack ${jobId}`, e);
     }
     this.retries.delete(jobId);
     this.d.cadence.registerSend(this.d.chip.id, this.now());
+    // INVARIANT C anchor: set the campaign's interval gate on the first actual
+    // send of the current round. Resilience: a throw must not escape the loop.
+    try {
+      const campaignId =
+        reservation.job.source.type === "campaign"
+          ? (reservation.job.source.campaign_id as unknown as string)
+          : null;
+      await this.d.advanceCampaignGate?.(
+        campaignId,
+        reservation.job.round_at ?? null,
+        this.now(),
+      );
+    } catch (e) {
+      console.error(`[runner] chip ${this.d.chip.id} advance-gate ${jobId}`, e);
+    }
     // Additive post-ack hook (publishes live balance at the edge; no-op if unwired).
     this.d.onSendOk?.(this.d.chip.id);
     // Additive post-ack hook: fires revoke-on-confirm for this job (controls may
@@ -255,6 +266,7 @@ export class ChipRunner {
           job_id: jobId,
           terminal: "not_delivered",
           reason: "not_participant",
+          lease_id: reservation.lease_id,
         });
       } catch (e) {
         console.error(`[runner] chip ${this.d.chip.id} nack not_participant ${jobId}`, e);
@@ -278,6 +290,7 @@ export class ChipRunner {
           job_id: jobId,
           terminal: "not_delivered",
           reason: `send_falhou_${cap}x`,
+          lease_id: reservation.lease_id,
         });
       } catch (e) {
         console.error(`[runner] chip ${this.d.chip.id} nack send_failed ${jobId}`, e);

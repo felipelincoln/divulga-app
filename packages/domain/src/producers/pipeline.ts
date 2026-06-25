@@ -319,11 +319,11 @@ export async function processLink(
   if (groups.length === 0) {
     // resolved but no coverage → ❌ "no coverage" reaction.
     // NOTIF: `group_uncovered` is NOT wired here. The catalog gate requires a JOB
-    // already `awaiting_coverage` in the group, which only arises when the
-    // campaign has a target group but the queue finds no curated chip — a
-    // transition that lives in the @divulga/queue substrate (awaiting_coverage),
-    // not in the pipeline (which here never even writes a job since there's no
-    // group). Wire it on the queue edge that marks `awaiting_coverage`, calling
+    // already closed `no_coverage` in the group, which only arises when the
+    // campaign has a target group but no curated chip covers it — a transition
+    // produced by the coverage sweep (chips/coverage.ts), not in the pipeline
+    // (which here never even writes a job since there's no group). Wire it on the
+    // edge that closes `no_coverage`, calling
     // emit({type:'group_uncovered', entityRef: groupId}) — emit() itself
     // re-checks the gate. Deferred.
     return { ...empty, outcome: "resolved", canonicalProductId, expectedGroups: 0 };
@@ -544,6 +544,10 @@ export function jobRow(
     state: "pending",
     subState: freePass || at <= now ? "eligible" : "awaiting_window",
     availableAt: at,
+    // NEW (Phase 1): the dispatch-core round schedule. Same instant the old queue
+    // reads from `available_at`; written alongside (additive) so the new
+    // claim/release path can gate on it while the old queue/runner still works.
+    roundAt: at,
     depositedAt: now,
   };
 }

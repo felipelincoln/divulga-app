@@ -792,7 +792,9 @@ async function requeuePending(
     const subState = at > now ? "awaiting_window" : "eligible";
     await tx.job.updateMany({
       where: { jobId: { in: rounds[r]! } },
-      data: { availableAt: at, subState },
+      // NEW (Phase 1): re-stamp the dispatch-core `round_at` alongside the old
+      // `available_at`/`sub_state` so a cadence edit keeps both schedules in sync.
+      data: { availableAt: at, subState, roundAt: at },
     });
   }
 

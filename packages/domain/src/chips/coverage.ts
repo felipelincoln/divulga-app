@@ -1,19 +1,19 @@
-// COVERAGE SWEEP — what MARKS `awaiting_coverage`. campanha.md / ingestao.md.
+// COVERAGE SWEEP — closes campaign jobs with `no_coverage`. campanha.md / ingestao.md.
 //
-// The consumption model is PULL: the chip calls `queue.reserveNext({ lanes })` and
-// only pulls jobs from the lanes it holds. A CAMPAIGN job in a group without a
-// curated chip is born `eligible` and NOBODY pulls it — it would stay `eligible`
-// forever. Without this sweep the `sub_estado='aguardando_cobertura'` is DEAD state
-// and:
-//   - the `emit('group_discovered')` gate (which queries awaiting_coverage) never
-//     passes → the notification never fires;
+// The consumption model is PULL: the chip calls `queue.reserveNext({ coveredGroups })`
+// and only pulls jobs from the groups it covers. A CAMPAIGN job in a group without a
+// curated chip is claimable but NOBODY covers it — it would stay pending forever.
+// Without this sweep that orphan job is DEAD state and:
+//   - the `emit('group_discovered')` gate (which queries terminal_reason='no_coverage')
+//     never passes → the notification never fires;
 //   - the link-status would stall on an eternal ⌛ (the terminal never arrives for
 //     that group).
 //
-// This tick (sibling of the Reaper, same wall-clock loop) detects the `eligible`
+// This tick (sibling of the Reaper, same wall-clock loop) detects the claimable
 // campaign job in a group WITHOUT coverage (no group_assignment with a preferred
 // chip) and:
-//   1. marks `awaiting_coverage` (unblocks the group_discovered gate);
+//   1. CLOSES it terminally `state='not_delivered', terminal_reason='no_coverage'`
+//      (unblocks the group_discovered gate — it can never be claimed without a chip);
 //   2. DECREMENTS `expected_groups` of the matching campaign_link_status row and
 //      RE-CHECKS the closing CAS — so the link closes ⚠️/❌ without waiting for the
 //      impossible (nothing is lost silently: the group shows up as discovered in the
@@ -44,11 +44,12 @@ interface MarkedRow {
 }
 
 /**
- * Sweeps `eligible` campaign jobs in groups without coverage, marks
- * `awaiting_coverage`, and adjusts the link-status accounting so it doesn't stall
- * on ⌛. Idempotent: re-running doesn't re-mark (the WHERE requires sub_state='eligible').
+ * Sweeps claimable campaign jobs in groups without coverage, closes them
+ * terminally `no_coverage`, and adjusts the link-status accounting so it doesn't
+ * stall on ⌛. Idempotent: re-running doesn't re-close (the WHERE requires
+ * state='pending' AND locked_by IS NULL).
  *
- * Returns the newly-marked groups (1 entry per job) for the edge to emit
+ * Returns the newly-closed groups (1 entry per job) for the edge to emit
  * `group_discovered`.
  */
 export async function sweepCoverage(
@@ -60,16 +61,17 @@ export async function sweepCoverage(
   return withAccount(
     accountId,
     async (tx) => {
-      // (1) mark awaiting_coverage the `eligible` campaign jobs in groups WITHOUT a
+      // (1) CLOSE no_coverage the claimable campaign jobs in groups WITHOUT a
       //     preferred chip (no coverage). LEFT JOIN to the reservation to recover
       //     product+cycle (immutable) and close the link-status accounting.
       const marked = await tx.$queryRaw<MarkedRow[]>`
         UPDATE job p
-        SET sub_state = 'awaiting_coverage', updated_at = ${now}
+        SET state = 'not_delivered', terminal_reason = 'no_coverage', updated_at = ${now}
         FROM reservation_cooldown rc
         WHERE p.account_id = ${accountId}
           AND p.state = 'pending'
-          AND p.sub_state = 'eligible'
+          AND p.locked_by IS NULL
+          AND p.round_at <= ${now}
           AND p.source = 'campaign'
           AND rc.account_id = p.account_id
           AND rc.job_id = p.job_id

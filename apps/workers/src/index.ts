@@ -1,8 +1,8 @@
 // @divulga/workers — thin RUNNER wiring the CHIPS module to the real Transport + queue.
 //
-// Composition (DESIGN §0): per active chip one ChipRunner (1 socket, 1 set of lanes,
-// 1 session, 1 cadence + lane-lease heartbeat); per account a Reaper, a Relay, a
-// chips Supervisor, and a blast Feedback as singletons. Auth load/save delegates
+// Composition (DESIGN §0): per active chip one ChipRunner (1 socket, 1 session,
+// 1 cadence); per account a Reaper (sole failover), a per-campaign Release loop, a
+// Relay, a chips Supervisor, and a blast Feedback as singletons. Auth load/save delegates
 // to @divulga/crypto via AuthStore. The LOGIC lives in @divulga/domain/chips;
 // here only wiring/IO.
 //
@@ -76,7 +76,6 @@ import {
   Cadence,
   ChipRunner,
   DispatchStore,
-  LaneHeartbeat,
   Reaper,
   ChipSession,
   dayInTz,
@@ -128,8 +127,7 @@ export {
   type RuntimeControls,
 } from "./controls-runtime.js";
 
-const LEASE_TTL_MS = 30_000;
-const LANE_LEASE_TTL_MS = 120_000; // ≥ 3–4× the typical cadence floor
+const LEASE_TTL_MS = 120_000; // claim visibility timeout (job lease)
 
 // Reaction map (link-status) → wire emoji. ⌛ on arrival; ✅/⚠️/❌ on close.
 const EMOJI: Record<"hourglass" | FinalReaction, string> = {
@@ -253,7 +251,6 @@ function createAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
 export interface RunnerHandle {
   runner: ChipRunner;
   session: ChipSession;
-  heartbeat: LaneHeartbeat;
   transport: LabeledTransport;
   /** Recomputes the live chip's cadence (A7: ramp step / daily reset). */
   reconfigureCadence: (cfg: CadenceConfig) => void;
@@ -632,17 +629,14 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   else signal.addEventListener("abort", () => acChip.abort(), { once: true });
   const chipSignal = acChip.signal;
 
-  // Mutable state of held lanes (epoch for the heartbeat).
+  // Mutable state of the groups this chip covers (membership × assignment).
   let lanes: GroupId[] = [];
-  const epochByLane = new Map<string, number>();
 
-  // leaseGuard = "may I hold the socket?" — single-owner of the socket + lane. True:
-  //  - WITHOUT lanes assigned yet (lanes.length===0): awaiting assignment/discovery
-  //    → MAY open (discovery is what finds the groups and produces the assignment);
-  //  - WITH lanes assigned: only holds the socket if it holds the lease of ≥1 lane
-  //    (epochByLane populated on each reservation via onHeldLanes). Without a real
-  //    lease, does NOT open (anti split-brain). // before, epochByLane was ALWAYS empty.
-  const leaseGuard = async (): Promise<boolean> => lanes.length === 0 || epochByLane.size > 0;
+  // leaseGuard = "may I hold the socket?". Single-owner of the socket is no longer
+  // lease-coupled: INVARIANT A (≤1 in-flight per group) is enforced in-claim, and
+  // the per-job lease + Reaper own failover. So the socket may always open; the
+  // transport signature still takes a leaseGuard thunk (preserved).
+  const leaseGuard = async (): Promise<boolean> => true;
 
   // PAIRING CODE: the chip's phone (when known) enables the code-pairing path
   // alongside the QR. Digits only (E.164, no `+`/spaces) — Baileys' requirement.
@@ -867,19 +861,6 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     return r;
   };
 
-  const heartbeat = new LaneHeartbeat({
-    queue,
-    accountId,
-    chipId,
-    laneLeaseTtlMs: LANE_LEASE_TTL_MS,
-    heldLanes: () =>
-      [...epochByLane.entries()].map(([group, epoch]) => ({ group: group as GroupId, epoch })),
-    onLoseLane: (group) => {
-      epochByLane.delete(group);
-      lanes = lanes.filter((g) => g !== group);
-    },
-  });
-
   // C12 — REVOKE-ON-CONFIRM. Controls/revert deps for the post-ack hook: the
   // ack confirms a job that controls may have marked "revogacao_pendente"
   // (in flight). `transportByChip` resolves the number that DISPATCHED (via the
@@ -910,7 +891,12 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     remainingBalance: () => remainingBalance({ db: prisma }, accountId, chipId, day()),
     day,
     leaseTtlMs: LEASE_TTL_MS,
-    laneLeaseTtlMs: LANE_LEASE_TTL_MS,
+    // INVARIANT C anchor: on the first actual send of a campaign round, set the
+    // campaign's interval gate (now + intervalMs). quick_blast → campaignId null → no-op.
+    advanceCampaignGate: (campaignId, roundAt) =>
+      campaignId && roundAt
+        ? queue.advanceCampaignGate(accountId as AccountId, campaignId, roundAt)
+        : Promise.resolve(),
     // Post-ack: publishes live balance to the edge (best-effort).
     onSendOk: () => void publishCurrentBalance(),
     // Post-ack: fires revoke-on-confirm (C12). Best-effort/idempotent.
@@ -940,17 +926,9 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         },
         prisma,
       ).catch((e) => console.error(`[${APP_NAME}] not-participant ${groupId}`, e)),
-    // Post-reservation: learns the held lanes (epoch) so the heartbeat renews the
-    // lease with the exact epoch and so the leaseGuard reflects REAL ownership.
-    // Reconciles the Map to the set held NOW (drops lanes the owner no longer holds).
-    onHeldLanes: (held) => {
-      epochByLane.clear();
-      for (const { group, epoch } of held) epochByLane.set(group, epoch);
-    },
   });
 
   await session.start();
-  heartbeat.start();
 
   // Retain + supervise the consumption loop. `alive` flips false the moment run()
   // settles (clean exit on abort) OR rejects (run() now guards each tick, but an
@@ -969,7 +947,6 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   return {
     runner,
     session,
-    heartbeat,
     transport,
     isAlive: () => alive,
     // A7 — recomputes the cadence floor live (ramp step / daily reset).
@@ -990,13 +967,11 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       return { groups: upserted.length, reaped };
     },
     stop: async () => {
-      // Take the chip down: ABORTS this runner's loop (stops consumption), stops
-      // the heartbeat, and DESTROYS the socket (session.lostLease → transport.destroy
-      // + disconnected state) honoring single-owner/anti split-brain. Without the
-      // abort+destroy the zombie runner would keep dispatching for a disabled chip
-      // and the Baileys socket would dangle.
+      // Take the chip down: ABORTS this runner's loop (stops consumption) and
+      // DESTROYS the socket (session.lostLease → transport.destroy + disconnected
+      // state). Without the abort+destroy the zombie runner would keep dispatching
+      // for a disabled chip and the Baileys socket would dangle.
       acChip.abort();
-      heartbeat.stop();
       session.stop();
       unsubPairingCode();
       unsubReceipts();
@@ -1043,12 +1018,14 @@ export function startReaper(opts: {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// GATING singleton (C3) — promotes `aguardando_janela → elegivel` when the
-// window/spacing opens. The LOGIC is all in the queue (queue.tickGating, global
-// spacing per rate_key); here only the SCHEDULE (clock loop, low latency to
-// unblock the send). Best-effort per tick; honors the root AbortSignal.
+// RELEASE singleton (INVARIANT C) — the per-campaign release step. Every tick it
+// advances each campaign's `current_round_at` to the next due round IFF the
+// dispatch gate has elapsed (queue.releaseRound, idempotent, atomic per campaign).
+// The LOGIC is all in the queue; here only the SCHEDULE (~1s clock loop). The
+// gate is anchored on actual sends (runner → advanceCampaignGate) so catch-up
+// never bursts. Best-effort per tick; honors the root AbortSignal.
 // ───────────────────────────────────────────────────────────────────────────
-export function startGating(opts: {
+export function startRelease(opts: {
   accountId: string;
   queue: Queue;
   intervalMs: number;
@@ -1057,9 +1034,9 @@ export function startGating(opts: {
   const loop = async (): Promise<void> => {
     while (!opts.signal.aborted) {
       try {
-        await opts.queue.tickGating(opts.accountId as AccountId);
+        await opts.queue.releaseRound(opts.accountId as AccountId);
       } catch (e) {
-        console.error(`[${APP_NAME}] gating`, e);
+        console.error(`[${APP_NAME}] release`, e);
       }
       await sleep(opts.intervalMs, opts.signal);
     }
@@ -1937,12 +1914,13 @@ export async function startOrchestration(opts: {
   //     reaction in the entry group (A6).
   const stopCampaignFeedback = startCampaignFeedback({ accountId, queue, applyReaction });
 
-  // 3. REAPER — recovers orphaned leases / closes uncertain ones + sweeps coverage
-  //    (aguardando_cobertura → grupo_descoberto; A5 ALREADY wired inside reaper.tick).
+  // 3. REAPER (sole failover) — re-pools expired-lease jobs / closes uncertain ones
+  //    + sweeps coverage (no_coverage → group_discovered; A5 wired inside reaper.tick).
   const reaper = startReaper({ accountId, accountTz, intervalMs: 5_000, signal, queue });
 
-  // 4. GATING (C3) — promotes aguardando_janela → elegivel (low latency).
-  const stopGating = startGating({ accountId, queue, intervalMs: 1_000, signal });
+  // 4. RELEASE (INVARIANT C) — per-campaign release step (advance current_round_at
+  //    when the dispatch gate elapsed). ~1s clock; catch-up never bursts.
+  const stopRelease = startRelease({ accountId, queue, intervalMs: 1_000, signal });
 
   // 5. RAMP (C5/A7) — advances the warmup curve + recomputes limit/cadence.
   const stopRamp = startWarmupRamp({
@@ -2008,7 +1986,7 @@ export async function startOrchestration(opts: {
       stopHealthShopee.stop();
       stopReset.stop();
       stopRamp.stop();
-      stopGating.stop();
+      stopRelease.stop();
       reaper.stop();
       stopCampaignFeedback();
       stopFeedback();

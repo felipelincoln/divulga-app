@@ -28,5 +28,3 @@ export { ChipSession } from "./session.js";
 export type { ChipSessionDeps } from "./session.js";
 export { ChipRunner } from "./runner.js";
 export type { ChipRunnerDeps, ChipSnapshot } from "./runner.js";
-export { LaneHeartbeat } from "./heartbeat.js";
-export type { HeartbeatDeps } from "./heartbeat.js";

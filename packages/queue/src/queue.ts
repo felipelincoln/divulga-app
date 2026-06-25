@@ -1,16 +1,16 @@
-// QUEUE — Postgres substrate with SELECT ... FOR UPDATE SKIP LOCKED.
+// QUEUE — Postgres substrate with the CLAIM/LEASE/RELEASE core.
 //
 // CENTRAL DECISION (reasoned reversal of the PLAN's BullMQ choice): the queue is
 // pure Postgres over the `job` table. Reasons: the pull model = pull with WHERE;
-// eligibility predicates compose in SQL; per-lane exclusivity is already
-// `lane_lease`; idempotent deposit + tombstone-check are a local query; a single
-// transactional commit with dispatch/balance lands in Phase 3; the job/tombstone
-// truth already lives in PG. Redis stays OUT of the queue path.
+// eligibility predicates compose in SQL; INVARIANT A (≤1 in-flight per group) is a
+// self-releasing NOT EXISTS in the claim; idempotent deposit + tombstone-check are a
+// local query; a single transactional commit with dispatch/balance is the onReserve
+// seam; the job/tombstone truth already lives in PG. Redis stays OUT of the queue path.
 //
 // Every operation runs inside withAccount(account_id, tx => ...): the transaction
 // sets `SET LOCAL app.account_id` and the RLS policies isolate per account. The
-// hot-path (reserveNext) uses raw SQL (FOR UPDATE SKIP LOCKED) — Prisma doesn't
-// expose it.
+// hot-path (reserveNext) uses a raw CLAIM CTE (FOR UPDATE SKIP LOCKED) — Prisma
+// doesn't expose it.
 
 import type { PrismaClient } from "@divulga/db";
 import { Prisma, withAccount } from "@divulga/db";
@@ -24,18 +24,19 @@ import type {
 
 import type {
   CancelResult,
-  ChipId,
   AccountId,
   DepositResult,
   Queue,
-  GroupId,
   JobId,
-  LaneLease,
+  QueueJob,
   Reservation,
   ReservationReq,
   TerminalListener,
   Unsubscribe,
 } from "./types.js";
+
+/** Visibility timeout of a claim (the per-job lease). */
+const LEASE_TTL_MS = 120_000;
 
 interface QueueDeps {
   db: PrismaClient;
@@ -54,8 +55,11 @@ interface JobRow {
   post: unknown;
   blast_policy: unknown;
   state: string;
-  sub_state: string | null;
-  available_at: Date | null;
+  round_at: Date | null;
+  locked_by: string | null;
+  lease_id: string | null;
+  lease_expires_at: Date | null;
+  attempts: number;
   deposited_at: Date;
   terminal_reason: string | null;
 }
@@ -94,12 +98,14 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // deposit — idempotent + tombstone-check + initial gating
+  // deposit — idempotent + tombstone-check, writes the round schedule
   // ───────────────────────────────────────────────────────────────────────
 
   async deposit(envelope: Job): Promise<DepositResult> {
     const now = this.now();
-    const { sub_state, available_at } = initialGating(envelope, now);
+    // The canonical scheduling path (pipeline jobRow) writes `round_at` directly.
+    // A direct deposit may carry it on the envelope; absent → free-pass at `now`.
+    const roundAt = (envelope as { round_at?: Date }).round_at ?? now;
 
     return withAccount(
       envelope.account_id,
@@ -130,8 +136,7 @@ class QueueImpl implements Queue {
                 ? (envelope.blast_policy as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
               state: "pending",
-              subState: sub_state,
-              availableAt: available_at,
+              roundAt, // free-pass jobs default to now
               depositedAt: now,
             },
           ],
@@ -171,7 +176,7 @@ class QueueImpl implements Queue {
           select: {
             jobId: true,
             state: true,
-            subState: true,
+            lockedBy: true,
             batchId: true,
             source: true,
           },
@@ -182,30 +187,28 @@ class QueueImpl implements Queue {
         const feedback: TerminalFeedback[] = [];
 
         for (const p of targets) {
-          // Only cancel what is VISIBLE (pending, not under lease). Already
-          // terminal or on_lease → the decision belongs to the consumer
+          // Only cancel what is VISIBLE (pending, not claimed). Already terminal
+          // or claimed (locked_by set) → the decision belongs to the consumer
           // (ack/nack).
-          if (p.state !== "pending" || p.subState === "on_lease") {
+          if (p.state !== "pending" || p.lockedBy !== null) {
             ignored.push(p.jobId as JobId);
             continue;
           }
-          // CAS: only affects `pending` NOT-on_lease (awaiting_*/eligible).
+          // CAS: only affects `pending` rows that are NOT claimed (locked_by NULL).
           const upd = await tx.job.updateMany({
             where: {
               jobId: p.jobId,
               state: "pending",
-              NOT: { subState: "on_lease" },
+              lockedBy: null,
             },
             data: {
               state: "not_delivered",
-              subState: null,
               terminalReason: "cancelado pelo producer",
-              availableAt: null,
             },
           });
           if (upd.count === 0) {
-            // cancel vs. consume race: became on_lease/terminal between the read
-            // and the write.
+            // cancel vs. consume race: got claimed (locked_by set) or became
+            // terminal between the read and the write.
             ignored.push(p.jobId as JobId);
             continue;
           }
@@ -234,88 +237,81 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // reserveNext — the PULL (FOR UPDATE SKIP LOCKED), exclusive per lane
+  // reserveNext — the CLAIM (single CTE: select due → lease, FOR UPDATE SKIP LOCKED)
   // ───────────────────────────────────────────────────────────────────────
 
   async reserveNext(req: ReservationReq): Promise<Reservation | null> {
-    if (req.lanes.length === 0) return null;
+    if (req.coveredGroups.length === 0) return null;
     const now = this.now();
-    const acquire = req.acquire_lease ?? true;
-    const laneLeaseTtl = req.lane_lease_ttl_ms ?? req.lease_ttl_ms;
+    const leaseId = randomLeaseId();
+    const leaseExpires = new Date(
+      now.getTime() + (req.lease_ttl_ms ?? LEASE_TTL_MS),
+    );
 
     try {
       return await withAccount(
         req.account_id,
         async (tx) => {
-        // 1. Per-lane exclusivity: find which lanes this owner holds NOW (live
-        //    lease) and, if allowed, acquire the lease of free/expired ones. We
-        //    keep the EPOCH of each held lane — the consumer uses it for the
-        //    heartbeat (renewLaneLease requires the exact epoch; without it the
-        //    lane expires while the socket is live = split-brain under the
-        //    cadence floor).
-        const held: GroupId[] = [];
-        const heldLanes: Array<{ group: GroupId; epoch: number }> = [];
-        for (const group of req.lanes) {
-          const epoch = await acquireLaneIfPossible(
-            tx,
-            req.account_id,
-            group,
-            req.owner,
-            acquire ? laneLeaseTtl : 0,
-            now,
-            acquire,
-          );
-          if (epoch !== null) {
-            held.push(group);
-            heldLanes.push({ group, epoch });
+          // CLAIM in one statement: the CTE selects the lowest-round due,
+          // claimable job for one of the chip's covered groups (gated by
+          // INVARIANT C for campaigns + INVARIANT A's ≤1-in-flight-per-group),
+          // FOR UPDATE OF j SKIP LOCKED; the outer UPDATE leases it (locked_by /
+          // lease_id / lease_expires_at, attempts++).
+          const rows = await tx.$queryRaw<JobRow[]>`
+            WITH c AS (
+              SELECT j.job_id
+              FROM job j
+              LEFT JOIN campaign cmp ON cmp.id = j.batch_id AND j.source = 'campaign'
+              WHERE j.account_id = ${req.account_id}
+                AND j.group_id = ANY(${req.coveredGroups}::text[])
+                AND j.state = 'pending'
+                AND j.locked_by IS NULL
+                AND j.round_at <= ${now}
+                -- INVARIANT C: campaign jobs gated by the released round; blasts free-pass.
+                AND (j.source <> 'campaign'
+                     OR (cmp.current_round_at IS NOT NULL
+                         AND j.round_at <= cmp.current_round_at))
+                -- INVARIANT A: ≤1 in-flight per group (self-releasing predicate).
+                AND NOT EXISTS (
+                  SELECT 1 FROM job x
+                  WHERE x.group_id = j.group_id
+                    AND x.state = 'pending'
+                    AND x.locked_by IS NOT NULL
+                )
+              ORDER BY j.round_at, j.deposited_at, j.job_id
+              FOR UPDATE OF j SKIP LOCKED
+              LIMIT 1
+            )
+            UPDATE job
+            SET locked_by = ${req.chip},
+                lease_id = ${leaseId},
+                lease_expires_at = ${leaseExpires},
+                attempts = attempts + 1,
+                updated_at = ${now}
+            FROM c
+            WHERE job.job_id = c.job_id
+            RETURNING job.job_id, job.account_id, job.group_id, job.source,
+                      job.batch_id, job.rate_key, job.post, job.blast_policy,
+                      job.state, job.round_at, job.locked_by, job.lease_id,
+                      job.lease_expires_at, job.attempts, job.deposited_at,
+                      job.terminal_reason
+          `;
+
+          const row = rows[0];
+          if (!row) return null;
+
+          const reservation = rowToReservation(row);
+
+          // Transactional SEAM: the consumer hook (atomic dispatch — balance
+          // debit + dispatch INSERT) commits TOGETHER with the reservation.
+          // Returning `{abort:true}` → clean rollback (becomes null outside the
+          // TX); throwing → aborts the TX and propagates.
+          if (req.onReserve) {
+            const r = await req.onReserve(tx, reservation);
+            if (r?.abort) throw new CleanRollback();
           }
-        }
-        if (held.length === 0) return null;
 
-        // 2. FIFO pull among eligibles with FOR UPDATE SKIP LOCKED, over the
-        //    held lanes. SKIP LOCKED guarantees concurrent pulls never collide.
-        const rows = await tx.$queryRaw<JobRow[]>`
-          SELECT job_id, account_id, group_id, source, batch_id, rate_key,
-                 post, blast_policy, state, sub_state,
-                 available_at, deposited_at, terminal_reason
-          FROM job
-          WHERE account_id = ${req.account_id}
-            AND group_id = ANY(${held}::text[])
-            AND state = 'pending'
-            AND sub_state = 'eligible'
-            AND (available_at IS NULL OR available_at <= ${now})
-          ORDER BY deposited_at ASC, job_id ASC
-          FOR UPDATE SKIP LOCKED
-          LIMIT 1
-        `;
-
-        const row = rows[0];
-        if (!row) return null;
-
-        // 3. Mark on_lease + write lease_id/expiry (anti-ABA via fresh lease_id).
-        const leaseId = randomLeaseId();
-        const leaseExpires = new Date(now.getTime() + req.lease_ttl_ms);
-        await tx.$executeRaw`
-          UPDATE job
-          SET sub_state = 'on_lease',
-              available_at = ${leaseExpires},
-              terminal_reason = ${leaseId},
-              updated_at = ${now}
-          WHERE job_id = ${row.job_id}
-        `;
-
-        const reservation = rowToReservation(row, leaseId, leaseExpires, heldLanes);
-
-        // 4. Transactional SEAM: the consumer hook (atomic dispatch — balance
-        //    debit + dispatch INSERT) commits TOGETHER with the reservation.
-        //    Returning `{abort:true}` → clean rollback (becomes null outside the
-        //    TX); throwing → aborts the TX and propagates.
-        if (req.onReserve) {
-          const r = await req.onReserve(tx, reservation);
-          if (r?.abort) throw new CleanRollback();
-        }
-
-        return reservation;
+          return reservation;
         },
         this.db,
       );
@@ -334,6 +330,7 @@ class QueueImpl implements Queue {
     await this.terminalize(
       account_id,
       ack.job_id,
+      ack.lease_id,
       "delivered",
       "delivered",
       "consumer_ack",
@@ -345,6 +342,7 @@ class QueueImpl implements Queue {
     await this.terminalize(
       account_id,
       nack.job_id,
+      nack.lease_id,
       "not_delivered",
       "not_delivered",
       "consumer_nack",
@@ -355,6 +353,7 @@ class QueueImpl implements Queue {
   private async terminalize(
     account_id: AccountId,
     job_id: JobId,
+    lease_id: string,
     jobState: "delivered" | "not_delivered",
     tombstoneFinalState: "delivered" | "not_delivered",
     cause: "consumer_ack" | "consumer_nack",
@@ -373,14 +372,17 @@ class QueueImpl implements Queue {
         // Idempotency: if already terminal, don't re-emit (ack/nack at-least-once).
         if (p.state !== "pending") return null;
 
-        // CAS: only closes if still pending (on_lease becomes terminal here).
+        // CAS: lease_id MUST match — a late ack from an expired-then-reclaimed
+        // lease updates 0 rows (anti-ABA), never closing a job the new chip is
+        // mid-sending. Clears the lease columns on the terminal transition.
         const upd = await tx.job.updateMany({
-          where: { jobId: job_id, state: "pending" },
+          where: { jobId: job_id, state: "pending", leaseId: lease_id },
           data: {
             state: jobState,
-            subState: null,
+            lockedBy: null,
+            leaseId: null,
+            leaseExpiresAt: null,
             terminalReason: reason ?? cause,
-            availableAt: null,
           },
         });
         if (upd.count === 0) return null;
@@ -403,157 +405,73 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // lane lease cycle
+  // releaseRound — INVARIANT C release step (per-campaign, ~1s loop)
   // ───────────────────────────────────────────────────────────────────────
 
-  async acquireLaneLease(
-    account_id: AccountId,
-    group_id: GroupId,
-    owner: ChipId,
-    ttl_ms: number,
-  ): Promise<LaneLease | null> {
+  async releaseRound(account_id: AccountId): Promise<{ advanced: string[] }> {
     const now = this.now();
-    return withAccount(
-      account_id,
-      (tx) => acquireLane(tx, account_id, group_id, owner, ttl_ms, now),
-      this.db,
-    );
-  }
-
-  async renewLaneLease(
-    account_id: AccountId,
-    group_id: GroupId,
-    owner: ChipId,
-    epoch: number,
-    ttl_ms: number,
-  ): Promise<boolean> {
-    const now = this.now();
-    const newExpires = new Date(now.getTime() + ttl_ms);
     return withAccount(
       account_id,
       async (tx) => {
-        // Heartbeat: extend ONLY if still the owner with the expected epoch.
-        const r = await tx.$executeRaw`
-          UPDATE lane_lease
-          SET expires_at = ${newExpires}, updated_at = ${now}
-          WHERE group_id = ${group_id}
-            AND chip_id = ${owner}
-            AND epoch = ${epoch}
-            AND expires_at > ${now}
+        // One atomic, idempotent statement per account: advance every campaign
+        // that MAY advance — to the MIN pending round that is due, but only when
+        // never started OR the dispatch gate has elapsed. Resets the gate on
+        // advance. Two concurrent ticks cannot double-advance: the second sees the
+        // new current_round_at and its `round_at > current_round_at` filter
+        // excludes the already-released round (single-statement atomicity).
+        const rows = await tx.$queryRaw<{ id: string }[]>`
+          WITH due AS (
+            SELECT cmp.id AS campaign_id,
+                   MIN(j.round_at) AS next_round
+            FROM campaign cmp
+            JOIN job j ON j.batch_id = cmp.id AND j.source = 'campaign'
+            WHERE cmp.account_id = ${account_id}
+              AND j.state = 'pending'
+              AND j.round_at <= ${now}
+              AND j.round_at > COALESCE(cmp.current_round_at, '-infinity'::timestamp)
+              -- gate: advance only when never started OR the interval has elapsed
+              AND (cmp.current_round_at IS NULL
+                   OR (cmp.dispatch_gate_at IS NOT NULL AND ${now} >= cmp.dispatch_gate_at))
+            GROUP BY cmp.id
+          )
+          UPDATE campaign cmp
+          SET current_round_at = due.next_round,
+              dispatch_gate_at = NULL,            -- reset the interval clock on advance
+              updated_at = ${now}
+          FROM due
+          WHERE cmp.id = due.campaign_id
+          RETURNING cmp.id
         `;
-        return r > 0;
+        return { advanced: rows.map((r) => r.id) };
       },
       this.db,
     );
   }
 
-  async releaseLaneLease(
+  // ───────────────────────────────────────────────────────────────────────
+  // advanceCampaignGate — INVARIANT C anchor (on the first actual send of a round)
+  // ───────────────────────────────────────────────────────────────────────
+
+  async advanceCampaignGate(
     account_id: AccountId,
-    group_id: GroupId,
-    owner: ChipId,
-    epoch: number,
+    campaign_id: string,
+    sentRoundAt: Date,
   ): Promise<void> {
     const now = this.now();
     await withAccount(
       account_id,
       async (tx) => {
-        // Release (overflow/handoff): only the current owner with the right
-        // epoch releases. Marks expired (doesn't delete — preserves epoch for
-        // the next holder's anti-ABA).
+        // Set the gate on the FIRST actual send of the CURRENT round only.
+        // intervalMs maps to DB col "intervalo_ms". Idempotent across concurrent
+        // sends of the same round: only the first send (gate IS NULL) wins.
         await tx.$executeRaw`
-          UPDATE lane_lease
-          SET expires_at = ${now}, updated_at = ${now}
-          WHERE group_id = ${group_id}
-            AND chip_id = ${owner}
-            AND epoch = ${epoch}
-        `;
-      },
-      this.db,
-    );
-  }
-
-  async reapStaleLeases(account_id: AccountId): Promise<GroupId[]> {
-    const now = this.now();
-    return withAccount(
-      account_id,
-      async (tx) => {
-        // Expired lane leases (dead/dropped chip) → the lane becomes free for
-        // another chip to take over. We don't delete: expires_at < now already
-        // makes it acquirable; we return the affected lanes for the orchestrator
-        // to react.
-        const rows = await tx.$queryRaw<{ group_id: string }[]>`
-          SELECT group_id FROM lane_lease
-          WHERE account_id = ${account_id} AND expires_at < ${now}
-        `;
-        return rows.map((r) => r.group_id as GroupId);
-      },
-      this.db,
-    );
-  }
-
-  async reapStaleJobs(account_id: AccountId): Promise<JobId[]> {
-    const now = this.now();
-    return withAccount(
-      account_id,
-      async (tx) => {
-        // Expired JOB lease (consumer dropped without ack/nack) → represent:
-        // revert on_lease → eligible. An expired lease alone is NOT terminal.
-        const rows = await tx.$queryRaw<{ job_id: string }[]>`
-          UPDATE job
-          SET sub_state = 'eligible',
-              available_at = NULL,
-              terminal_reason = NULL,
+          UPDATE campaign
+          SET dispatch_gate_at = ${now} + (intervalo_ms * interval '1 millisecond'),
               updated_at = ${now}
-          WHERE account_id = ${account_id}
-            AND state = 'pending'
-            AND sub_state = 'on_lease'
-            AND available_at IS NOT NULL
-            AND available_at < ${now}
-          RETURNING job_id
+          WHERE id = ${campaign_id}
+            AND current_round_at = ${sentRoundAt}
+            AND dispatch_gate_at IS NULL
         `;
-        return rows.map((r) => r.job_id as JobId);
-      },
-      this.db,
-    );
-  }
-
-  // ───────────────────────────────────────────────────────────────────────
-  // gating tick — promotes awaiting_window → eligible when available_at is due
-  // ───────────────────────────────────────────────────────────────────────
-
-  async tickGating(account_id: AccountId): Promise<JobId[]> {
-    const now = this.now();
-    return withAccount(
-      account_id,
-      async (tx) => {
-        // CADENCE REDESIGN — the interval is FOLDED INTO `available_at` upstream
-        // (the domain pre-stamps each round's scheduled instant from the campaign
-        // cursor, anchored to window_open + R×interval). So gating is now a plain
-        // promotion: every `pending`/`awaiting_window` job whose `available_at <=
-        // now` becomes `eligible`. A whole round (all the link's group-jobs share
-        // ONE `available_at`) promotes together. No more per-rate_key interval gate,
-        // no DISTINCT-ON one-per-key throttle, no rate_key_release stamp.
-        // `FOR UPDATE SKIP LOCKED` still serializes concurrent ticks cleanly.
-        const promoted = await tx.$queryRaw<{ job_id: string }[]>`
-          WITH locked AS (
-            SELECT job_id
-            FROM job
-            WHERE account_id = ${account_id}
-              AND state = 'pending'
-              AND sub_state = 'awaiting_window'
-              AND (available_at IS NULL OR available_at <= ${now})
-            FOR UPDATE SKIP LOCKED
-          ),
-          promoted AS (
-            UPDATE job p
-            SET sub_state = 'eligible', updated_at = ${now}
-            FROM locked l
-            WHERE p.job_id = l.job_id
-            RETURNING p.job_id
-          )
-          SELECT job_id FROM promoted
-        `;
-        return promoted.map((r) => r.job_id as JobId);
       },
       this.db,
     );
@@ -578,133 +496,44 @@ class CleanRollback extends Error {
 }
 
 /**
- * PURE predicate mirroring the SQL clause in the (redesigned) `tickGating`:
- * `available_at IS NULL OR available_at <= now`. The cadence interval is now
- * FOLDED INTO each round's `available_at` (computed by the domain from the campaign
- * cursor), so gating is a plain due-check — no per-rate_key interval math. A whole
- * round shares one `available_at`, so this predicate decides the WHOLE round.
- * Exposed for deterministic testing of the promotion boundary (the real query is
- * the source of truth; this is the same computation in TS).
+ * PURE due-check mirroring the claim's SQL clause `round_at <= now` (a null round
+ * = no hold → due). A whole round shares one `round_at` (the domain stamps the same
+ * instant on all the link's group-jobs), so this predicate decides the WHOLE round.
+ * Exposed for deterministic testing of the round boundary (the real query in the
+ * CLAIM is the source of truth; this is the same computation in TS).
  *
- * @param availableAt the round's scheduled instant (null = no hold → due).
- * @param now         the tick instant.
+ * @param roundAt the round's scheduled instant (null = no hold → due).
+ * @param now     the evaluation instant.
  */
 export function roundDue(
-  availableAt: Date | null | undefined,
+  roundAt: Date | null | undefined,
   now: Date,
 ): boolean {
-  if (!availableAt) return true; // no hold → due.
-  return availableAt.getTime() <= now.getTime();
+  if (!roundAt) return true; // no hold → due.
+  return roundAt.getTime() <= now.getTime();
 }
 
 /**
- * Initial gating at deposit (cadence redesign). The round's `available_at` is now
- * pre-computed by the DOMAIN (campaign cursor; TZ-aware window+interval folded into
- * one instant) and the job row is written there BEFORE the relay deposits — so this
- * path only fires on a direct deposit of a NEW job.
- *
- *  - WITHOUT a blast policy (quick blast) → born eligible now (free pass).
- *  - WITH a policy → eligible now. The queue NO LONGER computes a window here (the
- *    domain owns the schedule via `available_at`). A policy-carrying job that needs
- *    holding is deposited with its `available_at` already stamped on the row (the
- *    common pipeline path), which this no-op-duplicate deposit never overwrites.
+ * Builds a `Reservation` from the claimed row. `lease_id`/`lease_expires_at` come
+ * off the row itself (the CLAIM wrote them in the same statement).
  */
-function initialGating(
-  envelope: Job,
-  now: Date,
-): { sub_state: "eligible" | "awaiting_window"; available_at: Date } {
-  // The schedule lives on the row (stamped by the domain). On a fresh direct
-  // deposit we have no round context here, so the job is born eligible; gating's
-  // tick promotes by `available_at` regardless.
-  void envelope;
-  return { sub_state: "eligible", available_at: now };
-}
-
-/**
- * Acquires the lane lease if free/expired; INSERT ... ON CONFLICT DO UPDATE only
- * steals when expires_at < now, bumping epoch (anti-ABA). Renews if already the
- * owner.
- */
-async function acquireLane(
-  tx: Prisma.TransactionClient,
-  account_id: AccountId,
-  group_id: GroupId,
-  owner: ChipId,
-  ttl_ms: number,
-  now: Date,
-): Promise<LaneLease | null> {
-  const expires = new Date(now.getTime() + ttl_ms);
-  const rows = await tx.$queryRaw<
-    { group_id: string; account_id: string; chip_id: string; epoch: number; expires_at: Date }[]
-  >`
-    INSERT INTO lane_lease (group_id, account_id, chip_id, expires_at, epoch, created_at, updated_at)
-    VALUES (${group_id}, ${account_id}, ${owner}, ${expires}, 0, ${now}, ${now})
-    ON CONFLICT (group_id) DO UPDATE
-      SET chip_id = EXCLUDED.chip_id,
-          expires_at = EXCLUDED.expires_at,
-          epoch = lane_lease.epoch + 1,
-          updated_at = ${now}
-      WHERE lane_lease.expires_at < ${now}
-         OR lane_lease.chip_id = ${owner}
-    RETURNING group_id, account_id, chip_id, epoch, expires_at
-  `;
-  const r = rows[0];
-  if (!r) return null; // another chip holds the live lease.
-  return {
-    group_id: r.group_id as GroupId,
-    account_id: r.account_id as AccountId,
-    owner: r.chip_id as ChipId,
-    epoch: r.epoch,
-    expires_at: r.expires_at,
-  };
-}
-
-/**
- * Variant used in the pull: if `acquire`, tries to acquire/renew the lease;
- * otherwise just confirms the owner already holds the lane's live lease. Returns
- * the held lease's EPOCH (so the heartbeat renews with the exact epoch) or `null`
- * if the owner can't serve this lane now.
- */
-async function acquireLaneIfPossible(
-  tx: Prisma.TransactionClient,
-  account_id: AccountId,
-  group_id: GroupId,
-  owner: ChipId,
-  ttl_ms: number,
-  now: Date,
-  acquire: boolean,
-): Promise<number | null> {
-  if (acquire) {
-    const lease = await acquireLane(tx, account_id, group_id, owner, ttl_ms, now);
-    return lease ? lease.epoch : null;
-  }
-  const rows = await tx.$queryRaw<{ epoch: number }[]>`
-    SELECT epoch FROM lane_lease
-    WHERE group_id = ${group_id}
-      AND chip_id = ${owner}
-      AND expires_at > ${now}
-  `;
-  return rows.length > 0 ? rows[0]!.epoch : null;
-}
-
-function rowToReservation(
-  row: JobRow,
-  leaseId: string,
-  expires: Date,
-  heldLanes: ReadonlyArray<{ group: GroupId; epoch: number }>,
-): Reservation {
+function rowToReservation(row: JobRow): Reservation {
   const job = rowToJob(row);
   return {
     job,
     job_id: row.job_id as JobId,
-    group_id: row.group_id as GroupId,
-    lease_id: leaseId,
-    lease_expires_at: expires,
-    held_lanes: heldLanes,
+    group_id: job.group_id,
+    lease_id: row.lease_id as string,
+    lease_expires_at: row.lease_expires_at as Date,
   };
 }
 
-function rowToJob(row: JobRow): Job {
+/**
+ * Maps a raw row to the queue's `QueueJob` — the contract envelope PLUS `round_at`
+ * (queue state the runner needs to anchor the per-campaign gate, Open Risk #2).
+ * `source → {campaign_id|blast_id}` is derived from `batch_id` (linkage §1).
+ */
+function rowToJob(row: JobRow): QueueJob {
   const source =
     row.source === "campaign"
       ? { type: "campaign" as const, campaign_id: row.batch_id as never }
@@ -712,12 +541,13 @@ function rowToJob(row: JobRow): Job {
   return {
     job_id: row.job_id as JobId,
     account_id: row.account_id as AccountId,
-    group_id: row.group_id as GroupId,
+    group_id: row.group_id as QueueJob["group_id"],
     source,
     batch_id: row.batch_id as never,
     rate_key: row.rate_key as never,
-    post: row.post as Job["post"],
-    blast_policy: (row.blast_policy as Job["blast_policy"]) ?? undefined,
+    post: row.post as QueueJob["post"],
+    blast_policy: (row.blast_policy as QueueJob["blast_policy"]) ?? undefined,
+    round_at: row.round_at,
   };
 }
 

@@ -507,6 +507,13 @@ model Campaign {
   /// interval (no drift). (cadence redesign)
   nextRoundAt DateTime? @map("next_round_at")
 
+  /// Dispatch-core interval clock (Phase 1, INVARIANT C). `dispatchGateAt` = the
+  /// instant the next round may be released (set on the first actual send of the
+  /// current round = now + intervalMs); `currentRoundAt` = the released-through
+  /// round. Both null until the first release/send. (dispatch redesign)
+  dispatchGateAt DateTime? @map("dispatch_gate_at")
+  currentRoundAt DateTime? @map("current_round_at")
+
   // Preview config — defaults: on/on/original/#ffffff.
   previewTitle           Boolean      @default(true) @map("preview_titulo")
   previewDescription     Boolean      @default(true) @map("preview_descricao")
@@ -836,9 +843,17 @@ model Job {
   blastPolicy Json? @map("blast_policy") // {window,dias,intervalo}; ausente = passagem-livre
 
   state    JobState     @default(pending)
-  subState JobSubState? @map("sub_state")
+  subState JobSubState? @map("sub_state") // KEEP until Phase 6 (old queue/runner still reference)
 
-  availableAt    DateTime? @map("available_at")
+  availableAt DateTime? @map("available_at") // KEEP until Phase 6 (round_at backfill source)
+
+  // NEW dispatch-core columns (Phase 1 — claim/lease/reaper core)
+  roundAt        DateTime? @map("round_at") // immutable round schedule (was available_at)
+  lockedBy       String?   @map("locked_by") // chip holding the lease
+  leaseId        String?   @map("lease_id") // random uuid per claim (anti-ABA CAS)
+  leaseExpiresAt DateTime? @map("lease_expires_at") // visibility-timeout deadline
+  attempts       Int       @default(0)
+
   depositedAt    DateTime  @default(now()) @map("deposited_at")
   terminalReason String?   @map("terminal_reason")
 
@@ -850,9 +865,14 @@ model Job {
   outbox   Outbox?
 
   @@index([groupId, depositedAt]) // raia FIFO
-  @@index([rateKey, availableAt]) // gating por chave de ritmo
+  @@index([rateKey, availableAt]) // gating por chave de ritmo (KEEP until Phase 6)
   @@index([batchId])
   @@index([accountId, state])
+  // NEW: placeholder non-partial indexes for the dispatch-core columns. The
+  // PARTIAL claim/reaper indexes (job_claim_idx/job_reaper_idx) live in raw
+  // migration SQL (Prisma can't express partial predicates); these coexist.
+  @@index([groupId, roundAt])
+  @@index([leaseExpiresAt])
   @@map("job")
 }
 
