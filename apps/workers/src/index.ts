@@ -85,7 +85,7 @@ import {
   daysElapsed,
   startRelay,
   onInbound,
-  loadCampaignByEntryGroup,
+  loadCampaignsByEntryGroup,
   createWrapperPort,
   revokeOnConfirm,
   countCampaignTerminal,
@@ -693,8 +693,8 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         onInbound(
           {
             ...pipelineDeps,
-            loadCampaignByEntryGroup: (accountId, jid) =>
-              loadCampaignByEntryGroup(prisma, accountId, jid),
+            loadCampaignsByEntryGroup: (accountId, jid) =>
+              loadCampaignsByEntryGroup(prisma, accountId, jid),
             isEcho: (chipId, mid) => echoGuard.isOurs(chipId as ChipIdContract, mid as MessageId),
             applyReact: async (m, reaction) => {
               await transport.react(

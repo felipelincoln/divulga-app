@@ -20,10 +20,13 @@ export type { ForceDeps, ForceInput, ForceResult } from "./force.js";
 
 export { deriveForcedSeq, forcedJobId } from "./ids.js";
 
-export { revert, revokeOnConfirm } from "./revert.js";
+export { revert, revertJob, revokeOnConfirm } from "./revert.js";
 export type {
   RevertDeps,
   RevertResult,
   ReportItem,
   RevertOutcome,
 } from "./revert.js";
+
+export { classifyDispatchAction } from "./dispatch-log.js";
+export type { DispatchAction, DispatchLogRow } from "./dispatch-log.js";

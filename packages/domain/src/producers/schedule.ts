@@ -208,3 +208,33 @@ export function advanceRound(
   // already past today's end, so it skips to a future day's start).
   return firstWindowOpen(candidate, window, daysOfWeek, tz);
 }
+
+/**
+ * RE-STAMP a sequence of pending rounds with a NEW schedule (cadence edit:
+ * window/interval/days changed). PURE — mirrors `reserveRound`'s cursor walk:
+ *  - round 0 → firstWindowOpen(now);
+ *  - round R → advanceRound from the previous round's instant.
+ *
+ * `roundCount` = how many rounds to re-stamp (one per distinct old `available_at`,
+ * in arrival order). Returns the new `available_at` per round AND the next cursor
+ * (the campaign's `next_round_at` continues from after the last round; null when
+ * there were no rounds). The DB edge applies these to the jobs of each round and
+ * sets sub_state = available_at > now ? 'awaiting_window' : 'eligible'.
+ */
+export function restampRounds(
+  roundCount: number,
+  now: Date,
+  intervalMs: number,
+  window: ScheduleWindow,
+  daysOfWeek: number[],
+  tz: string,
+): { availableAt: Date[]; nextCursor: Date | null } {
+  const availableAt: Date[] = [];
+  let cursor: Date | null = null;
+  for (let r = 0; r < roundCount; r++) {
+    const at = cursor ?? firstWindowOpen(now, window, daysOfWeek, tz);
+    availableAt.push(at);
+    cursor = advanceRound(at, intervalMs, window, daysOfWeek, tz);
+  }
+  return { availableAt, nextCursor: cursor };
+}

@@ -127,18 +127,38 @@ export async function loadCampaignSnapshot(
  * snapshot (the worker's `onInbound` ingest route). Matches the campaign's own
  * `entryGroupJid === entryGroupJid`. Tie (>1 active) → most recent
  * (deterministic). None → null (`onInbound` returns `ignored_no_campaign`).
+ *
+ * DEPRECATED for ingestion fan-out: `entryGroupJid` is NOT unique — N campaigns
+ * may share one entry group. Ingestion now uses `loadCampaignsByEntryGroup`
+ * (returns ALL) and fans the inbound link into each. Kept for any single-target
+ * caller / backwards compatibility (returns the first of the list).
  */
 export async function loadCampaignByEntryGroup(
   db: PrismaClient,
   accountId: string,
   entryGroupJid: string,
 ): Promise<CampaignSnapshot | null> {
+  const all = await loadCampaignsByEntryGroup(db, accountId, entryGroupJid);
+  return all[0] ?? null;
+}
+
+/**
+ * Resolves ALL ACTIVE campaigns (status active, state active) listening to an
+ * entry group and returns their snapshots (the worker's `onInbound` ingest
+ * route). `entryGroupJid` is NOT unique → an inbound link fans into EACH
+ * returned campaign (each has its own round cursor + link-status). Ordered
+ * oldest-first (createdAt asc) for a stable, deterministic fan-out order. Empty
+ * list → `onInbound` returns `ignored_no_campaign`.
+ */
+export async function loadCampaignsByEntryGroup(
+  db: PrismaClient,
+  accountId: string,
+  entryGroupJid: string,
+): Promise<CampaignSnapshot[]> {
   return withAccount(
     accountId,
     async (tx) => {
-      // Active campaigns listening to this entry group (ordered most-recent-first
-      // for deterministic tie-breaking).
-      const target = await tx.campaign.findFirst({
+      const targets = await tx.campaign.findMany({
         where: {
           accountId,
           status: "active",
@@ -146,11 +166,13 @@ export async function loadCampaignByEntryGroup(
           entryGroupJid,
         },
         include: SNAPSHOT_INCLUDE,
-        orderBy: { createdAt: "desc" },
+        orderBy: { createdAt: "asc" },
       });
-      if (!target) return null;
-
-      return buildSnapshot(tx, accountId, target);
+      const snapshots: CampaignSnapshot[] = [];
+      for (const target of targets) {
+        snapshots.push(await buildSnapshot(tx, accountId, target));
+      }
+      return snapshots;
     },
     db,
   );

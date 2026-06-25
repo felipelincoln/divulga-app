@@ -7,11 +7,12 @@
 //   2. Extract the Shopee link from the text. No link → silently ignore.
 //   3. DURABLE cross-chip DEDUP — ingestion_dedup by
 //      (account × entry_group × messageId), ON CONFLICT DO NOTHING → 1 winner.
-//   4. Resolve the target campaign by entryGroupJid (loads the snapshot).
-//   5. Open the link status + ⌛ react.
-//   6. Fire the pipeline (§1).
-//   7. Close the status/reaction (§2) → ✅/⚠️/❌.
-//   8. Mark ingestion_dedup.delivered_campaign = true.
+//   4. Resolve ALL target campaigns by entryGroupJid (loads the snapshots). The
+//      entry group is NOT unique → the inbound link fans into EACH campaign.
+//   5. PER campaign: open the link status + ⌛ react, fire the pipeline (§1),
+//      close the status/reaction (§2) → ✅/⚠️/❌. Each campaign owns its round
+//      cursor + link-status; the message itself is processed ONCE.
+//   6. Mark ingestion_dedup.delivered_campaign = true if ≥1 campaign processed.
 //
 // PASTE skips 1–4: the UI calls `processLink` directly (and optionally opens a
 // link status without messageId/react). The pipeline (§1) is the same for both
@@ -42,11 +43,14 @@ export function extractShopeeLink(text: string): string | null {
 }
 
 export interface IngestionDeps extends PipelineDeps {
-  /** resolves the campaign listening on an entry group → full snapshot. */
-  loadCampaignByEntryGroup: (
+  /**
+   * Resolves ALL active campaigns listening on an entry group → full snapshots.
+   * The entry group is NOT unique → the inbound link fans into each campaign.
+   */
+  loadCampaignsByEntryGroup: (
     accountId: string,
     entryGroupJid: string,
-  ) => Promise<CampaignSnapshot | null>;
+  ) => Promise<CampaignSnapshot[]>;
   /** applies the react on WhatsApp (best-effort, post-commit). Optional. */
   applyReact?: (msg: InboundMsg, reaction: "hourglass" | FinalReaction) => Promise<void>;
   /** checks the durable echo-guard by messageId. Optional (default: no guard). */
@@ -98,44 +102,54 @@ export async function onInbound(
     return { outcome: "ignored_duplicate" };
   }
 
-  // 4. Resolve the target campaign.
-  const campaign = await deps.loadCampaignByEntryGroup(m.accountId, m.entryGroupJid);
-  if (!campaign) {
+  // 4. Resolve ALL target campaigns listening on this entry group (NOT unique).
+  const campaigns = await deps.loadCampaignsByEntryGroup(m.accountId, m.entryGroupJid);
+  if (campaigns.length === 0) {
     return { outcome: "ignored_no_campaign" };
   }
 
-  // 5. Open the link status + ⌛ react.
-  const linkStatusId = await openLinkStatus(deps, {
-    accountId: m.accountId,
-    campaignId: campaign.campaignId,
-    messageId: m.messageId,
-    key: m.key,
-    rawLink,
-  });
+  // 5. FAN the inbound link into EACH campaign — each owns its round cursor +
+  //    link-status. The message is deduped ONCE (step 3); here we just process
+  //    it per campaign. The WhatsApp reaction (a single message-level react) is
+  //    derived from the LAST campaign that closed immediately (best-effort —
+  //    one react can only express one outcome; the per-campaign UI carries the
+  //    full per-campaign status).
+  let lastReaction: FinalReaction | null = null;
   await deps.applyReact?.(m, "hourglass");
 
-  // 6. Pipeline (§1).
-  const result = await processLink(deps, {
-    accountId: m.accountId,
-    campaign,
-    rawLink,
-    linkStatusId,
-  });
+  for (const campaign of campaigns) {
+    const linkStatusId = await openLinkStatus(deps, {
+      accountId: m.accountId,
+      campaignId: campaign.campaignId,
+      messageId: m.messageId,
+      key: m.key,
+      rawLink,
+    });
 
-  // 7. SEED the expected count → status is born `in_progress`/⌛. The real close
-  //    (✅/⚠️/❌) comes from aggregating the send terminals
-  //    (countCampaignTerminal in the runtime handler). EDGE: if nothing fired
-  //    (0 groups), close it right here (❌/⚠️) and return the reaction for the react.
-  const reaction = await seedLinkStatusCount(
-    deps,
-    linkStatusId,
-    m.accountId,
-    result,
-    result.cycle ?? null,
-  );
-  if (reaction) await deps.applyReact?.(m, reaction);
+    const result = await processLink(deps, {
+      accountId: m.accountId,
+      campaign,
+      rawLink,
+      linkStatusId,
+    });
 
-  // 8. Mark the handoff complete (winner telemetry).
+    // SEED the expected count → status is born `in_progress`/⌛. The real close
+    // (✅/⚠️/❌) comes from aggregating the send terminals. EDGE: if nothing
+    // fired (0 groups), it closes right here (❌/⚠️) and returns the reaction.
+    const reaction = await seedLinkStatusCount(
+      deps,
+      linkStatusId,
+      m.accountId,
+      result,
+      result.cycle ?? null,
+    );
+    if (reaction) lastReaction = reaction;
+  }
+
+  // Apply a single terminal react if any campaign closed immediately.
+  if (lastReaction) await deps.applyReact?.(m, lastReaction);
+
+  // 6. Mark the handoff complete (winner telemetry) — ≥1 campaign processed.
   await withAccount(
     m.accountId,
     (tx) =>
@@ -152,5 +166,5 @@ export async function onInbound(
     deps.db,
   );
 
-  return { outcome: "processed", reaction };
+  return { outcome: "processed", reaction: lastReaction };
 }

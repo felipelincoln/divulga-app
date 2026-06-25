@@ -229,6 +229,141 @@ export async function revert(
 }
 
 /**
+ * Per-job idempotency barrier key (reuses the RevertBatch table, unique per
+ * (account × batchId)). A single-dispatch revert is recorded under a synthetic
+ * `job:<jobId>` batchId so re-firing returns the saved report without re-running
+ * effects — same durable barrier the whole-batch revert uses, scoped to one job.
+ */
+function jobRevertKey(jobId: string): string {
+  return `job:${jobId}`;
+}
+
+/**
+ * Reverts ONE dispatch (single message) by job_id — the per-dispatch control for
+ * the campaign log. Cancels the job if it never went out (Queue.cancel by
+ * job_id) and revokes the sent message via the dispatching chip (reuses
+ * `revokeNow`). Idempotent per job_id via a `job:<jobId>` RevertBatch row. Does
+ * NOT touch the rest of the campaign.
+ *
+ * Classification mirrors `revert`:
+ *  - cancelled by the queue → "cancelled";
+ *  - in flight (send_called && !ack) → "revocation_pending" (revoke-on-confirm);
+ *  - already sent (ack) → revokeNow → "revoked"/"out_of_window"/"not_actionable";
+ *  - dispatch recorded but never sent → "not_actionable";
+ *  - no dispatch and not cancellable → "not_actionable".
+ */
+export async function revertJob(
+  deps: RevertDeps,
+  accountId: string,
+  jobId: string,
+): Promise<RevertResult> {
+  const now = (deps.now ?? (() => new Date()))();
+  const batchId = jobRevertKey(jobId);
+
+  // (0) IDEMPOTENCY by job: a prior revert of THIS job? Return its saved report.
+  const existing = await withAccount(
+    accountId,
+    (tx) =>
+      tx.revertBatch.findUnique({
+        where: { accountId_batchId: { accountId, batchId } },
+        select: { report: true },
+      }),
+    deps.db,
+  );
+  if (existing) {
+    return {
+      batchId,
+      report: existing.report as unknown as ReportItem[],
+      idempotent: true,
+    };
+  }
+
+  // (1) CANCEL the single job if it hasn't dispatched yet (CAS pending→not_delivered).
+  let cancelled = false;
+  try {
+    const r = await deps.queue.cancel(accountId, {
+      type: "job_id",
+      job_id: jobId as never,
+    });
+    cancelled = r.cancelled.includes(jobId);
+  } catch {
+    // Queue unavailable: fall through to the dispatch-based path.
+  }
+
+  const report: ReportItem[] = [];
+
+  if (cancelled) {
+    report.push({ jobId, outcome: "cancelled" });
+  } else {
+    // (2) READ this job's dispatch (if any) + state.
+    const dispatches = await withAccount(
+      accountId,
+      (tx) => tx.$queryRaw<BatchDispatch[]>`
+        SELECT d.job_id        AS "jobId",
+               d.chip_id       AS "chipId",
+               d.message_id    AS "messageId",
+               p.group_id      AS "groupId",
+               d.send_called   AS "sendCalled",
+               d.ack_received  AS "ackReceived",
+               p.state         AS "state",
+               p.sub_state     AS "subState"
+        FROM dispatch d
+        JOIN job p ON p.job_id = d.job_id
+        WHERE d.account_id = ${accountId} AND d.job_id = ${jobId}
+      `,
+      deps.db,
+    );
+
+    const d = dispatches[0];
+    if (!d) {
+      // No dispatch and the queue didn't cancel it (in_lease / queue down / unknown).
+      report.push({ jobId, outcome: "not_actionable" });
+    } else if (d.sendCalled && !d.ackReceived) {
+      // in flight → revoke-on-confirm (mark embedded in the report item).
+      report.push({
+        jobId: d.jobId,
+        outcome: "revocation_pending",
+        chipId: d.chipId,
+        messageId: d.messageId,
+        groupId: d.groupId,
+      });
+    } else if (d.ackReceived) {
+      // already sent → revoke by messageId via the dispatching number.
+      const outcome = await revokeNow(deps, d);
+      report.push({ jobId: d.jobId, outcome });
+    } else {
+      // dispatch recorded but send never called → not actionable via revoke.
+      report.push({ jobId: d.jobId, outcome: "not_actionable" });
+    }
+  }
+
+  // (3) WRITE the durable idempotency barrier for this job.
+  await withAccount(
+    accountId,
+    (tx) =>
+      tx.revertBatch.create({
+        data: {
+          accountId,
+          batchId,
+          report: report as unknown as object,
+          createdAt: now,
+        },
+      }),
+    deps.db,
+  );
+
+  // (4) NOTIFICATION (additive): partial single-job revert (couldn't undo).
+  const partial = report.some(
+    (i) => i.outcome === "out_of_window" || i.outcome === "not_actionable",
+  );
+  if (partial) {
+    await (deps.notif ?? NOTIF_NOOP).emit({ type: "revert_partial", entityRef: batchId });
+  }
+
+  return { batchId, report, idempotent: false };
+}
+
+/**
  * REVOKE-ON-CONFIRM: hook called when the ack/messageId of an "in flight" job
  * finally arrives. Scans the revert batches for a pending item for this job; if
  * found, fires the revoke now and rewrites the item in the report. Idempotent:

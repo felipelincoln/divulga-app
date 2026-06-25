@@ -23,6 +23,9 @@ export { campaignJobId, blastJobId, cooldownCycle } from "./ids.js";
 export { processLink, jobRow, prepareCampaignPosts } from "./pipeline.js";
 export type { PreparedPost, PrepareResult } from "./pipeline.js";
 
+export { firstWindowOpen, advanceRound, restampRounds } from "./schedule.js";
+export type { ScheduleWindow } from "./schedule.js";
+
 export { createWrapperPort } from "./wrapper-port.js";
 export type { WrapperPortDeps } from "./wrapper-port.js";
 
@@ -63,6 +66,7 @@ export type { IngestionDeps, IngestionResult } from "./ingestion.js";
 export {
   loadCampaignSnapshot,
   loadCampaignByEntryGroup,
+  loadCampaignsByEntryGroup,
 } from "./snapshot.js";
 
 export type {
