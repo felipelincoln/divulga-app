@@ -53,6 +53,17 @@ export function createSsePublisher(bus: SseBus): SsePublisher {
 }
 
 export async function main(): Promise<void> {
+  // Process-level safety net: a discarded promise rejection (e.g. a fire-and-forget
+  // runner that dies) or an uncaught throw must be LOGGED, not vanish silently —
+  // that silence is exactly what hid the runner-stall bug. Log-only; the
+  // signal-driven graceful shutdown below stays the only exit path.
+  process.on("unhandledRejection", (err) =>
+    console.error(`[${APP_NAME}] unhandledRejection:`, err),
+  );
+  process.on("uncaughtException", (err) =>
+    console.error(`[${APP_NAME}] uncaughtException:`, err),
+  );
+
   const port = Number(process.env.PORT ?? 3000);
   const host = process.env.HOST ?? "0.0.0.0";
 

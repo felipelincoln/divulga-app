@@ -112,7 +112,16 @@ export class ChipRunner {
   /** Runs the loop until the AbortSignal fires. */
   async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
-      await this.consumptionTick(signal);
+      try {
+        await this.consumptionTick(signal);
+      } catch (e) {
+        // RESILIENCE: a thrown tick (transient DB/balance/transport error during
+        // e.g. post-pairing libsignal churn) must NEVER kill the loop. Log with
+        // the chip id, back off, and CONTINUE — the supervisor relies on run()
+        // staying alive while the chip is active.
+        console.error(`[runner] chip ${this.d.chip.id} tick failed`, e);
+        await this.sleep(this.d.emptyBackoffMs ?? 300, signal);
+      }
     }
   }
 
@@ -184,13 +193,27 @@ export class ChipRunner {
       return;
     }
 
+    // Observability: one concise line per successful wire send (chip, group, job,
+    // wall-clock) — lets us verify per-round jitter + inter-round interval spacing.
+    console.info(
+      `[send] chip=${this.d.chip.id} group=${reservation.group_id} job=${jobId} ${new Date().toISOString()}`,
+    );
+
     // Success: ack_received + close the job in the queue (delivered) + schedule next.
-    await this.d.dispatchStore.markAckReceived(accountId, jobId, this.now());
-    await this.d.queue.ack(accountId as AccountId, {
-      type: "ack",
-      job_id: jobId,
-      terminal: "delivered",
-    });
+    // RESILIENCE: the message is ALREADY on the wire. A throw in this post-send
+    // bookkeeping must not escape and kill the loop — log + continue. If the ack
+    // doesn't persist, the lease expires and dedupe (same messageId) protects
+    // against a duplicate resend.
+    try {
+      await this.d.dispatchStore.markAckReceived(accountId, jobId, this.now());
+      await this.d.queue.ack(accountId as AccountId, {
+        type: "ack",
+        job_id: jobId,
+        terminal: "delivered",
+      });
+    } catch (e) {
+      console.error(`[runner] chip ${this.d.chip.id} post-send ack ${jobId}`, e);
+    }
     this.retries.delete(jobId);
     this.d.cadence.registerSend(this.d.chip.id, this.now());
     // Additive post-ack hook (publishes live balance at the edge; no-op if unwired).
@@ -211,19 +234,31 @@ export class ChipRunner {
       // re-loop; if the number dies now, the reaper sees dispatched without
       // send_called → reopens failover (preserves "send_called ⇒ wire possibly
       // touched").
-      await this.d.dispatchStore.revertSendCalled(accountId, jobId, this.now());
+      // RESILIENCE: a throw here must not escape the loop — log + continue; the
+      // lease expires and the SAME number retries (dedupe protects against resend).
+      try {
+        await this.d.dispatchStore.revertSendCalled(accountId, jobId, this.now());
+      } catch (e) {
+        console.error(`[runner] chip ${this.d.chip.id} revert send_called ${jobId}`, e);
+      }
       return;
     }
 
     if (type === "NotParticipant") {
       // Membership rotted for this number. The job is PINNED to it and it won't
       // deliver → definitive failure of this number for this job → terminal nack.
-      await this.d.queue.nack(accountId as AccountId, {
-        type: "nack",
-        job_id: jobId,
-        terminal: "not_delivered",
-        reason: "not_participant",
-      });
+      // RESILIENCE: guard the nack — a throw must not kill the loop (lease expiry
+      // covers a missed nack).
+      try {
+        await this.d.queue.nack(accountId as AccountId, {
+          type: "nack",
+          job_id: jobId,
+          terminal: "not_delivered",
+          reason: "not_participant",
+        });
+      } catch (e) {
+        console.error(`[runner] chip ${this.d.chip.id} nack not_participant ${jobId}`, e);
+      }
       this.retries.delete(jobId);
       // Runtime proof the chip left the group → self-heal the coverage.
       this.d.onNotParticipant?.(this.d.chip.id, reservation.group_id);
@@ -236,12 +271,17 @@ export class ChipRunner {
     this.retries.set(jobId, n);
     const cap = this.d.retryCap ?? 3;
     if (n >= cap) {
-      await this.d.queue.nack(accountId as AccountId, {
-        type: "nack",
-        job_id: jobId,
-        terminal: "not_delivered",
-        reason: `send_falhou_${cap}x`,
-      });
+      // RESILIENCE: guard the terminal nack — a throw must not kill the loop.
+      try {
+        await this.d.queue.nack(accountId as AccountId, {
+          type: "nack",
+          job_id: jobId,
+          terminal: "not_delivered",
+          reason: `send_falhou_${cap}x`,
+        });
+      } catch (e) {
+        console.error(`[runner] chip ${this.d.chip.id} nack send_failed ${jobId}`, e);
+      }
       this.retries.delete(jobId);
     }
     // Otherwise: let the job lease expire; the SAME number retries (reuses

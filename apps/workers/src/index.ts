@@ -263,6 +263,13 @@ export interface RunnerHandle {
    * reaches routing until the next discovery. §refresh-membros (audit #5/#6).
    */
   resyncMembership: () => Promise<{ groups: number; reaped: number }>;
+  /**
+   * Liveness of the consumption loop. The runner's run() promise is retained and
+   * watched: false once it settles or rejects. The supervisor uses this to detect
+   * a dead loop (chip row still active, session still open) and recreate the chip
+   * — a state map-membership + session state alone cannot infer.
+   */
+  isAlive: () => boolean;
   stop: () => Promise<void>;
 }
 
@@ -944,13 +951,27 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
 
   await session.start();
   heartbeat.start();
-  void runner.run(chipSignal);
+
+  // Retain + supervise the consumption loop. `alive` flips false the moment run()
+  // settles (clean exit on abort) OR rejects (run() now guards each tick, but an
+  // unexpected escape must still be visible). The supervisor reads isAlive() to
+  // detect a dead loop while the chip is still nominally active and recreate it.
+  let alive = true;
+  void runner
+    .run(chipSignal)
+    .catch((e) => {
+      console.error(`[${APP_NAME}] runner ${chipId} crashed`, e);
+    })
+    .finally(() => {
+      alive = false;
+    });
 
   return {
     runner,
     session,
     heartbeat,
     transport,
+    isAlive: () => alive,
     // A7 — recomputes the cadence floor live (ramp step / daily reset).
     reconfigureCadence: (cfg) => cadence.configure(chipId, cfg),
     // "Refresh" button: fetch + reconcile + UPDATES the runner's live state.
@@ -1734,20 +1755,34 @@ export function startChipsSupervisor(opts: {
         for (const c of want) {
           const existing = active.get(c.id);
           if (existing) {
-            // A LIVE runner but in a TERMINAL state (logged_out/parked) = ZOMBIE:
-            // doesn't recover on its own. Only take it down to recreate fresh
-            // (which emits a new QR) WHEN the user requested re-pairing
-            // (DB=qr_pending, via the Connect button). Otherwise (logged out and
-            // idle, no request) leave it alone — "no auto-resolve". Without this,
-            // logout→Connect never shows a QR: the zombie stays in the map and the
-            // `continue` blocks the re-boot.
-            const st = existing.session.currentState();
-            const zombieRequestingQr =
-              (st === "logged_out" || st === "parked") &&
-              c.sessionState === "qr_pending";
-            if (!zombieRequestingQr) continue;
-            active.delete(c.id);
-            await existing.stop();
+            // DEAD-LOOP RECOVERY (before the zombie check): the chip row is still
+            // active and the session may still be open, but the consumption loop
+            // has settled/rejected (run() promise no longer alive). Map-membership
+            // + session state can't see this — without an explicit teardown the
+            // dead runner sits in the map forever and jobs pile up. Tear it down
+            // and drop it so it gets recreated on this tick (the boot below) or the
+            // next.
+            if (!existing.isAlive()) {
+              console.error(`[${APP_NAME}] supervisor: chip ${c.id} runner dead, recreating`);
+              active.delete(c.id);
+              await existing.stop();
+              // fall through to the boot below — recreate fresh this tick.
+            } else {
+              // A LIVE runner but in a TERMINAL state (logged_out/parked) = ZOMBIE:
+              // doesn't recover on its own. Only take it down to recreate fresh
+              // (which emits a new QR) WHEN the user requested re-pairing
+              // (DB=qr_pending, via the Connect button). Otherwise (logged out and
+              // idle, no request) leave it alone — "no auto-resolve". Without this,
+              // logout→Connect never shows a QR: the zombie stays in the map and the
+              // `continue` blocks the re-boot.
+              const st = existing.session.currentState();
+              const zombieRequestingQr =
+                (st === "logged_out" || st === "parked") &&
+                c.sessionState === "qr_pending";
+              if (!zombieRequestingQr) continue;
+              active.delete(c.id);
+              await existing.stop();
+            }
           }
           try {
             active.set(
@@ -2023,6 +2058,16 @@ async function applyFinalReaction(
 // publisher = Redis adapter).
 // ───────────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
+  // Last-resort process guards: a stray rejection/exception must be VISIBLE, never
+  // a silent process death that takes the loops down with it. Log-only — no exit
+  // (the only exit convention here is the signal-driven graceful shutdown below).
+  process.on("unhandledRejection", (reason) => {
+    console.error(`[${APP_NAME}] unhandledRejection`, reason);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error(`[${APP_NAME}] uncaughtException`, err);
+  });
+
   const ac = new AbortController();
   const orq = await startOrchestration({ signal: ac.signal });
 

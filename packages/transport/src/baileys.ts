@@ -105,6 +105,8 @@ const MAX_RECONNECTS = 8;
 const MAX_RECONNECTS_REPLACED = 1;
 /** Socket keep-alive (ms). */
 const KEEP_ALIVE_MS = 30_000;
+/** Per-send wire timeout: a sendMessage that never settles must not stall the chip loop. */
+const SEND_TIMEOUT_MS = 30_000;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PINNED VERSION — fetched AT MOST 1× at process boot, with a timeout and
@@ -1053,12 +1055,22 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
 
     const message = await this.buildWAContent(content);
 
+    // Per-send timeout: a sendMessage that hangs (no resolve/reject) would stall
+    // the chip's consumption loop forever. Race it against a timer — same pattern
+    // as resolveWAVersion's fetch timeout. On timeout the rejection falls into the
+    // catch below and surfaces as SendFailed → the runner retries on the SAME
+    // messageId (WhatsApp dedupes). The timer is cleared on settle either way.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       // DETERMINISTIC messageId as the message key on the wire → WhatsApp
       // deduplicates by messageId (resending the same job doesn't duplicate in the group).
-      const result = await this.sock.sendMessage(jid, message, {
+      const sendP = this.sock.sendMessage(jid, message, {
         messageId: messageId as string,
       });
+      const timeoutP = new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error("sendMessage timeout")), SEND_TIMEOUT_MS);
+      });
+      const result = await Promise.race([sendP, timeoutP]);
       // Returns the raw ack ("accepted"). Idempotent by messageId — the transport
       // does NOT distinguish "deduplicated by WhatsApp" from "delivered now".
       void result;
@@ -1074,6 +1086,10 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
         ? "NotParticipant"
         : "SendFailed";
       throw this.error(error, msg);
+    } finally {
+      // Clear the timeout timer on settle (success OR failure) so it can't fire
+      // after the send resolved and never dangles.
+      if (timer) clearTimeout(timer);
     }
   }
 
