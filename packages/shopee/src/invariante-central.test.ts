@@ -27,7 +27,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
-      accountKeysState: "ativa",
+      accountKeysState: "active",
       transport: async () => ({ status: 200, json: {} }),
       tokenBucket: tb(),
       dns: async () => ["1.2.3.4"],
@@ -42,7 +42,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
-      accountKeysState: "ativa",
+      accountKeysState: "active",
       transport: async () => ({ status: 200, json: {} }),
       tokenBucket: tb(),
       dns: async () => ["1.2.3.4"],
@@ -80,7 +80,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     const c = createRealShopeeClient({
       central: CENTRAL,
       accountKeys: ACCOUNT,
-      accountKeysState: "ativa",
+      accountKeysState: "active",
       transport,
       tokenBucket: tb(),
       dns: async () => ["1.2.3.4"],
@@ -121,7 +121,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
-      accountKeysState: "invalida",
+      accountKeysState: "invalid",
       transport: async () => ({ status: 200, json: {} }),
       tokenBucket: tb(),
       dns: async () => ["1.2.3.4"],
@@ -135,7 +135,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
     const c = createRealShopeeClient({
       central: { appId: "C", appSecret: "s" },
       accountKeys: { appId: "CONTA", appSecret: "x" },
-      accountKeysState: "ativa",
+      accountKeysState: "active",
       transport: async (e, _h, payload) => {
         eps.push(e);
         return payload.includes("generateShortLink")

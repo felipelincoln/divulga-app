@@ -82,7 +82,7 @@ function productData(prod: CanonicalProduct) {
 // resolucao_cache — por (conta × link_cru_hash), sob RLS
 // ────────────────────────────────────────────────────────────────────────────
 
-export type ResolutionOutcomeDb = "resolvido" | "invalido_definitivo" | "falha_transitoria";
+export type ResolutionOutcomeDb = "resolved" | "invalid_definitive" | "transient_failure";
 
 export interface ResolutionRecord {
   outcome: ResolutionOutcomeDb;

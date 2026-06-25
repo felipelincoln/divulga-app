@@ -189,7 +189,7 @@ export class ChipRunner {
     await this.d.queue.ack(accountId as AccountId, {
       type: "ack",
       job_id: jobId,
-      terminal: "entregue",
+      terminal: "delivered",
     });
     this.retries.delete(jobId);
     this.d.cadence.registerSend(this.d.chip.id, this.now());
@@ -220,8 +220,8 @@ export class ChipRunner {
       await this.d.queue.nack(accountId as AccountId, {
         type: "nack",
         job_id: jobId,
-        terminal: "nao_entregue",
-        reason: "nao_participante",
+        terminal: "not_delivered",
+        reason: "not_participant",
       });
       this.retries.delete(jobId);
       // Prova em runtime de que o chip saiu do grupo → auto-cura a cobertura.
@@ -238,7 +238,7 @@ export class ChipRunner {
       await this.d.queue.nack(accountId as AccountId, {
         type: "nack",
         job_id: jobId,
-        terminal: "nao_entregue",
+        terminal: "not_delivered",
         reason: `send_falhou_${cap}x`,
       });
       this.retries.delete(jobId);

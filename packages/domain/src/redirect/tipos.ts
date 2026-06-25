@@ -82,4 +82,4 @@ export interface InvitePort {
 export type Result =
   | { type: "redirect"; location: string }
   | { type: "espera"; location: string } // sem grupo elegível (302 p/ página de espera)
-  | { type: "nao_encontrado" }; // 404
+  | { type: "not_found" }; // 404

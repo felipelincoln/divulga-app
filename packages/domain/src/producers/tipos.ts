@@ -77,7 +77,7 @@ export interface CampaignSnapshot {
   coupon?: Coupon | null;
   preview: PreviewConfig;
   /** card (preview de link) vs mídia (arquivo de imagem). */
-  previewMode: "card" | "midia";
+  previewMode: "card" | "media";
   /** política de agendamento que viaja no pedido (janela/dias/intervalo). */
   policy?: {
     window: { start: string; end: string };
@@ -101,7 +101,7 @@ export interface ProcessLinkInput {
 
 /** Saída do pipeline — contadores p/ a reação monotônica. */
 export interface ProcessLinkResult {
-  outcome: "resolvido" | "link_invalido" | "erro_transitorio";
+  outcome: "resolved" | "link_invalid" | "transient_error";
   canonicalProductId?: string;
   /** alvos elegíveis (membership/curadoria ok). */
   expectedGroups: number;
@@ -128,7 +128,7 @@ export interface QuickBlastInput {
   message: string;
   /** opcional (imagem/vídeo/doc). */
   media?: {
-    type: "imagem" | "video" | "documento";
+    type: "imagem" | "video" | "document";
     ref: string;
     mimetype?: string;
     caption?: string;

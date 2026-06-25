@@ -475,7 +475,7 @@ function classifyClose(statusCode: number | undefined): DisconnectClass {
     case DisconnectReason.timedOut: // 408
     case DisconnectReason.unavailableService: // 503
     default:
-      return "transitorio";
+      return "transient";
   }
 }
 
@@ -753,7 +753,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       console.warn(`[baileys] chip ${this.deps.chip_id} estacionado: teto de reconexões`);
       this.teardownSocket();
       this.emit(this.loggedOutHooks, {
-        klass: "transitorio",
+        klass: "transient",
         status_code: statusCode,
         reason: "teto_reconexoes_estacionado",
       } satisfies LoggedOutEvent);
@@ -1057,7 +1057,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   private async buildWAContent(
     content: SendContent,
   ): Promise<Parameters<WASocket["sendMessage"]>[1]> {
-    if (content.type === "midia" && content.media) {
+    if (content.type === "media" && content.media) {
       const md = content.media;
       const caption = content.text || md.caption;
       // ref é uma URL/handle opaco — Baileys baixa de URL (saída pelo IP do host;
@@ -1174,7 +1174,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       const msg = e instanceof Error ? e.message : String(e);
       throw this.readError(classifyInviteError(msg), msg);
     }
-    if (!code) throw this.readError("SemCodigo", "groupInviteCode vazio");
+    if (!code) throw this.readError("NoCode", "groupInviteCode vazio");
     return code;
   }
 

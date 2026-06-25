@@ -41,7 +41,7 @@ function prismaWrapperStore(
         (tx) =>
           tx.redirectWrapper.findUnique({
             where: {
-              batchId_grupoId_produtoCanonicoId: {
+              batchId_groupId_canonicalProductId: {
                 batchId,
                 groupId,
                 canonicalProductId,
@@ -82,7 +82,7 @@ function prismaWrapperStore(
           });
           const w = await tx.redirectWrapper.findUnique({
             where: {
-              batchId_grupoId_produtoCanonicoId: {
+              batchId_groupId_canonicalProductId: {
                 batchId: row.batchId,
                 groupId: row.groupId,
                 canonicalProductId: row.canonicalProductId,

@@ -62,7 +62,7 @@ export function newJob(
     job_id: idp as Job["id_pedido"],
     account_id: ACCOUNT,
     group_id: group,
-    source: { type: "disparo_rapido", blast_id: batch as never },
+    source: { type: "quick_blast", blast_id: batch as never },
     batch_id: batch as Job["batch_id"],
     rate_key: (over.rate_key ?? `rk-${idp}`) as Job["rate_key"],
     post: { type: "card", text: over.text ?? "oi" },

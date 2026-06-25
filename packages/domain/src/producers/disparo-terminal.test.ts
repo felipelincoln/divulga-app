@@ -16,23 +16,23 @@ describe("decidirStatusDisparo", () => {
   });
 
   it("todos entregues → concluido (✅)", () => {
-    expect(decideBlastStatus({ total: 3, pending: 0, delivered: 3 })).toBe("concluido");
+    expect(decideBlastStatus({ total: 3, pending: 0, delivered: 3 })).toBe("completed");
   });
 
   it("ninguém recebeu → falhou (❌)", () => {
     // todos terminais, 0 entregues (todos nao_entregue/cancelado).
-    expect(decideBlastStatus({ total: 3, pending: 0, delivered: 0 })).toBe("falhou");
+    expect(decideBlastStatus({ total: 3, pending: 0, delivered: 0 })).toBe("failed");
   });
 
   it("alguns sim, outros não → parcial (⚠️)", () => {
-    expect(decideBlastStatus({ total: 3, pending: 0, delivered: 1 })).toBe("parcial");
+    expect(decideBlastStatus({ total: 3, pending: 0, delivered: 1 })).toBe("partial");
   });
 
   it("é monotônico no sentido de quórum: 1 grupo, entregue → concluido", () => {
-    expect(decideBlastStatus({ total: 1, pending: 0, delivered: 1 })).toBe("concluido");
+    expect(decideBlastStatus({ total: 1, pending: 0, delivered: 1 })).toBe("completed");
   });
 
   it("1 grupo não entregue → falhou (não parcial)", () => {
-    expect(decideBlastStatus({ total: 1, pending: 0, delivered: 0 })).toBe("falhou");
+    expect(decideBlastStatus({ total: 1, pending: 0, delivered: 0 })).toBe("failed");
   });
 });

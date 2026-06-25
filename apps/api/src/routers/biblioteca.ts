@@ -41,16 +41,16 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-const statusInactiveActive = z.enum(["ativo", "inativo"]);
+const statusInactiveActive = z.enum(["active", "inactive"]);
 
 // Tags do sistema (espelha montarPost.TAGS_SISTEMA / 03-api §6 /templates/tags).
 const SYSTEM_TAGS = [
-  "nome_produto",
+  "product_name",
   "preco",
-  "preco_com_cupom",
+  "price_with_coupon",
   "cupom",
-  "link_cupom",
-  "link_produto",
+  "coupon_link",
+  "product_link",
 ] as const;
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -59,7 +59,7 @@ const SYSTEM_TAGS = [
 
 const couponBase = z.object({
   code: z.string().min(1),
-  type: z.enum(["fixo_reais", "percentual"]),
+  type: z.enum(["fixed_reais", "percentage"]),
   value: z.number().positive(),
   discountCap: z.number().positive().nullish(),
   shopIdRestriction: z.union([z.string(), z.number()]).nullish(),
@@ -73,7 +73,7 @@ const requireCapOnPercent = (
   c: { type: string; discountCap?: number | null },
   ctx: z.RefinementCtx,
 ) => {
-  if (c.type === "percentual" && (c.discountCap === undefined || c.discountCap === null)) {
+  if (c.type === "percentage" && (c.discountCap === undefined || c.discountCap === null)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: "cupom percentual exige teto_desconto",
@@ -125,7 +125,7 @@ const couponsRouter = router({
           tx.coupon.findMany({
             where: {
               accountId: ctx.accountId,
-              state: { not: "arquivado" },
+              state: { not: "archived" },
               ...(input?.status ? { status: input.status } : {}),
             },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -208,7 +208,7 @@ const couponsRouter = router({
         (tx) =>
           tx.coupon.update({
             where: { id: input.id },
-            data: { state: "arquivado", archivedAt: new Date() },
+            data: { state: "archived", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -223,7 +223,7 @@ const couponsRouter = router({
         (tx) =>
           tx.coupon.update({
             where: { id: input.id },
-            data: { status: "ativo", state: "ativo", disabledAt: null },
+            data: { status: "active", state: "active", disabledAt: null },
           }),
         ctx.db,
       );
@@ -237,7 +237,7 @@ const couponsRouter = router({
         (tx) =>
           tx.coupon.update({
             where: { id: input.id },
-            data: { status: "inativo", state: "desabilitado", disabledAt: new Date() },
+            data: { status: "inactive", state: "disabled", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -273,7 +273,7 @@ const sampleProductInput = z
 
 const sampleCouponInput = z
   .object({
-    type: z.enum(["fixo_reais", "percentual"]),
+    type: z.enum(["fixed_reais", "percentage"]),
     value: z.number(),
     discountCap: z.number().nullish(),
     code: z.string(),
@@ -293,14 +293,14 @@ const previewTemplateInput = z.object({
     .object({
       title: z.boolean().optional(),
       description: z.boolean().optional(),
-      image: z.enum(["original", "paisagem"]).optional(),
+      image: z.enum(["original", "landscape"]).optional(),
       backgroundColor: z
         .string()
         .regex(/^#[0-9a-fA-F]{6}$/)
         .optional(),
     })
     .optional(),
-  mode: z.enum(["card", "midia"]).optional(),
+  mode: z.enum(["card", "media"]).optional(),
 });
 
 // Produto-exemplo default (card "como vai ficar no WhatsApp" sem dados do user).
@@ -323,7 +323,7 @@ const templatesRouter = router({
         ctx.accountId,
         (tx) =>
           tx.template.findMany({
-            where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+            where: { accountId: ctx.accountId, state: { not: "archived" } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
@@ -400,7 +400,7 @@ const templatesRouter = router({
         (tx) =>
           tx.template.update({
             where: { id: input.id },
-            data: { state: "arquivado", archivedAt: new Date() },
+            data: { state: "archived", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -415,7 +415,7 @@ const templatesRouter = router({
         (tx) =>
           tx.template.update({
             where: { id: input.id },
-            data: { state: "ativo", disabledAt: null },
+            data: { state: "active", disabledAt: null },
           }),
         ctx.db,
       );
@@ -429,7 +429,7 @@ const templatesRouter = router({
         (tx) =>
           tx.template.update({
             where: { id: input.id },
-            data: { state: "desabilitado", disabledAt: new Date() },
+            data: { state: "disabled", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -458,7 +458,7 @@ const templatesRouter = router({
         ctx.accountId,
         (tx) =>
           tx.variable.findMany({
-            where: { accountId: ctx.accountId, state: "ativo" },
+            where: { accountId: ctx.accountId, state: "active" },
             include: { values: true },
           }),
         ctx.db,
@@ -532,7 +532,7 @@ const templatesRouter = router({
       ctx.accountId,
       (tx) =>
         tx.variable.findMany({
-          where: { accountId: ctx.accountId, state: "ativo" },
+          where: { accountId: ctx.accountId, state: "active" },
           select: { slug: true },
           orderBy: { slug: "asc" },
         }),
@@ -577,7 +577,7 @@ const variablesRouter = router({
         ctx.accountId,
         (tx) =>
           tx.variable.findMany({
-            where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+            where: { accountId: ctx.accountId, state: { not: "archived" } },
             include: { values: true },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: limit + 1,
@@ -658,7 +658,7 @@ const variablesRouter = router({
         (tx) =>
           tx.variable.update({
             where: { id: input.id },
-            data: { state: "arquivado", archivedAt: new Date() },
+            data: { state: "archived", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -673,7 +673,7 @@ const variablesRouter = router({
         (tx) =>
           tx.variable.update({
             where: { id: input.id },
-            data: { state: "ativo", disabledAt: null },
+            data: { state: "active", disabledAt: null },
           }),
         ctx.db,
       );
@@ -687,7 +687,7 @@ const variablesRouter = router({
         (tx) =>
           tx.variable.update({
             where: { id: input.id },
-            data: { state: "desabilitado", disabledAt: new Date() },
+            data: { state: "disabled", disabledAt: new Date() },
           }),
         ctx.db,
       );

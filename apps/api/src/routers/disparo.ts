@@ -39,7 +39,7 @@ const cursorInput = z.object({
 });
 
 const mediaInput = z.object({
-  type: z.enum(["imagem", "video", "documento"]),
+  type: z.enum(["imagem", "video", "document"]),
   ref: z.string().min(1),
   mimetype: z.string().optional(),
   caption: z.string().optional(),
@@ -61,12 +61,12 @@ const createBlastInput = z
 
 /** PedidoEstado → status por-grupo do contrato (03-api §2). */
 function statusPerGroup(
-  state: "pendente" | "cancelado" | "entregue" | "nao_entregue",
-): "entregue" | "nao_entregue" | "aguardando_cobertura" {
-  if (state === "entregue") return "entregue";
-  if (state === "nao_entregue" || state === "cancelado") return "nao_entregue";
+  state: "pending" | "cancelled" | "delivered" | "not_delivered",
+): "delivered" | "not_delivered" | "awaiting_coverage" {
+  if (state === "delivered") return "delivered";
+  if (state === "not_delivered" || state === "cancelled") return "not_delivered";
   // pendente → grupo ainda em espera = não-entregável-ainda (disparo-rapido.md).
-  return "aguardando_cobertura";
+  return "awaiting_coverage";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -172,7 +172,7 @@ export const blastRouter = router({
         ...(p.terminalReason ? { reason: p.terminalReason } : {}),
       }));
       const m = byGroup.length;
-      const n = jobs.filter((p) => p.state !== "pendente").length;
+      const n = jobs.filter((p) => p.state !== "pending").length;
 
       return {
         blastId: d.blastId,

@@ -75,8 +75,8 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
         ipHash: hashPseudonym(salHash, req.ip),
       });
 
-      if (r.type === "nao_encontrado") {
-        return reply.code(404).send({ error: "nao_encontrado" });
+      if (r.type === "not_found") {
+        return reply.code(404).send({ error: "not_found" });
       }
       // 302 = found/redirect temporário (link de tracking não deve ser cacheado).
       return reply.header("cache-control", "no-store").redirect(r.location, 302);
@@ -97,18 +97,18 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
 
     const link = await resolverContaDoLink(convite_link);
     if (!link) {
-      return reply.code(404).send({ error: "nao_encontrado" });
+      return reply.code(404).send({ error: "not_found" });
     }
 
     const r = await router.route(link.accountId, convite_link, source ?? null);
 
     switch (r.type) {
-      case "roteado":
+      case "routed":
         return reply.header("cache-control", "no-store").redirect(r.url, 302);
-      case "sem_grupo":
+      case "no_group":
         return reply.header("cache-control", "no-store").redirect(waitPage, 302);
-      case "link_invalido":
-        return reply.code(404).send({ error: "nao_encontrado" });
+      case "link_invalid":
+        return reply.code(404).send({ error: "not_found" });
     }
   };
 

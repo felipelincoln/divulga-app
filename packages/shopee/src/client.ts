@@ -34,7 +34,7 @@ export interface ShopeeConversion {
 }
 
 /** Modo da puxada de relatório: ao-vivo (projeção) ou validado (confirmado). */
-export type CommissionReportMode = "ao_vivo" | "validado";
+export type CommissionReportMode = "live" | "validado";
 
 /**
  * Cliente da CHAVE CENTRAL — só-leitura. Resolve/valida produto e busca a

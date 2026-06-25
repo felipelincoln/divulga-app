@@ -127,7 +127,7 @@ describe("registrarCliqueProduto", () => {
 
     const r = await registerProductClick(deps, { slug: "naoExiste9" });
 
-    expect(r).toEqual({ type: "nao_encontrado" });
+    expect(r).toEqual({ type: "not_found" });
     expect(clicks.eventos).toHaveLength(0);
   });
 
@@ -240,7 +240,7 @@ describe("registrarCliqueConvite", () => {
 
     const r = await registerInviteClick(deps, { inviteLinkId: "sumiu" });
 
-    expect(r).toEqual({ type: "nao_encontrado" });
+    expect(r).toEqual({ type: "not_found" });
     expect(invites.eventos).toHaveLength(0);
   });
 

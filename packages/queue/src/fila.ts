@@ -121,7 +121,7 @@ class QueueImpl implements Queue {
               jobId: envelope.job_id,
               accountId: envelope.account_id,
               groupId: envelope.group_id,
-              source: envelope.source.type as Prisma.PedidoCreateManyInput["origem"],
+              source: envelope.source.type as Prisma.JobCreateManyInput["source"],
               batchId: envelope.batch_id,
               rateKey: envelope.rate_key,
               post: envelope.post as Prisma.InputJsonValue,
@@ -129,7 +129,7 @@ class QueueImpl implements Queue {
               blastPolicy: envelope.blast_policy
                 ? (envelope.blast_policy as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
-              state: "pendente",
+              state: "pending",
               subState: sub_state,
               availableAt: available_at,
               depositedAt: now,
@@ -139,9 +139,9 @@ class QueueImpl implements Queue {
         });
 
         if (ins.count === 0) {
-          return { result: "duplicado", job_id: envelope.job_id };
+          return { result: "duplicate", job_id: envelope.job_id };
         }
-        return { result: "depositado", job_id: envelope.job_id };
+        return { result: "deposited", job_id: envelope.job_id };
       },
       this.db,
     );
@@ -161,7 +161,7 @@ class QueueImpl implements Queue {
       account_id,
       async (tx) => {
         // Universo-alvo (p/ separar cancelados de ignorados).
-        const where: Prisma.PedidoWhereInput =
+        const where: Prisma.JobWhereInput =
           target.type === "id_pedido"
             ? { jobId: target.job_id }
             : { batchId: target.batch_id };
@@ -184,7 +184,7 @@ class QueueImpl implements Queue {
         for (const p of targets) {
           // Só cancela o que está VISÍVEL (pendente, fora de lease). Já terminal
           // ou em_lease → a decisão fica com o consumidor (ack/nack).
-          if (p.state !== "pendente" || p.subState === "em_lease") {
+          if (p.state !== "pending" || p.subState === "on_lease") {
             ignored.push(p.jobId as JobId);
             continue;
           }
@@ -192,11 +192,11 @@ class QueueImpl implements Queue {
           const upd = await tx.job.updateMany({
             where: {
               jobId: p.jobId,
-              state: "pendente",
-              NOT: { subState: "em_lease" },
+              state: "pending",
+              NOT: { subState: "on_lease" },
             },
             data: {
-              state: "nao_entregue",
+              state: "not_delivered",
               subState: null,
               terminalReason: "cancelado pelo producer",
               availableAt: null,
@@ -212,13 +212,13 @@ class QueueImpl implements Queue {
             data: {
               jobId: p.jobId,
               accountId: account_id,
-              finalState: "cancelado",
+              finalState: "cancelled",
               terminalizedAt: now,
             },
           });
           cancelled.push(p.jobId as JobId);
           feedback.push(
-            buildFeedback(p, account_id, "nao_entregue", "cancelado", now),
+            buildFeedback(p, account_id, "not_delivered", "cancelled", now),
           );
         }
 
@@ -331,9 +331,9 @@ class QueueImpl implements Queue {
     await this.terminalize(
       account_id,
       ack.job_id,
-      "entregue",
-      "entregue",
-      "ack_consumidor",
+      "delivered",
+      "delivered",
+      "consumer_ack",
       undefined,
     );
   }
@@ -342,9 +342,9 @@ class QueueImpl implements Queue {
     await this.terminalize(
       account_id,
       nack.job_id,
-      "nao_entregue",
-      "nao_entregue",
-      "nack_consumidor",
+      "not_delivered",
+      "not_delivered",
+      "consumer_nack",
       nack.reason,
     );
   }
@@ -352,9 +352,9 @@ class QueueImpl implements Queue {
   private async terminalize(
     account_id: AccountId,
     job_id: JobId,
-    jobState: "entregue" | "nao_entregue",
-    tombstoneFinalState: "entregue" | "nao_entregue",
-    cause: "ack_consumidor" | "nack_consumidor",
+    jobState: "delivered" | "not_delivered",
+    tombstoneFinalState: "delivered" | "not_delivered",
+    cause: "consumer_ack" | "consumer_nack",
     reason: string | undefined,
   ): Promise<void> {
     const now = this.now();
@@ -368,11 +368,11 @@ class QueueImpl implements Queue {
         });
         if (!p) return null;
         // Idempotência: se já terminal, não re-emite (ack/nack at-least-once).
-        if (p.state !== "pendente") return null;
+        if (p.state !== "pending") return null;
 
         // CAS: só fecha se ainda pendente (em_lease vira terminal aqui).
         const upd = await tx.job.updateMany({
-          where: { jobId: job_id, state: "pendente" },
+          where: { jobId: job_id, state: "pending" },
           data: {
             state: jobState,
             subState: null,
@@ -623,16 +623,16 @@ export function intervalReleased(
 function initialGating(
   envelope: Job,
   now: Date,
-): { sub_state: "elegivel" | "aguardando_janela"; available_at: Date } {
+): { sub_state: "eligible" | "awaiting_window"; available_at: Date } {
   const policy = envelope.blast_policy;
   if (!policy) {
-    return { sub_state: "elegivel", available_at: now };
+    return { sub_state: "eligible", available_at: now };
   }
   const next = nextOpening(policy, now);
   if (next <= now) {
-    return { sub_state: "elegivel", available_at: now };
+    return { sub_state: "eligible", available_at: now };
   }
-  return { sub_state: "aguardando_janela", available_at: next };
+  return { sub_state: "awaiting_window", available_at: next };
 }
 
 /**
@@ -754,9 +754,9 @@ function rowToReservation(
 
 function rowToJob(row: JobRow): Job {
   const source =
-    row.source === "campanha"
-      ? { type: "campanha" as const, campaign_id: row.batch_id as never }
-      : { type: "disparo_rapido" as const, blast_id: row.batch_id as never };
+    row.source === "campaign"
+      ? { type: "campaign" as const, campaign_id: row.batch_id as never }
+      : { type: "quick_blast" as const, blast_id: row.batch_id as never };
   return {
     job_id: row.job_id as JobId,
     account_id: row.account_id as AccountId,
@@ -766,22 +766,22 @@ function rowToJob(row: JobRow): Job {
     rate_key: row.rate_key as never,
     post: row.post as Job["post"],
     template_version: row.template_version ?? undefined,
-    blast_policy: (row.blast_policy as Job["politica_disparo"]) ?? undefined,
+    blast_policy: (row.blast_policy as Job["blast_policy"]) ?? undefined,
   };
 }
 
 function buildFeedback(
   p: { jobId: string; batchId: string; source: string },
   account_id: AccountId,
-  state: "entregue" | "nao_entregue",
-  cause: "ack_consumidor" | "nack_consumidor" | "cancelado" | "despacho_incerto",
+  state: "delivered" | "not_delivered",
+  cause: "consumer_ack" | "consumer_nack" | "cancelled" | "dispatch_uncertain",
   now: Date,
   reason?: string,
 ): TerminalFeedback {
   const source =
-    p.source === "campanha"
-      ? { type: "campanha" as const, campaign_id: p.batchId as never }
-      : { type: "disparo_rapido" as const, blast_id: p.batchId as never };
+    p.source === "campaign"
+      ? { type: "campaign" as const, campaign_id: p.batchId as never }
+      : { type: "quick_blast" as const, blast_id: p.batchId as never };
   return {
     job_id: p.jobId as JobId,
     account_id,

@@ -42,7 +42,7 @@ describe("De/Por com cupom e tachado", () => {
     const { post, templateVersion } = buildPost(
       entrada({
         coupon: {
-          type: "fixo_reais",
+          type: "fixed_reais",
           value: 33,
           discountCap: null,
           code: "ACHADINHO",
@@ -73,7 +73,7 @@ describe("De/Por com cupom e tachado", () => {
     const { post } = buildPost(
       entrada({
         coupon: {
-          type: "fixo_reais",
+          type: "fixed_reais",
           value: 10,
           discountCap: null,
           code: "VELHO",
@@ -111,7 +111,7 @@ describe("prévia do card conforme controles", () => {
 
   it("paisagem: imagem vira quadro 1200×630 com cor de fundo", () => {
     const { post } = buildPost(
-      entrada({ preview: { ...PREVIEW_DEFAULT, image: "paisagem", backgroundColor: "#000000" } }),
+      entrada({ preview: { ...PREVIEW_DEFAULT, image: "landscape", backgroundColor: "#000000" } }),
     );
     expect(post.preview?.image).toContain("paisagem-1200x630");
     expect(post.preview?.image).toContain("bg=#000000");
@@ -121,7 +121,7 @@ describe("prévia do card conforme controles", () => {
     const { post } = buildPost(
       entrada({
         coupon: {
-          type: "fixo_reais",
+          type: "fixed_reais",
           value: 33,
           discountCap: null,
           code: "C",
@@ -144,8 +144,8 @@ describe("prévia do card conforme controles", () => {
 
 describe("modo mídia", () => {
   it("modo midia: tipo=midia, imagem real como mídia com caption", () => {
-    const { post } = buildPost(entrada({ mode: "midia" }));
-    expect(post.type).toBe("midia");
+    const { post } = buildPost(entrada({ mode: "media" }));
+    expect(post.type).toBe("media");
     expect(post.media?.ref).toBe("img://fone");
     expect(post.media?.type).toBe("imagem");
     expect(post.preview).toBeUndefined();

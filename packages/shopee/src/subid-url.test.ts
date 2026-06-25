@@ -12,7 +12,7 @@ describe("assertSubIdValido", () => {
     expect(SUBID_RE.test("A".repeat(50))).toBe(true);
   });
   it("rejeita hífen e underscore (Shopee erro 11001)", () => {
-    expect(() => assertSubIdValid("a-b", "campanha")).toThrow(ShopeeError);
+    expect(() => assertSubIdValid("a-b", "campaign")).toThrow(ShopeeError);
     expect(() => assertSubIdValid("a_b", "grupo")).toThrow(ShopeeError);
   });
   it("rejeita > 50 chars e vazio", () => {

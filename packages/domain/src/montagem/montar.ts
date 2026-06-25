@@ -30,12 +30,12 @@ import {
 // Tags do sistema (montagem-do-post.md §Template). $variáveis do usuário entram
 // por cima destas no ambiente (mas não podem mascarar uma tag do sistema).
 const SYSTEM_TAGS = new Set([
-  "nome_produto",
+  "product_name",
   "preco",
-  "preco_com_cupom",
+  "price_with_coupon",
   "cupom",
-  "link_cupom",
-  "link_produto",
+  "coupon_link",
+  "product_link",
 ]);
 
 /**
@@ -58,7 +58,7 @@ function buildPreview(
   cfg: PreviewConfig,
   product: CanonicalProduct,
   displayedPrice: string | undefined,
-): Post["previa"] | undefined {
+): Post["preview"] | undefined {
   // Sem imagem do produto → SEM card (texto + link cru; o WhatsApp desdobra o
   // link sozinho). O card só existe com uma imagem que o ancore.
   if (!product.safeImage) return undefined;
@@ -72,7 +72,7 @@ function buildPreview(
   // A montagem só REFERENCIA a composição (ref opaca); a renderização real do
   // quadro/cor de fundo é da camada de imagem (não re-comprime aqui).
   preview.image =
-    cfg.image === "paisagem"
+    cfg.image === "landscape"
       ? `${product.safeImage}#paisagem-1200x630;bg=${cfg.backgroundColor}`
       : product.safeImage;
 
@@ -126,21 +126,21 @@ export function buildPost(
   const displayedPrice = appliedCoupon.applicable ? priceWithCouponFmt : priceFmt || undefined;
 
   let post: Post;
-  if (mode === "midia") {
+  if (mode === "media") {
     post = {
-      type: "midia",
+      type: "media",
       text,
       ...(product.safeImage
         ? { media: { type: "imagem" as const, ref: product.safeImage, caption: text } }
         : {}),
     };
   } else {
-    const preview = buildPreview(preview, product, displayedPrice);
+    const previewContent = buildPreview(preview, product, displayedPrice);
     post = {
       type: "card",
       text,
       // sem imagem → sem card: `previa` ausente, o WhatsApp desdobra o link cru.
-      ...(preview ? { preview } : {}),
+      ...(previewContent ? { preview: previewContent } : {}),
     };
   }
 

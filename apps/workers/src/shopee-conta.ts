@@ -19,7 +19,7 @@ import { createShopeeFromEnv } from "@divulga/shopee";
 import type { AccountKeys, ShopeeClient } from "@divulga/shopee";
 
 /** Estado de vida da chave Shopee da conta (espelha ChaveShopeeEstado). */
-export type AccountKeyState = "ativa" | "invalida" | "revogada" | "sem_acesso";
+export type AccountKeyState = "active" | "invalid" | "revoked" | "no_access";
 
 export interface DecryptedAccountKeys {
   readonly keys: AccountKeys;

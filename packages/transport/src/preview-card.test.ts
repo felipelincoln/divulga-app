@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildCardContent, firstLink } from "./baileys.js";
 import type { SendContent } from "@divulga/contracts";
 
-function card(text: string, preview?: SendContent["previa"]): SendContent {
+function card(text: string, preview?: SendContent["preview"]): SendContent {
   return { type: "card", text, ...(preview ? { preview } : {}) };
 }
 

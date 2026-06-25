@@ -66,7 +66,7 @@ export function applyCoupon(
 
   // Cálculo do desconto.
   let discount: number;
-  if (coupon.type === "fixo_reais") {
+  if (coupon.type === "fixed_reais") {
     discount = coupon.value;
   } else {
     // percentual — teto OBRIGATÓRIO.

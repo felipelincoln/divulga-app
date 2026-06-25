@@ -8,7 +8,7 @@ import type { ProcessLinkResult } from "./tipos.js";
 
 function res(p: Partial<ProcessLinkResult>): ProcessLinkResult {
   return {
-    outcome: "resolvido",
+    outcome: "resolved",
     expectedGroups: 0,
     firedGroups: 0,
     groupsInCooldown: 0,
@@ -20,36 +20,36 @@ function res(p: Partial<ProcessLinkResult>): ProcessLinkResult {
 describe("transicaoFanout (reação)", () => {
   it("todos os grupos disparados → ✅ concluido/check", () => {
     const t = fanoutTransition(res({ expectedGroups: 3, firedGroups: 3 }));
-    expect(t).toMatchObject({ status: "concluido", reaction: "check" });
+    expect(t).toMatchObject({ status: "completed", reaction: "check" });
   });
 
   it("parte disparou → ⚠️ parcial/warn", () => {
     const t = fanoutTransition(
       res({ expectedGroups: 3, firedGroups: 1, groupsInCooldown: 2 }),
     );
-    expect(t).toMatchObject({ status: "parcial", reaction: "warn" });
+    expect(t).toMatchObject({ status: "partial", reaction: "warn" });
   });
 
   it("link inválido → ❌ nao_disparou/x", () => {
-    const t = fanoutTransition(res({ outcome: "link_invalido" }));
-    expect(t).toMatchObject({ status: "nao_disparou", reaction: "x" });
+    const t = fanoutTransition(res({ outcome: "link_invalid" }));
+    expect(t).toMatchObject({ status: "not_blasted", reaction: "x" });
   });
 
   it("0 grupos esperados (sem cobertura) → ❌", () => {
-    const t = fanoutTransition(res({ outcome: "resolvido", expectedGroups: 0 }));
-    expect(t).toMatchObject({ status: "nao_disparou", reaction: "x" });
+    const t = fanoutTransition(res({ outcome: "resolved", expectedGroups: 0 }));
+    expect(t).toMatchObject({ status: "not_blasted", reaction: "x" });
   });
 
   it("todos em cooldown → ⚠️ parcial/warn", () => {
     const t = fanoutTransition(
       res({ expectedGroups: 2, firedGroups: 0, groupsInCooldown: 2 }),
     );
-    expect(t).toMatchObject({ status: "parcial", reaction: "warn" });
+    expect(t).toMatchObject({ status: "partial", reaction: "warn" });
   });
 
   it("erro transitório → mantém ⌛ ampulheta", () => {
-    const t = fanoutTransition(res({ outcome: "erro_transitorio" }));
-    expect(t).toMatchObject({ status: "recebido", reaction: "ampulheta" });
+    const t = fanoutTransition(res({ outcome: "transient_error" }));
+    expect(t).toMatchObject({ status: "received", reaction: "hourglass" });
   });
 });
 

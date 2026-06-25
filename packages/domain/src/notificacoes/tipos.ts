@@ -26,10 +26,10 @@ import type { NotificationType, NotificationSeverity } from "@divulga/db";
 export type EntityType =
   | "chip"
   | "grupo"
-  | "campanha"
+  | "campaign"
   | "disparo"
-  | "credencial"
-  | "link_convite"
+  | "credential"
+  | "invite_link"
   | "lote"
   | "template"
   | "conta";
@@ -56,7 +56,7 @@ export const CATALOG = {
   // Pedido espera sem cobertura: o grupo não tem chip que possa enviar.
   // Coalescência longa (1 aviso por hora) — não floda a cada tentativa da fila.
   group_discovered: {
-    severity: "aviso",
+    severity: "warning",
     entity: "grupo",
     windowMs: 1 * HORA,
     title: "Grupo sem cobertura",
@@ -66,7 +66,7 @@ export const CATALOG = {
   // Chip caiu (loggedOut/forbidden/device_removed) — alarme que pode repicar.
   // Janela curta: piscadas viram "1 (×N)". Auto-resolvido por reconexão (resolver()).
   chip_dropped: {
-    severity: "erro",
+    severity: "error",
     entity: "chip",
     windowMs: 5 * MIN,
     title: "Chip desconectado",
@@ -75,7 +75,7 @@ export const CATALOG = {
 
   // Chip deslogado/banido (terminal) — pede QR novo.
   chip_logged_out: {
-    severity: "erro",
+    severity: "error",
     entity: "chip",
     windowMs: 5 * MIN,
     title: "Chip deslogado",
@@ -84,7 +84,7 @@ export const CATALOG = {
 
   // Teto de reconexões consecutivas estourou — chip estacionado.
   chip_parked: {
-    severity: "erro",
+    severity: "error",
     entity: "chip",
     windowMs: 15 * MIN,
     title: "Chip estacionado",
@@ -93,8 +93,8 @@ export const CATALOG = {
 
   // Chave de conta ATIVA virou inválida em operação → campanha pausada.
   shopee_keys_failed: {
-    severity: "erro",
-    entity: "credencial",
+    severity: "error",
+    entity: "credential",
     windowMs: 15 * MIN,
     title: "Chaves Shopee falharam",
     body: "As chaves da conta ficaram inválidas. Reconecte para retomar a campanha.",
@@ -103,7 +103,7 @@ export const CATALOG = {
   // Número caiu após chamar send; reaper fechou "entregue" conservador.
   // Informativo (anti-duplicata já aplicado). Não auto-resolve.
   dispatch_uncertain: {
-    severity: "aviso",
+    severity: "warning",
     entity: "grupo",
     windowMs: 30 * MIN,
     title: "Despacho incerto",
@@ -112,7 +112,7 @@ export const CATALOG = {
 
   // Reverter com itens fora-da-janela / não-acionáveis (relatório parcial).
   revert_partial: {
-    severity: "aviso",
+    severity: "warning",
     entity: "lote",
     windowMs: 1 * HORA,
     title: "Reversão parcial",
@@ -121,8 +121,8 @@ export const CATALOG = {
 
   // Falha-transitória Shopee esgotou o teto → resolução indisponível.
   resolution_unavailable: {
-    severity: "aviso",
-    entity: "campanha",
+    severity: "warning",
+    entity: "campaign",
     windowMs: 30 * MIN,
     title: "Resolução indisponível",
     body: "Não foi possível resolver o link Shopee. Reenfileire manualmente.",
@@ -130,7 +130,7 @@ export const CATALOG = {
 
   // Token-bucket/circuit-breaker da chave central perto/aberto (global).
   quota_near: {
-    severity: "aviso",
+    severity: "warning",
     entity: "conta",
     windowMs: 30 * MIN,
     title: "Quota da chave central próxima",
@@ -140,7 +140,7 @@ export const CATALOG = {
   // Membership apodreceu: o grupo perdeu o último chip com permissão de envio.
   // Auto-resolvido quando um chip volta a cobrir o grupo (resolver()).
   group_without_admin_chip: {
-    severity: "aviso",
+    severity: "warning",
     entity: "grupo",
     windowMs: 1 * HORA,
     title: "Grupo sem chip habilitado",
@@ -149,7 +149,7 @@ export const CATALOG = {
 
   // Template em uso foi removido — campanha/disparo que o referenciava precisa de outro.
   template_removed: {
-    severity: "aviso",
+    severity: "warning",
     entity: "template",
     windowMs: 1 * HORA,
     title: "Template removido",

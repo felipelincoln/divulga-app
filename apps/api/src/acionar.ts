@@ -139,16 +139,16 @@ export interface ForceLinkInput {
 
 export interface ForceItem {
   groupId: string;
-  result: "forcado" | "bloqueado";
+  result: "forced" | "blocked";
   jobId?: string;
   alreadyExisted?: boolean;
-  reason?: "original_em_voo";
+  reason?: "original_in_flight";
 }
 
 export type ForceLinkResult =
-  | { outcome: "link_invalido" | "erro_transitorio" }
+  | { outcome: "link_invalid" | "transient_error" }
   | {
-      outcome: "resolvido";
+      outcome: "resolved";
       canonicalProductId: string;
       forced: number;
       blocked: number;
@@ -176,7 +176,7 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
     { accountId: e.accountId as AccountId, campaign, rawLink: e.rawLink },
     e.groupIds,
   );
-  if (prep.outcome !== "resolvido") return { outcome: prep.outcome };
+  if (prep.outcome !== "resolved") return { outcome: prep.outcome };
 
   const blastPolicy = campaign.policy
     ? {
@@ -211,16 +211,16 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
         cooldownDurationMs: campaign.cooldownDurationMs,
       },
     );
-    if (r.result === "forcado") {
+    if (r.result === "forced") {
       forced++;
-      items.push({ groupId: p.groupId, result: "forcado", jobId: r.jobId, alreadyExisted: r.alreadyExisted });
+      items.push({ groupId: p.groupId, result: "forced", jobId: r.jobId, alreadyExisted: r.alreadyExisted });
     } else {
       blocked++;
-      items.push({ groupId: p.groupId, result: "bloqueado", reason: r.reason });
+      items.push({ groupId: p.groupId, result: "blocked", reason: r.reason });
     }
   }
 
-  return { outcome: "resolvido", canonicalProductId: prep.canonicalProductId, forced, blocked, items };
+  return { outcome: "resolved", canonicalProductId: prep.canonicalProductId, forced, blocked, items };
 }
 
 // ── CONTROLES §2 — REVERTER (hooks vivos via runtime da orquestração) ────────
@@ -244,7 +244,7 @@ export function revertDeps(ctx: Context): RevertDeps {
       ? rt.queue
       : {
           // SPLIT: sem fila viva neste processo → nada a cancelar (// WIRE-PROD).
-          async cancel(_contaId: string, _alvo: Cancellation) {
+          async cancel(_accountId: string, _target: Cancellation) {
             return { cancelled: [], ignored: [] };
           },
         },

@@ -64,7 +64,7 @@ async function countClicks(
       const clicks = await tx.clickEvent.findMany({
         where: {
           accountId,
-          type: "produto",
+          type: "product",
           ts: { gte: args.since, lt: args.until },
           ...(filter?.batchId ? { batchId: filter.batchId } : {}),
           ...(filter?.groupId ? { groupId: filter.groupId } : {}),
@@ -81,7 +81,7 @@ async function countClicks(
           ...(filter?.groupId ? { groupId: filter.groupId } : {}),
         },
         select: { batchId: true, groupId: true },
-        distinct: ["batchId", "grupoId"],
+        distinct: ["batchId", "groupId"],
       });
       const withSend = new Set(jobs.map((p) => `${p.batchId}::${p.groupId}`));
 
@@ -126,13 +126,13 @@ export async function overview(accountId: string, args: Args): Promise<Overview>
       // Comissão DEFASADA: estimada = soma ao-vivo de não-canceladas; confirmada
       // = soma validada. cancelada NÃO soma (estorno).
       const comAgg = await tx.commission.aggregate({
-        where: { accountId, state: { not: "cancelada" }, windowAt: { gte: args.since, lte: args.until } },
+        where: { accountId, state: { not: "cancelled" }, windowAt: { gte: args.since, lte: args.until } },
         _sum: { liveRevenue: true, validatedRevenue: true },
       });
 
       // Entregas = pedidos terminados em `entregue` (producer conhece batch×grupo).
       const deliveries = await tx.job.count({
-        where: { accountId, state: "entregue", depositedAt: { gte: args.since, lt: args.until } },
+        where: { accountId, state: "delivered", depositedAt: { gte: args.since, lt: args.until } },
       });
 
       // Leitores distintos PISO: pseudônimos distintos (cota inferior, nunca taxa).
@@ -144,19 +144,19 @@ export async function overview(accountId: string, args: Args): Promise<Overview>
 
       return {
         window: j,
-        clicks: { value: cli.attributed, source_reliability: "firme", window: j },
+        clicks: { value: cli.attributed, source_reliability: "firm", window: j },
         estimated_commission: {
           value: Number(comAgg._sum.liveRevenue ?? 0),
-          source_reliability: "defasada",
+          source_reliability: "lagged",
           window: j,
         },
         confirmed_commission: {
           value: Number(comAgg._sum.validatedRevenue ?? 0),
-          source_reliability: "defasada",
+          source_reliability: "lagged",
           window: j,
         },
-        deliveries: { value: deliveries, source_reliability: "firme", window: j },
-        distinct_readers: { value: lids.length, source_reliability: "piso", window: j },
+        deliveries: { value: deliveries, source_reliability: "firm", window: j },
+        distinct_readers: { value: lids.length, source_reliability: "floor", window: j },
         unattributed: cli.unattributed,
       } satisfies Overview;
     },
@@ -186,14 +186,14 @@ export async function byCampaign(accountId: string, args: Args): Promise<ReportB
       // entregas por campanha (batch_id) = pedidos entregues.
       const entregasRows = await tx.job.groupBy({
         by: ["batchId"],
-        where: { accountId, state: "entregue", depositedAt: { gte: args.since, lt: args.until } },
+        where: { accountId, state: "delivered", depositedAt: { gte: args.since, lt: args.until } },
         _count: { _all: true },
       });
       const deliveriesByCampaign = new Map(entregasRows.map((r) => [r.batchId, r._count._all]));
 
       // comissão por campanha (estado≠cancelada).
       const commissions = await tx.commission.findMany({
-        where: { accountId, state: { not: "cancelada" }, windowAt: { gte: args.since, lte: args.until } },
+        where: { accountId, state: { not: "cancelled" }, windowAt: { gte: args.since, lte: args.until } },
         select: { campaignId: true, liveRevenue: true, validatedRevenue: true },
       });
       const commByCampaign = new Map<
@@ -230,8 +230,8 @@ export async function byCampaign(accountId: string, args: Args): Promise<ReportB
       return {
         window: j,
         rows,
-        clicks_source: "firme",
-        commission_source: "defasada",
+        clicks_source: "firm",
+        commission_source: "lagged",
         unattributed: cli.unattributed,
       } satisfies ReportByCampaign;
     },
@@ -262,11 +262,11 @@ export async function byGroup(
       }
 
       const entregasRows = await tx.job.groupBy({
-        by: ["grupoId"],
+        by: ["groupId"],
         where: {
           accountId,
           batchId: campaignId,
-          state: "entregue",
+          state: "delivered",
           depositedAt: { gte: args.since, lt: args.until },
         },
         _count: { _all: true },
@@ -277,7 +277,7 @@ export async function byGroup(
         where: {
           accountId,
           campaignId,
-          state: { not: "cancelada" },
+          state: { not: "cancelled" },
           windowAt: { gte: args.since, lte: args.until },
         },
         select: { groupId: true, liveRevenue: true, validatedRevenue: true },
@@ -322,8 +322,8 @@ export async function byGroup(
         window: j,
         campaign_id: campaignId,
         rows,
-        clicks_source: "firme",
-        commission_source: "defasada",
+        clicks_source: "firm",
+        commission_source: "lagged",
         unattributed: cli.unattributed,
       } satisfies ReportByGroup;
     },
@@ -356,7 +356,7 @@ export async function funnel(
         where: {
           accountId,
           batchId: campaignId,
-          state: "entregue",
+          state: "delivered",
           depositedAt: { gte: args.since, lt: args.until },
         },
       });
@@ -365,7 +365,7 @@ export async function funnel(
         where: {
           accountId,
           campaignId,
-          state: { not: "cancelada" },
+          state: { not: "cancelled" },
           windowAt: { gte: args.since, lte: args.until },
         },
         _sum: { liveRevenue: true, validatedRevenue: true },
@@ -375,7 +375,7 @@ export async function funnel(
       // Conta SEM chaves ativas → sem afiliado → funil para no clique. Chaves
       // "ativa" = único estado que gera afiliado/comissão.
       const activeKey = await tx.accountShopeeKey.count({
-        where: { accountId, state: "ativa" },
+        where: { accountId, state: "active" },
       });
 
       return {
@@ -426,7 +426,7 @@ export async function readers(
           return {
             window: j,
             campaign_id: args.campaignId,
-            distinct_readers: { value: 0, source_reliability: "piso", window: j },
+            distinct_readers: { value: 0, source_reliability: "floor", window: j },
             ranking: [],
             low_coverage: 0,
           } satisfies ReadersReport;
@@ -446,7 +446,7 @@ export async function readers(
       let lowCoverage = 0;
       for (const r of receipts) {
         byLid.set(r.userHash, (byLid.get(r.userHash) ?? 0) + 1);
-        if (r.coverage === "baixa") lowCoverage++;
+        if (r.coverage === "low") lowCoverage++;
       }
 
       const ranking: ReaderRow[] = [...byLid.entries()]
@@ -456,7 +456,7 @@ export async function readers(
       return {
         window: j,
         campaign_id: args.campaignId,
-        distinct_readers: { value: byLid.size, source_reliability: "piso", window: j },
+        distinct_readers: { value: byLid.size, source_reliability: "floor", window: j },
         ranking,
         low_coverage: lowCoverage,
       } satisfies ReadersReport;
@@ -522,7 +522,7 @@ export async function acquisition(accountId: string, args: Args): Promise<Captur
       return {
         window: j,
         rows,
-        source_reliability: "firme",
+        source_reliability: "firm",
         clicks_no_eligible_group_total: noneTotal,
       } satisfies CaptureReport;
     },

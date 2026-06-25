@@ -11,7 +11,7 @@
 import type { NotificationSeverity, NotificationType } from "@divulga/db";
 
 /** Por que a notificação está sendo anunciada. */
-export type NotificationEventKind = "criada" | "coalescida" | "resolvida" | "lida";
+export type NotificationEventKind = "created" | "coalesced" | "resolved" | "lida";
 
 export interface NotificationEvent {
   kind: NotificationEventKind;

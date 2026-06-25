@@ -15,7 +15,7 @@ const PRODUTO: CanonicalProduct = {
 };
 
 const baseCupom: Coupon = {
-  type: "percentual",
+  type: "percentage",
   value: 30,
   discountCap: 50,
   code: "ACHADINHO",
@@ -57,7 +57,7 @@ describe("fixo em reais", () => {
   it("desconto fixo R$25 sobre R$100 = R$75", () => {
     const r = applyCoupon(PRODUTO, {
       ...baseCupom,
-      type: "fixo_reais",
+      type: "fixed_reais",
       value: 25,
       discountCap: null,
     });
@@ -68,7 +68,7 @@ describe("fixo em reais", () => {
   it("fixo ≥ preço → não entra (sem De/Por sem economia)", () => {
     const r = applyCoupon(PRODUTO, {
       ...baseCupom,
-      type: "fixo_reais",
+      type: "fixed_reais",
       value: 100,
       discountCap: null,
     });
@@ -78,7 +78,7 @@ describe("fixo em reais", () => {
   it("nunca negativo: fixo > preço bloqueia em vez de virar negativo", () => {
     const r = applyCoupon(PRODUTO, {
       ...baseCupom,
-      type: "fixo_reais",
+      type: "fixed_reais",
       value: 999,
       discountCap: null,
     });

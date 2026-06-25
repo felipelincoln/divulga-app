@@ -37,8 +37,8 @@ export type Node =
 type Token =
   | { kind: "texto"; value: string }
   | { kind: "tag"; slug: string }
-  | { kind: "abre"; slug: string; negated: boolean }
-  | { kind: "fecha"; slug: string };
+  | { kind: "open"; slug: string; negated: boolean }
+  | { kind: "close"; slug: string };
 
 // Reconhece, na posição `i`, um marcador de bloco ou uma tag. Devolve o token e
 // o nº de chars consumidos, ou null se ali começa texto literal.
@@ -65,7 +65,7 @@ function lex(body: string): Token[] {
     const mFecha = RE_FECHA.exec(rest);
     if (mFecha) {
       flush();
-      tokens.push({ kind: "fecha", slug: mFecha[1]! });
+      tokens.push({ kind: "close", slug: mFecha[1]! });
       i += mFecha[0].length;
       continue;
     }
@@ -73,7 +73,7 @@ function lex(body: string): Token[] {
     const mAbre = RE_ABRE.exec(rest);
     if (mAbre) {
       flush();
-      tokens.push({ kind: "abre", slug: mAbre[2]!, negated: mAbre[1] === "^" });
+      tokens.push({ kind: "open", slug: mAbre[2]!, negated: mAbre[1] === "^" });
       i += mAbre[0].length;
       continue;
     }
@@ -114,10 +114,10 @@ function buildTree(tokens: readonly Token[]): Node[] {
       case "tag":
         top().push({ type: "tag", slug: tok.slug });
         break;
-      case "abre":
+      case "open":
         stack.push({ slug: tok.slug, negated: tok.negated, children: [] });
         break;
-      case "fecha": {
+      case "close": {
         const frame = stack.pop();
         if (!frame) {
           throw new MalformedTemplateError(`fecho órfão {{/${tok.slug}}}`);

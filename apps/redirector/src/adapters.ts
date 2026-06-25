@@ -41,7 +41,7 @@ export function cliqueAdapter(db: PrismaClient = prisma): ClickPort {
               batchId: ev.batchId,
               groupId: ev.groupId,
               ts: ev.ts,
-              type: "produto",
+              type: "product",
             },
           }),
         db,
@@ -109,6 +109,6 @@ export async function resolverContaDoLink(
     where: { id: inviteLinkId },
     select: { accountId: true, state: true, sourceLabel: true },
   });
-  if (!link || link.state !== "ativo") return null;
+  if (!link || link.state !== "active") return null;
   return { accountId: link.accountId, sourceLabel: link.sourceLabel };
 }

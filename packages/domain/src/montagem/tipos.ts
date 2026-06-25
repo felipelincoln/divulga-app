@@ -35,7 +35,7 @@ export interface CanonicalProduct {
 // CUPOM (biblioteca manual; entra só se aplicável). Campos = data-model §6.
 // `validade` é o par início/fim (null = sem limite daquele lado).
 // ───────────────────────────────────────────────────────────────────────────
-export type CouponType = "fixo_reais" | "percentual";
+export type CouponType = "fixed_reais" | "percentage";
 
 export interface Coupon {
   readonly type: CouponType;
@@ -69,7 +69,7 @@ export interface VariableLib {
 // CONTROLES DE PRÉVIA do card (config da campanha). campanha.md / data-model §3.
 // Defaults: título on · descrição on · imagem original · fundo #ffffff.
 // ───────────────────────────────────────────────────────────────────────────
-export type PreviewImage = "original" | "paisagem";
+export type PreviewImage = "original" | "landscape";
 
 export interface PreviewConfig {
   /** card mostra o nome do produto. */
@@ -101,7 +101,7 @@ export interface TemplateRef {
   readonly version: number;
 }
 
-export type PostMode = "card" | "midia";
+export type PostMode = "card" | "media";
 
 export interface AssemblyInput {
   readonly jobId: string;

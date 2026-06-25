@@ -25,7 +25,7 @@
  *  - `defasada` → comissão Shopee (conversão/dinheiro, validação ~D+1).
  *  - `piso`     → recibo de leitura (parcial, cota inferior — nunca taxa/%).
  */
-export type SourceReliability = "firme" | "defasada" | "piso";
+export type SourceReliability = "firm" | "lagged" | "floor";
 
 /**
  * Janela explícita do relatório. A comissão Shopee fecha em janela ≤90 dias;

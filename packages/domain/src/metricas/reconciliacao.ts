@@ -196,7 +196,7 @@ export async function reconcileCommission(
             data: {
               liveRevenue: c.liveRevenue,
               validatedRevenue: c.validatedRevenue ?? null,
-              state: c.validatedRevenue != null ? "validada" : "ao_vivo",
+              state: c.validatedRevenue != null ? "validated" : "live",
               windowAt: rel.until,
               // campanhaId / grupoId NÃO entram aqui — atribuição imutável.
             },
@@ -210,7 +210,7 @@ export async function reconcileCommission(
               groupId,
               liveRevenue: c.liveRevenue,
               validatedRevenue: c.validatedRevenue ?? null,
-              state: c.validatedRevenue != null ? "validada" : "ao_vivo",
+              state: c.validatedRevenue != null ? "validated" : "live",
               windowAt: rel.until,
             },
           });
@@ -231,7 +231,7 @@ export async function reconcileCommission(
         where: {
           accountId,
           windowAt: { gte: rel.since, lte: rel.until },
-          state: { not: "cancelada" },
+          state: { not: "cancelled" },
         },
         select: { conversionId: true },
       });
@@ -241,7 +241,7 @@ export async function reconcileCommission(
       if (disappeared.length === 0) return 0;
       const r = await tx.commission.updateMany({
         where: { conversionId: { in: disappeared } },
-        data: { state: "cancelada" },
+        data: { state: "cancelled" },
       });
       return r.count;
     },
@@ -283,7 +283,7 @@ export async function registerOffPlatformCommission(
       const agg = await tx.commission.aggregate({
         where: {
           accountId,
-          state: "validada",
+          state: "validated",
           windowAt: { gte: window.since, lte: window.until },
         },
         _sum: { validatedRevenue: true },

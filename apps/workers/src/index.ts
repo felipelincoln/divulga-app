@@ -131,7 +131,7 @@ const LEASE_TTL_MS = 30_000;
 const LANE_LEASE_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
 
 // Mapa de reação (link-status) → emoji do wire. ⌛ na chegada; ✅/⚠️/❌ no fecho.
-const EMOJI: Record<"ampulheta" | FinalReaction, string> = {
+const EMOJI: Record<"hourglass" | FinalReaction, string> = {
   hourglass: "⌛", // ⌛
   check: "✅", // ✅
   warn: "⚠️", // ⚠️
@@ -148,7 +148,7 @@ export interface SsePublisher {
   /** Transição de sessão de um chip (/stream/chips/:id/session + /stream/chips). */
   session(
     chipId: string,
-    event: "qr" | "open" | "logged_out" | "estacionado",
+    event: "qr" | "open" | "logged_out" | "parked",
     data: unknown,
   ): void;
   /** Débito de saldo ao vivo (/stream/chips). */
@@ -157,7 +157,7 @@ export interface SsePublisher {
   blastTerminal(
     blastId: string,
     groupId: string,
-    status: "entregue" | "nao_entregue",
+    status: "delivered" | "not_delivered",
   ): void;
 }
 
@@ -470,7 +470,7 @@ async function reconcileMembershipDb(
             accountId,
             jid: g.jid,
             subject: g.subject,
-            membership: "ativo",
+            membership: "active",
             ...(g.members != null && g.members > 0
               ? { membersCount: g.members, membersCountReadAt: now }
               : {}),
@@ -478,10 +478,10 @@ async function reconcileMembershipDb(
         });
         // Reentrou no grupo (ou recém-descoberto) → promove a 'ativo'; NUNCA
         // rebaixa curado/cheio/inelegivel.
-        if (group.membership === "descoberto" || group.membership === "saiu") {
+        if (group.membership === "discovered" || group.membership === "left") {
           await tx.group.update({
             where: { id: group.id },
-            data: { membership: "ativo" },
+            data: { membership: "active" },
           });
         }
         await tx.chipGroup.upsert({
@@ -510,14 +510,14 @@ async function reconcileMembershipDb(
           if (!coldStart && joined.length > 0) {
             await tx.memberEvent.createMany({
               data: joined.map((h) => ({
-                accountId, groupId: group.id, userHash: h, action: "entrou" as const, ts: now,
+                accountId, groupId: group.id, userHash: h, action: "joined" as const, ts: now,
               })),
             });
           }
           if (!coldStart && left.length > 0) {
             await tx.memberEvent.createMany({
               data: left.map((h) => ({
-                accountId, groupId: group.id, userHash: h, action: "saiu" as const, ts: now,
+                accountId, groupId: group.id, userHash: h, action: "left" as const, ts: now,
               })),
             });
           }
@@ -548,7 +548,7 @@ async function reconcileMembershipDb(
           where: {
             chipId,
             participates: true,
-            group: { accountId, jid: { notIn: [...present] } },
+            grupo: { accountId, jid: { notIn: [...present] } },
           },
           select: { groupId: true },
         });
@@ -563,7 +563,7 @@ async function reconcileMembershipDb(
           if (stillCovered === 0) {
             await tx.group.update({
               where: { id: cg.groupId },
-              data: { membership: "saiu" },
+              data: { membership: "left" },
             });
           }
           reaped += 1;
@@ -759,7 +759,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       if (!group) return; // grupo ainda não descoberto
       const groupId = group.id;
       const hashes = e.participants.map((p) => hashPseudonym(salt, p));
-      const action = e.delta > 0 ? ("entrou" as const) : ("saiu" as const);
+      const action = e.delta > 0 ? ("joined" as const) : ("left" as const);
       const ts = new Date();
       await withAccount(
         accountId,
@@ -771,7 +771,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
           // payload: createMany skipDuplicates pode inserir menos; deleteMany pode
           // achar 0). É o delta verdadeiro do conjunto.
           let change: number;
-          if (action === "entrou") {
+          if (action === "joined") {
             const r = await tx.groupMember.createMany({
               data: hashes.map((h) => ({ accountId, groupId, userHash: h })),
               skipDuplicates: true,
@@ -804,7 +804,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       pub.session(chipId, "logged_out", {});
     },
     notify: (type) => {
-      if (type === "chip_estacionado") pub.session(chipId, "estacionado", {});
+      if (type === "chip_parked") pub.session(chipId, "parked", {});
     },
     wakeConsumption: () => {
       // onOpen → sessão aberta: o loop de consumo respeita sessaoAberta(). Publica
@@ -904,7 +904,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
           if (stillCovered === 0) {
             await tx.group.update({
               where: { id: groupId as string },
-              data: { membership: "saiu" },
+              data: { membership: "left" },
             });
           }
         },
@@ -1037,9 +1037,9 @@ export function startCommissionScheduler(opts: {
 }): { stop: () => void } {
   const tick = async (): Promise<void> => {
     const cc = await decryptedAccountKeys(opts.accountId);
-    if (!cc || cc.state !== "ativa") return; // sem chaves ativas → sem relatório.
+    if (!cc || cc.state !== "active") return; // sem chaves ativas → sem relatório.
 
-    const shopee = createShopeeFromEnv({ accountKeys: cc.keys, accountKeysState: "ativa" });
+    const shopee = createShopeeFromEnv({ accountKeys: cc.keys, accountKeysState: "active" });
     if (!shopee.account) return; // fachada só-central (defensivo).
 
     const until = new Date();
@@ -1055,7 +1055,7 @@ export function startCommissionScheduler(opts: {
     // NB: o validatedReport NÃO tem janela de tempo — ele VARRE TODO o conjunto
     // validado (desde/ate são ignorados nesse modo); a reconciliação é idempotente
     // por conversionId, então re-varrer é seguro.
-    for (const mode of ["ao_vivo", "validado"] as const) {
+    for (const mode of ["live", "validado"] as const) {
       const conversions = await shopee.account.pullCommissionReport({ since, until, mode });
 
       // Pré-resolve o mapa subId1→campanha p/ as conversions desta puxada (o
@@ -1125,7 +1125,7 @@ export function startShopeeHealthCheck(opts: {
     });
     for (const key of keys) {
       // Sonda só faz sentido p/ chaves que podem virar ativas (ativa/sem_acesso).
-      if (key.state === "revogada") continue;
+      if (key.state === "revoked") continue;
 
       let appSecret: string;
       try {
@@ -1167,8 +1167,8 @@ export function startShopeeHealthCheck(opts: {
       invalidateShopeeAccount(opts.accountId);
 
       // ativa → não-ativa EM OPERAÇÃO → pausa + notifica.
-      if (key.state === "ativa" && newState !== "ativa") {
-        await notif.emit({ type: "chaves_shopee_falharam", entityRef: opts.accountId });
+      if (key.state === "active" && newState !== "active") {
+        await notif.emit({ type: "shopee_keys_failed", entityRef: opts.accountId });
       }
     }
   };
@@ -1312,8 +1312,8 @@ export function startInviteCacheScheduler(opts: {
     const groups = await prisma.group.findMany({
       where: {
         accountId: opts.accountId,
-        state: "ativo",
-        membership: { notIn: ["saiu", "inelegivel"] },
+        state: "active",
+        membership: { notIn: ["left", "ineligible"] },
         inviteLinkGroups: { some: {} },
       },
       select: {
@@ -1349,7 +1349,7 @@ export function startInviteCacheScheduler(opts: {
               }),
             prisma,
           );
-          await notif.emit({ type: "grupo_sem_chip_admin", entityRef: g.id });
+          await notif.emit({ type: "group_without_admin_chip", entityRef: g.id });
           continue;
         }
 
@@ -1429,7 +1429,7 @@ export function startWarmupRamp(opts: {
     const windowHours = windowHoursOfAccount(window);
 
     const chips = await prisma.chip.findMany({
-      where: { accountId: opts.accountId, state: "ativo", warmupOn: true },
+      where: { accountId: opts.accountId, state: "active", warmupOn: true },
     });
     for (const chip of chips) {
       if (!chip.rampStart) continue; // rampa ligada mas sem início → ignora.
@@ -1440,7 +1440,7 @@ export function startWarmupRamp(opts: {
         : warmupCurve(days, chip.dailyLimit);
 
       // Só persiste/recomputa quando o limite efetivo muda (idempotente).
-      if (newLimit === chip.effectiveLimitToday && (!warmed || chip.rampState === "aquecido")) {
+      if (newLimit === chip.effectiveLimitToday && (!warmed || chip.rampState === "warmed")) {
         continue;
       }
       await withAccount(
@@ -1450,7 +1450,7 @@ export function startWarmupRamp(opts: {
             where: { id: chip.id },
             data: {
               effectiveLimitToday: newLimit,
-              rampState: warmed ? "aquecido" : "aquecendo",
+              rampState: warmed ? "warmed" : "warming",
             },
           }),
         prisma,
@@ -1504,7 +1504,7 @@ export function startDailyReset(opts: {
     const windowHours = windowHoursOfAccount(window);
 
     const chips = await prisma.chip.findMany({
-      where: { accountId: opts.accountId, state: "ativo" },
+      where: { accountId: opts.accountId, state: "active" },
     });
     for (const chip of chips) {
       // Usa o limiteEfetivoHoje corrente (já reflete o passo de rampa do dia).
@@ -1577,7 +1577,7 @@ async function resolveAndPublishBlast(
   pub: SsePublisher,
   f: TerminalFeedback,
 ): Promise<void> {
-  if (f.source.type !== "disparo_rapido") return; // só disparo rápido tem /stream/disparos/:id.
+  if (f.source.type !== "quick_blast") return; // só disparo rápido tem /stream/disparos/:id.
   const job = await prisma.job.findUnique({
     where: { jobId: f.job_id as string },
     select: { groupId: true },
@@ -1625,18 +1625,18 @@ async function reactCampaignTerminal(
   },
   f: TerminalFeedback,
 ): Promise<void> {
-  if (f.source.type !== "campanha") return; // disparo rápido tem outro handler.
+  if (f.source.type !== "campaign") return; // disparo rápido tem outro handler.
 
   // Resolve produto+ciclo pelo id_pedido (a reserva_cooldown já os carrega; índice
   // @@index([idPedido])). Imutáveis — lidos UMA vez no início.
   const reservation = await prisma.cooldownReservation.findFirst({
     where: { jobId: f.job_id as string },
-    select: { canonicalProductId: true, cooldownCycle: true },
+    select: { canonicalProductId: true, cicloCooldown: true },
   });
   if (!reservation) return; // sem reserva (não é campanha cooldown) → nada a fechar.
 
   const accountId = f.account_id as string;
-  const delivered = f.state === "entregue";
+  const delivered = f.state === "delivered";
 
   // (a) PRIMEIRO resolve o ciclo da reserva (CAS idempotente).
   await resolveTerminalReservation({ db: prisma }, {
@@ -1650,7 +1650,7 @@ async function reactCampaignTerminal(
     accountId,
     campaignId: f.batch_id as string,
     canonicalProductId: reservation.canonicalProductId,
-    cycle: reservation.cooldownCycle,
+    cycle: reservation.cicloCooldown,
     delivered,
   });
 
@@ -1660,7 +1660,7 @@ async function reactCampaignTerminal(
       where: {
         campaignId: f.batch_id as string,
         canonicalProductId: reservation.canonicalProductId,
-        cooldownCycle: reservation.cooldownCycle,
+        cicloCooldown: reservation.cicloCooldown,
       },
       select: { id: true },
     });
@@ -1699,7 +1699,7 @@ export function startChipsSupervisor(opts: {
         const want = await prisma.chip.findMany({
           where: {
             accountId: opts.accountId,
-            OR: [{ state: "ativo" }, { sessionState: "qr_pendente" }],
+            OR: [{ state: "active" }, { sessionState: "qr_pending" }],
           },
           select: { id: true, sessionState: true },
         });
@@ -1719,8 +1719,8 @@ export function startChipsSupervisor(opts: {
             // zumbi fica no mapa e o `continue` bloqueia o re-boot.
             const st = existing.session.currentState();
             const zombieRequestingQr =
-              (st === "deslogado" || st === "estacionado") &&
-              c.sessionState === "qr_pendente";
+              (st === "logged_out" || st === "parked") &&
+              c.sessionState === "qr_pending";
             if (!zombieRequestingQr) continue;
             active.delete(c.id);
             await existing.stop();

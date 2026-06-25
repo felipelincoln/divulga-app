@@ -27,7 +27,7 @@ import type { Transport } from "./real-client.js";
 import type { AccountKeys } from "./types.js";
 
 /** Estado de vida de uma chave Shopee da conta (espelha ChaveShopeeEstado). */
-export type ProbeKeyState = "ativa" | "invalida" | "revogada" | "sem_acesso";
+export type ProbeKeyState = "active" | "invalid" | "revoked" | "no_access";
 
 /**
  * Body leve da sonda de health-check: query mínima que exige credencial válida
@@ -73,8 +73,8 @@ export async function probeAccountKeys(
 
   const gql = resp.json as GraphQLResponse<unknown>;
   const code = errorCode(gql);
-  if (code == null) return "ativa";
-  if (code === ERR_NO_ACCESS) return "sem_acesso";
-  if (ERRS_INVALID_SIGN.includes(code)) return "invalida";
-  return "invalida"; // demais códigos de auth → inválida.
+  if (code == null) return "active";
+  if (code === ERR_NO_ACCESS) return "no_access";
+  if (ERRS_INVALID_SIGN.includes(code)) return "invalid";
+  return "invalid"; // demais códigos de auth → inválida.
 }

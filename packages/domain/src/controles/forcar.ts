@@ -60,28 +60,28 @@ export interface ForceInput {
   /** rate_key do pedido (campanha: = grupo). */
   rateKey: string;
   /** Política de disparo da campanha (ausente = passagem-livre). */
-  blastPolicy?: Job["politica_disparo"];
+  blastPolicy?: Job["blast_policy"];
   /** Duração do cooldown vigente (p/ derivar o ciclo). Default 12h. */
   cooldownDurationMs?: number;
 }
 
 export type ForceResult =
   | {
-      result: "forcado";
+      result: "forced";
       jobId: string;
       forcedSeq: string;
       /** true se a ação já existia (double-click) — pedido reusado, sem dobrar. */
       alreadyExisted: boolean;
     }
   | {
-      result: "bloqueado";
-      reason: "original_em_voo";
+      result: "blocked";
+      reason: "original_in_flight";
     };
 
 const DEFAULT_COOLDOWN_MS = 43_200_000; // 12h
 
 /** Estados NÃO-terminais do pedido (original "ainda vivo"). */
-const NON_TERMINAL_STATES = ["pendente"] as const;
+const NON_TERMINAL_STATES = ["pending"] as const;
 
 /**
  * Força o envio de um (produto × grupo). Atômico e idempotente por
@@ -110,7 +110,7 @@ export async function force(
       //     o pedido já foi emitido — retorna o mesmo id sem dobrar.
       const alreadyForced = await tx.forceAction.findUnique({
         where: {
-          contaId_idempotencyKey: {
+          accountId_idempotencyKey: {
             accountId: e.accountId,
             idempotencyKey: e.idempotencyKey,
           },
@@ -119,7 +119,7 @@ export async function force(
       });
       if (alreadyForced) {
         return {
-          result: "forcado" as const,
+          result: "forced" as const,
           jobId,
           forcedSeq: alreadyForced.forcedSeq,
           alreadyExisted: true,
@@ -131,11 +131,11 @@ export async function force(
       //     guarda o id_pedido do original; checamos o estado desse pedido.
       const originalReservation = await tx.cooldownReservation.findUnique({
         where: {
-          contaId_produtoCanonicoId_grupoId_cicloCooldown_forcadoSeq: {
+          accountId_canonicalProductId_groupId_cicloCooldown_forcedSeq: {
             accountId: e.accountId,
             canonicalProductId: e.canonicalProductId,
             groupId: e.groupId,
-            cooldownCycle: cycle,
+            cicloCooldown: cycle,
             forcedSeq: "",
           },
         },
@@ -150,29 +150,29 @@ export async function force(
           original &&
           (NON_TERMINAL_STATES as readonly string[]).includes(original.state)
         ) {
-          return { result: "bloqueado" as const, reason: "original_em_voo" as const };
+          return { result: "blocked" as const, reason: "original_in_flight" as const };
         }
       }
 
       // (2) RESERVA-FORÇADA própria — INSERT ON CONFLICT DO NOTHING com o
       //     discriminador (forcado_seq != ''). Convive com a reserva normal.
       await tx.$executeRaw`
-        INSERT INTO reserva_cooldown
-          (conta_id, produto_canonico_id, grupo_id, ciclo_cooldown, forcado_seq,
-           id_pedido, estado, criado_em, atualizado_em)
+        INSERT INTO reservation_cooldown
+          (account_id, canonical_product_id, group_id, cooldown_cycle, forced_seq,
+           job_id, state, created_at, updated_at)
         VALUES (${e.accountId}, ${e.canonicalProductId}, ${e.groupId},
                 ${cycle}, ${forcedSeq}, ${jobId},
-                'tentativa'::"ReservaCooldownEstado", ${now}, ${now})
-        ON CONFLICT (conta_id, produto_canonico_id, grupo_id, ciclo_cooldown, forcado_seq)
+                'attempt'::"CooldownReservationState", ${now}, ${now})
+        ON CONFLICT (account_id, canonical_product_id, group_id, cooldown_cycle, forced_seq)
         DO NOTHING
       `;
 
       // (3) PEDIDO + OUTBOX na MESMA TX (idempotente por id_pedido).
       const envelope: Job = {
         job_id: jobId,
-        account_id: e.accountId as Job["conta_id"],
-        group_id: e.groupId as Job["grupo_id"],
-        source: { type: "campanha", campaign_id: e.campaignId as never },
+        account_id: e.accountId as Job["account_id"],
+        group_id: e.groupId as Job["group_id"],
+        source: { type: "campaign", campaign_id: e.campaignId as never },
         batch_id: e.campaignId as Job["batch_id"],
         rate_key: e.rateKey as Job["rate_key"],
         post: e.post,
@@ -201,7 +201,7 @@ export async function force(
         data: {
           accountId: e.accountId,
           campaignId: e.campaignId,
-          rawLink: e.rawLink,
+          linkCru: e.rawLink,
           canonicalProductId: e.canonicalProductId,
           groupId: e.groupId,
           idempotencyKey: e.idempotencyKey,
@@ -213,7 +213,7 @@ export async function force(
       });
 
       return {
-        result: "forcado" as const,
+        result: "forced" as const,
         jobId,
         forcedSeq,
         alreadyExisted: false,

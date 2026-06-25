@@ -58,13 +58,13 @@ export class Assigner {
     const groups = await this.loadEligible(accountId);
 
     // Plano = least-loaded incremental.
-    const plan = plan(groups);
+    const assignmentPlan = plan(groups);
 
     // Persiste atribuicao_grupo + espelho.
     await withAccount(
       accountId,
       async (tx) => {
-        for (const r of plan) {
+        for (const r of assignmentPlan) {
           await tx.groupAssignment.upsert({
             where: { groupId: r.groupId },
             update: {
@@ -87,7 +87,7 @@ export class Assigner {
       this.db,
     );
 
-    return plan.map((r) => ({
+    return assignmentPlan.map((r) => ({
       groupId: r.groupId as GroupId,
       preferred: (r.preferred as ChipId) ?? null,
       fallback: (r.fallback as ChipId) ?? null,
@@ -100,7 +100,7 @@ export class Assigner {
       accountId,
       (tx) =>
         tx.group.findMany({
-          where: { accountId, preferredChipId: chipId, state: "ativo" },
+          where: { accountId, preferredChipId: chipId, state: "active" },
           select: { id: true },
         }),
       this.db,
@@ -113,7 +113,7 @@ export class Assigner {
       accountId,
       async (tx) => {
         const groups = await tx.group.findMany({
-          where: { accountId, state: "ativo", enabled: true },
+          where: { accountId, state: "active", enabled: true },
           select: {
             id: true,
             avgDailyVolume: true,
@@ -122,7 +122,7 @@ export class Assigner {
               where: {
                 participates: true,
                 canSend: true,
-                chip: { state: "ativo" },
+                chip: { state: "active" },
               },
               select: { chipId: true },
             },

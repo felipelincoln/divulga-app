@@ -15,7 +15,7 @@ import { z } from "zod";
 // ramificam por ela no caminho de envio; só o feedback terminal é roteado por
 // origem de volta ao producer. (arquitetura.md §Contratos-chave)
 // ───────────────────────────────────────────────────────────────────────────
-export const SOURCE_TYPE = ["campanha", "disparo_rapido"] as const;
+export const SOURCE_TYPE = ["campaign", "quick_blast"] as const;
 export const sourceTypeSchema = z.enum(SOURCE_TYPE);
 export type SourceType = z.infer<typeof sourceTypeSchema>;
 
@@ -25,10 +25,10 @@ export type SourceType = z.infer<typeof sourceTypeSchema>;
 // terminal nao_entregue. (fila-de-envios.md §Estado terminal)
 // ───────────────────────────────────────────────────────────────────────────
 export const JOB_STATE = [
-  "pendente",
-  "cancelado",
-  "entregue",
-  "nao_entregue",
+  "pending",
+  "cancelled",
+  "delivered",
+  "not_delivered",
 ] as const;
 export const jobStateSchema = z.enum(JOB_STATE);
 export type JobState = z.infer<typeof jobStateSchema>;
@@ -40,10 +40,10 @@ export type JobState = z.infer<typeof jobStateSchema>;
 //   elegivel             — liberado e visível, ainda não puxado
 //   em_lease             — puxado por um consumidor sob lease (invisível aos demais)
 export const JOB_SUB_STATE = [
-  "aguardando_janela",
-  "aguardando_cobertura",
-  "elegivel",
-  "em_lease",
+  "awaiting_window",
+  "awaiting_coverage",
+  "eligible",
+  "on_lease",
 ] as const;
 export const jobSubStateSchema = z.enum(JOB_SUB_STATE);
 export type JobSubState = z.infer<typeof jobSubStateSchema>;
@@ -52,7 +52,7 @@ export type JobSubState = z.infer<typeof jobSubStateSchema>;
 // ESTADO TERMINAL — o desfecho que a fila reporta ao producer.
 // ack = entregue; nack terminal = nao_entregue. (fila-de-envios.md §Conversa)
 // ───────────────────────────────────────────────────────────────────────────
-export const TERMINAL_STATE = ["entregue", "nao_entregue"] as const;
+export const TERMINAL_STATE = ["delivered", "not_delivered"] as const;
 export const terminalStateSchema = z.enum(TERMINAL_STATE);
 export type TerminalState = z.infer<typeof terminalStateSchema>;
 
@@ -67,11 +67,11 @@ export type TerminalState = z.infer<typeof terminalStateSchema>;
 //   descoberto           — nenhum chip participa do grupo (avisado ao usuário)
 // ───────────────────────────────────────────────────────────────────────────
 export const GROUP_STATUS = [
-  "entregue",
-  "nao_entregue",
-  "aguardando_cobertura",
-  "em_cooldown",
-  "descoberto",
+  "delivered",
+  "not_delivered",
+  "awaiting_coverage",
+  "in_cooldown",
+  "discovered",
 ] as const;
 export const groupStatusSchema = z.enum(GROUP_STATUS);
 export type GroupStatus = z.infer<typeof groupStatusSchema>;
@@ -85,9 +85,9 @@ export type GroupStatus = z.infer<typeof groupStatusSchema>;
 //   send_chamado   — transporte invocado; queda agora ⇒ despacho_incerto (fecha entregue)
 // ───────────────────────────────────────────────────────────────────────────
 export const DISPATCH_PHASE = [
-  "nao_despachado",
-  "despachado",
-  "send_chamado",
+  "not_dispatched",
+  "dispatched",
+  "send_called",
 ] as const;
 export const dispatchPhaseSchema = z.enum(DISPATCH_PHASE);
 export type DispatchPhase = z.infer<typeof dispatchPhaseSchema>;
@@ -97,11 +97,11 @@ export type DispatchPhase = z.infer<typeof dispatchPhaseSchema>;
 // (integracao-zap.md §Sessão / §Resiliência; 01-data-model.md §1)
 // ───────────────────────────────────────────────────────────────────────────
 export const SESSION_STATE = [
-  "desconectado",
-  "qr_pendente",
-  "aberto",
-  "deslogado",
-  "estacionado",
+  "disconnected",
+  "qr_pending",
+  "open",
+  "logged_out",
+  "parked",
 ] as const;
 export const sessionStateSchema = z.enum(SESSION_STATE);
 export type SessionState = z.infer<typeof sessionStateSchema>;
@@ -118,7 +118,7 @@ export const DISCONNECT_CLASS = [
   "terminal",
   "replaced",
   "restart",
-  "transitorio",
+  "transient",
 ] as const;
 export const disconnectClassSchema = z.enum(DISCONNECT_CLASS);
 export type DisconnectClass = z.infer<typeof disconnectClassSchema>;
@@ -146,7 +146,7 @@ export type SendError = z.infer<typeof sendErrorSchema>;
 export const GROUP_READ_ERROR = [
   "NotConnected",
   "NotAdmin",
-  "SemCodigo",
+  "NoCode",
   "ReadFailed",
 ] as const;
 export const groupReadErrorSchema = z.enum(GROUP_READ_ERROR);

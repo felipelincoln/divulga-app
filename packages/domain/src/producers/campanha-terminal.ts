@@ -41,7 +41,7 @@ export async function resolveTerminalReservation(
   args: { accountId: string; jobId: string; delivered: boolean },
 ): Promise<void> {
   const now = (deps.now ?? (() => new Date()))();
-  const newItem = args.delivered ? "definitiva" : "liberada";
+  const newItem = args.delivered ? "definitive" : "released";
   await withAccount(
     args.accountId,
     (tx) => tx.$executeRaw`
@@ -111,7 +111,7 @@ export async function countCampaignTerminal(
             ? "x"
             : "warn";
       const status =
-        reaction === "check" ? "concluido" : reaction === "x" ? "nao_disparou" : "parcial";
+        reaction === "check" ? "completed" : reaction === "x" ? "not_blasted" : "partial";
       const reason =
         reaction === "check"
           ? null

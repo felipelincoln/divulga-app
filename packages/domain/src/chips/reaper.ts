@@ -141,7 +141,7 @@ export class Reaper {
               data: {
                 jobId: p.job_id,
                 accountId,
-                finalState: "entregue",
+                finalState: "delivered",
                 terminalizedAt: now,
               },
             });
@@ -157,7 +157,7 @@ export class Reaper {
     // despacho_incerto avisa o usuário (aviso informativo, anti-duplicata já
     // aplicada; coalesce por grupo na janela do catálogo). Best-effort.
     for (const groupId of uncertainGroups) {
-      await this.notif.emit({ type: "despacho_incerto", entityRef: groupId });
+      await this.notif.emit({ type: "dispatch_uncertain", entityRef: groupId });
     }
 
     // C. VARREDOR DE COBERTURA — pedidos de campanha `elegivel` em grupos sem chip
@@ -170,7 +170,7 @@ export class Reaper {
     );
     const discoveredGroups = [...new Set(discovered.map((d) => d.groupId))];
     for (const groupId of discoveredGroups) {
-      await this.notif.emit({ type: "grupo_descoberto", entityRef: groupId });
+      await this.notif.emit({ type: "group_discovered", entityRef: groupId });
     }
 
     return {

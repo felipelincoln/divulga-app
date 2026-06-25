@@ -34,14 +34,14 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-const lifecycleState = z.enum(["ativo", "desabilitado", "arquivado"]);
+const lifecycleState = z.enum(["active", "disabled", "archived"]);
 const membership = z.enum([
-  "descoberto",
-  "ativo",
-  "saiu",
-  "cheio",
-  "curado",
-  "inelegivel",
+  "discovered",
+  "active",
+  "left",
+  "full",
+  "curated",
+  "ineligible",
 ]);
 
 const editGroupInput = z.object({
@@ -86,7 +86,7 @@ export const groupsRouter = router({
               // por padrão esconde arquivados; filtro explícito sobrepõe.
               ...(input?.state
                 ? { state: input.state }
-                : { state: { not: "arquivado" } }),
+                : { state: { not: "archived" } }),
               ...(input?.membership ? { membership: input.membership } : {}),
             },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -155,7 +155,7 @@ export const groupsRouter = router({
         (tx) =>
           tx.group.update({
             where: { id: input.id },
-            data: { membership: "curado" },
+            data: { membership: "curated" },
           }),
         ctx.db,
       );
@@ -170,7 +170,7 @@ export const groupsRouter = router({
         (tx) =>
           tx.group.update({
             where: { id: input.id },
-            data: { state: "arquivado", archivedAt: new Date() },
+            data: { state: "archived", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -185,7 +185,7 @@ export const groupsRouter = router({
         (tx) =>
           tx.group.update({
             where: { id: input.id },
-            data: { state: "ativo", disabledAt: null },
+            data: { state: "active", disabledAt: null },
           }),
         ctx.db,
       );
@@ -199,7 +199,7 @@ export const groupsRouter = router({
         (tx) =>
           tx.group.update({
             where: { id: input.id },
-            data: { state: "desabilitado", disabledAt: new Date() },
+            data: { state: "disabled", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -224,7 +224,7 @@ export const groupsRouter = router({
         (tx) =>
           tx.chipGroup.findMany({
             where: { accountId: ctx.accountId, chipId: input.id },
-            include: { group: { select: { jid: true, subject: true } } },
+            include: { grupo: { select: { jid: true, subject: true } } },
             orderBy: { createdAt: "desc" },
           }),
         ctx.db,
@@ -232,8 +232,8 @@ export const groupsRouter = router({
       return {
         items: rows.map((r) => ({
           groupId: r.groupId,
-          jid: r.group.jid,
-          subject: r.group.subject,
+          jid: r.grupo.jid,
+          subject: r.grupo.subject,
           canSend: r.canSend,
           isAdmin: r.isAdmin,
           participates: r.participates,

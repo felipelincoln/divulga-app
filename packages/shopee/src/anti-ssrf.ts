@@ -93,13 +93,13 @@ export function validatePublicUrl(url: string): URL {
   try {
     u = new URL(url);
   } catch {
-    throw new ShopeeError("ssrf_bloqueado", `URL inválida: ${url}`);
+    throw new ShopeeError("ssrf_blocked", `URL inválida: ${url}`);
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") {
-    throw new ShopeeError("ssrf_bloqueado", `protocolo não permitido: ${u.protocol}`);
+    throw new ShopeeError("ssrf_blocked", `protocolo não permitido: ${u.protocol}`);
   }
   if (!hostInAllowlist(u.hostname)) {
-    throw new ShopeeError("ssrf_bloqueado", `host fora da allowlist: ${u.hostname}`);
+    throw new ShopeeError("ssrf_blocked", `host fora da allowlist: ${u.hostname}`);
   }
   return u;
 }
@@ -157,13 +157,13 @@ function ipv6Private(ip: string): boolean {
 export async function resolveSecureIp(host: string, dns: DnsResolver): Promise<string> {
   const ips = await dns(host);
   if (ips.length === 0) {
-    throw new ShopeeError("ssrf_bloqueado", `DNS sem resposta p/ ${host}`);
+    throw new ShopeeError("ssrf_blocked", `DNS sem resposta p/ ${host}`);
   }
   // Se QUALQUER IP do host é privado, recusa o host inteiro (anti round-robin
   // rebinding: não basta o 1º IP ser público).
   for (const ip of ips) {
     if (isPrivateIp(ip)) {
-      throw new ShopeeError("ssrf_bloqueado", `host ${host} resolve p/ IP privado ${ip}`);
+      throw new ShopeeError("ssrf_blocked", `host ${host} resolve p/ IP privado ${ip}`);
     }
   }
   return ips[0]!;
@@ -227,18 +227,18 @@ export function readDimensions(buf: Buffer): Dimensions | null {
 /** Valida dimensão mínima, razão de aspecto e teto de pixels. Lança se viola. */
 export function validateDimensions(d: Dimensions, policy: ThumbnailPolicy): void {
   if (d.width <= 0 || d.height <= 0) {
-    throw new ShopeeError("ssrf_bloqueado", "dimensão inválida (0)");
+    throw new ShopeeError("ssrf_blocked", "dimensão inválida (0)");
   }
   if (d.width * d.height > policy.maxPixels) {
-    throw new ShopeeError("ssrf_bloqueado", `imagem excede teto de pixels (${d.width}x${d.height})`);
+    throw new ShopeeError("ssrf_blocked", `imagem excede teto de pixels (${d.width}x${d.height})`);
   }
   const smaller = Math.min(d.width, d.height);
   if (smaller < policy.minDim) {
-    throw new ShopeeError("ssrf_bloqueado", `lado menor ${smaller}px < mínimo ${policy.minDim}px`);
+    throw new ShopeeError("ssrf_blocked", `lado menor ${smaller}px < mínimo ${policy.minDim}px`);
   }
   const aspect = Math.max(d.width, d.height) / Math.min(d.width, d.height);
   if (aspect > policy.maxAspect) {
-    throw new ShopeeError("ssrf_bloqueado", `razão de aspecto ${aspect.toFixed(2)} > ${policy.maxAspect}:1`);
+    throw new ShopeeError("ssrf_blocked", `razão de aspecto ${aspect.toFixed(2)} > ${policy.maxAspect}:1`);
   }
 }
 
@@ -273,7 +273,7 @@ export async function fetchSecureThumbnail(
 
     if (resp.status >= 300 && resp.status < 400) {
       if (!resp.location) {
-        throw new ShopeeError("ssrf_bloqueado", `3xx sem Location em ${currentUrl}`);
+        throw new ShopeeError("ssrf_blocked", `3xx sem Location em ${currentUrl}`);
       }
       // resolve Location relativo contra a URL atual; revalida no próximo loop.
       currentUrl = new URL(resp.location, currentUrl).toString();
@@ -281,22 +281,22 @@ export async function fetchSecureThumbnail(
     }
 
     if (resp.status !== 200 || !resp.body) {
-      throw new ShopeeError("ssrf_bloqueado", `status ${resp.status} ao buscar imagem`);
+      throw new ShopeeError("ssrf_blocked", `status ${resp.status} ao buscar imagem`);
     }
 
     // content-type
     const ct = (resp.contentType ?? "").toLowerCase();
     if (!ct.startsWith("image/")) {
-      throw new ShopeeError("ssrf_bloqueado", `content-type não-imagem: "${ct}"`);
+      throw new ShopeeError("ssrf_blocked", `content-type não-imagem: "${ct}"`);
     }
     // 4: limite de bytes
     if (resp.body.length > policy.maxBytes) {
-      throw new ShopeeError("ssrf_bloqueado", `imagem ${resp.body.length}B > teto ${policy.maxBytes}B`);
+      throw new ShopeeError("ssrf_blocked", `imagem ${resp.body.length}B > teto ${policy.maxBytes}B`);
     }
     // 5: dimensão antes do decode + aspecto
     const dims = readDimensions(resp.body);
     if (!dims) {
-      throw new ShopeeError("ssrf_bloqueado", "não foi possível ler as dimensões da imagem");
+      throw new ShopeeError("ssrf_blocked", "não foi possível ler as dimensões da imagem");
     }
     validateDimensions(dims, policy);
 
@@ -310,5 +310,5 @@ export async function fetchSecureThumbnail(
     };
   }
 
-  throw new ShopeeError("ssrf_bloqueado", `excedeu teto de ${policy.maxRedirects} redirects`);
+  throw new ShopeeError("ssrf_blocked", `excedeu teto de ${policy.maxRedirects} redirects`);
 }

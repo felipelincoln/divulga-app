@@ -14,20 +14,20 @@ import { campaignIdSchema, blastIdSchema } from "./ids.js";
 
 /** Origem campanha: producer 1, com cooldown e política de agendamento. */
 export const sourceCampaignSchema = z.object({
-  type: z.literal("campanha"),
+  type: z.literal("campaign"),
   campaign_id: campaignIdSchema,
 });
 export type SourceCampaign = z.infer<typeof sourceCampaignSchema>;
 
 /** Origem disparo rápido: producer 2 (web), msg crua, passagem-livre. */
 export const sourceQuickBlastSchema = z.object({
-  type: z.literal("disparo_rapido"),
+  type: z.literal("quick_blast"),
   blast_id: blastIdSchema,
 });
 export type SourceQuickBlast = z.infer<typeof sourceQuickBlastSchema>;
 
 /** União discriminada por `tipo`. */
-export const sourceSchema = z.discriminatedUnion("tipo", [
+export const sourceSchema = z.discriminatedUnion("type", [
   sourceCampaignSchema,
   sourceQuickBlastSchema,
 ]);

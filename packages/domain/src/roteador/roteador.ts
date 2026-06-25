@@ -82,8 +82,8 @@ export class Router {
         }),
       this.db,
     );
-    if (!link || link.state !== "ativo") {
-      return { type: "link_invalido" };
+    if (!link || link.state !== "active") {
+      return { type: "link_invalid" };
     }
     const source = sourceLabel ?? link.sourceLabel ?? null;
 
@@ -101,7 +101,7 @@ export class Router {
         // ora — definir o tipo no enum/catálogo (entidade=link_convite, severidade
         // aviso) e então fiar aqui: notif.emitir({tipo:'captacao_sem_grupo',
         // entidadeRef: conviteLinkId}). Deferido p/ a fase de catálogo+integração.
-        return { type: "sem_grupo" };
+        return { type: "no_group" };
       }
 
       const inviteCode = await this.obtainInviteCode(accountId, groupId);
@@ -115,7 +115,7 @@ export class Router {
 
       await this.registerClick(accountId, inviteLinkId, source, groupId, false);
       return {
-        type: "roteado",
+        type: "routed",
         groupId: groupId as GroupId,
         inviteCode,
         url: inviteUrl(inviteCode),
@@ -163,7 +163,7 @@ export class Router {
 
         // Passo 2: decrementa o espaço do grupo travado (reserva otimista consumada).
         await tx.inviteLinkGroup.update({
-          where: { conviteLinkId_grupoId: { inviteLinkId, groupId } },
+          where: { inviteLinkId_groupId: { inviteLinkId, groupId } },
           data: { estimatedSpace: { decrement: 1 } },
         });
         return groupId;
@@ -213,18 +213,18 @@ export class Router {
           where: { inviteLinkId },
           select: {
             groupId: true,
-            group: { select: { membersCount: true, membersCountReadAt: true } },
+            grupo: { select: { membersCount: true, membersCountReadAt: true } },
           },
         });
 
         let n = 0;
         for (const g of groups) {
-          const lido = g.group.membersCountReadAt;
+          const lido = g.grupo.membersCountReadAt;
           if (!lido || lido < freshLimit) continue;
-          const members = g.group.membersCount ?? 0;
+          const members = g.grupo.membersCount ?? 0;
           const espaco = Math.max(0, this.memberLimit - members);
           await tx.inviteLinkGroup.update({
-            where: { conviteLinkId_grupoId: { inviteLinkId, groupId: g.groupId } },
+            where: { inviteLinkId_groupId: { inviteLinkId, groupId: g.groupId } },
             data: { estimatedSpace: espaco },
           });
           n++;

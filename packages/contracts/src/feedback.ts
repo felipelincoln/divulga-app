@@ -27,20 +27,20 @@ import { terminalStateSchema } from "./enums.js";
 export const chipAckSchema = z.object({
   type: z.literal("ack"),
   job_id: jobIdSchema,
-  terminal: z.literal("entregue"),
+  terminal: z.literal("delivered"),
 });
 export type ChipAck = z.infer<typeof chipAckSchema>;
 
 export const chipNackSchema = z.object({
   type: z.literal("nack"),
   job_id: jobIdSchema,
-  terminal: z.literal("nao_entregue"),
+  terminal: z.literal("not_delivered"),
   reason: z.string(), // falha definitiva de envio
 });
 export type ChipNack = z.infer<typeof chipNackSchema>;
 
 /** O feedback terminal que o consumidor sinaliza à fila (ack | nack). */
-export const feedbackChipQueueSchema = z.discriminatedUnion("tipo", [
+export const feedbackChipQueueSchema = z.discriminatedUnion("type", [
   chipAckSchema,
   chipNackSchema,
 ]);
@@ -58,10 +58,10 @@ export type FeedbackChipQueue = z.infer<typeof feedbackChipQueueSchema>;
 //     despacho_incerto — entregue fechado pelo reaper (caiu pós-send; provável)
 // ───────────────────────────────────────────────────────────────────────────
 export const FEEDBACK_CAUSE = [
-  "ack_consumidor",
-  "nack_consumidor",
-  "cancelado",
-  "despacho_incerto",
+  "consumer_ack",
+  "consumer_nack",
+  "cancelled",
+  "dispatch_uncertain",
 ] as const;
 export const feedbackCauseSchema = z.enum(FEEDBACK_CAUSE);
 export type FeedbackCause = z.infer<typeof feedbackCauseSchema>;
@@ -110,7 +110,7 @@ export const cancelBatchSchema = z.object({
   type: z.literal("batch_id"),
   batch_id: batchIdSchema,
 });
-export const cancellationSchema = z.discriminatedUnion("tipo", [
+export const cancellationSchema = z.discriminatedUnion("type", [
   cancelJobSchema,
   cancelBatchSchema,
 ]);

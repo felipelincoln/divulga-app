@@ -19,7 +19,7 @@ export type PostPreview = z.infer<typeof postPreviewSchema>;
 
 // Mídia anexada (disparo rápido com mídia, ou card=mídia). Ref opaca + tipo.
 export const postMediaSchema = z.object({
-  type: z.enum(["imagem", "video", "documento"]),
+  type: z.enum(["imagem", "video", "document"]),
   ref: z.string(), // URL/storage-ref/handle opaco — sem I/O aqui
   mimetype: z.string().optional(),
   caption: z.string().optional(),
@@ -29,7 +29,7 @@ export type PostMedia = z.infer<typeof postMediaSchema>;
 // O envelope renderizado: card (com prévia) ou mídia. (03-api §PAYLOADS:
 // "{ tipo: card|midia, texto, midia?, previa? }")
 export const postSchema = z.object({
-  type: z.enum(["card", "midia"]),
+  type: z.enum(["card", "media"]),
   text: z.string(),
   media: postMediaSchema.optional(),
   preview: postPreviewSchema.optional(),

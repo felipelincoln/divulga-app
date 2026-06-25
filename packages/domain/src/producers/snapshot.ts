@@ -15,15 +15,15 @@ import type { Coupon, VariableLib } from "../montagem/tipos.js";
 import type { CampaignSnapshot } from "./tipos.js";
 
 /** Linha de campanha já com os includes que a montagem precisa. */
-type CampaignWithInclude = Prisma.CampanhaGetPayload<{
-  include: { template: true; coupon: true; groups: { include: { group: true } } };
+type CampaignWithInclude = Prisma.CampaignGetPayload<{
+  include: { template: true; cupom: true; groups: { include: { grupo: true } } };
 }>;
 
 const SNAPSHOT_INCLUDE = {
   template: true,
-  coupon: true,
-  groups: { include: { group: true } },
-} satisfies Prisma.CampanhaInclude;
+  cupom: true,
+  groups: { include: { grupo: true } },
+} satisfies Prisma.CampaignInclude;
 
 /**
  * Monta o `CampanhaSnapshot` a partir da linha de campanha (com includes) e da
@@ -42,15 +42,15 @@ async function buildSnapshot(
   const groups: GroupId[] = c.groups
     .filter(
       (cg) =>
-        cg.group.state === "ativo" &&
-        cg.group.enabled &&
-        (cg.group.membership === "ativo" || cg.group.membership === "curado"),
+        cg.grupo.state === "active" &&
+        cg.grupo.enabled &&
+        (cg.grupo.membership === "active" || cg.grupo.membership === "curated"),
     )
     .map((cg) => cg.groupId as GroupId);
 
   // variáveis da conta (slug → valores).
   const vars = await tx.variable.findMany({
-    where: { accountId, state: "ativo" },
+    where: { accountId, state: "active" },
     include: { values: true },
   });
   const variables: VariableLib[] = vars.map((v) => ({
@@ -58,17 +58,17 @@ async function buildSnapshot(
     values: v.values.map((vv) => vv.value),
   }));
 
-  const coupon: Coupon | null = c.coupon
+  const coupon: Coupon | null = c.cupom
     ? {
-        type: c.coupon.type,
-        value: Number(c.coupon.value),
-        discountCap: c.coupon.discountCap ? Number(c.coupon.discountCap) : null,
-        code: c.coupon.code,
-        shopIdRestriction: c.coupon.shopIdRestriction,
-        minPurchase: c.coupon.minPurchase ? Number(c.coupon.minPurchase) : null,
-        validFrom: c.coupon.validFrom,
-        validUntil: c.coupon.validUntil,
-        active: c.coupon.status === "ativo",
+        type: c.cupom.type,
+        value: Number(c.cupom.value),
+        discountCap: c.cupom.discountCap ? Number(c.cupom.discountCap) : null,
+        code: c.cupom.code,
+        shopIdRestriction: c.cupom.shopIdRestriction,
+        minPurchase: c.cupom.minPurchase ? Number(c.cupom.minPurchase) : null,
+        validFrom: c.cupom.validFrom,
+        validUntil: c.cupom.validUntil,
+        active: c.cupom.status === "active",
       }
     : null;
 
@@ -153,9 +153,9 @@ export async function loadCampaignByEntryGroup(
       const candidates = await tx.campaign.findMany({
         where: {
           accountId,
-          status: "ativa",
-          state: "ativo",
-          source: "grupo_entrada",
+          status: "active",
+          state: "active",
+          source: "entry_group",
         },
         include: SNAPSHOT_INCLUDE,
         orderBy: { createdAt: "desc" },

@@ -10,7 +10,7 @@
 import type { GroupId } from "@divulga/queue";
 
 /** Critério de "melhor grupo". Hoje só `menos_cheio` (espelha ConviteCriterio). */
-export type InviteCriterion = "menos_cheio";
+export type InviteCriterion = "least_full";
 
 /** Limite de membros por grupo do WhatsApp (default; pode ser sobrescrito). */
 export const DEFAULT_MEMBER_LIMIT = 1024;
@@ -36,7 +36,7 @@ export interface InviteLinkView {
   name: string;
   criterion: InviteCriterion;
   sourceLabel: string | null;
-  state: "ativo" | "desabilitado" | "arquivado";
+  state: "active" | "disabled" | "archived";
   groupIds: string[];
 }
 
@@ -48,14 +48,14 @@ export interface InviteLinkView {
  */
 export type RoutingOutcome =
   | {
-      type: "roteado";
+      type: "routed";
       groupId: GroupId;
       inviteCode: string;
       /** URL de convite do WhatsApp p/ o redirect 302. */
       url: string;
     }
-  | { type: "sem_grupo" }
-  | { type: "link_invalido" };
+  | { type: "no_group" }
+  | { type: "link_invalid" };
 
 /**
  * Port p/ o transporte: lê, via chip admin do grupo, o invite code (estável) e a

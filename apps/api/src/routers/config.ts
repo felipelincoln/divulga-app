@@ -147,7 +147,7 @@ export const configRouter = router({
       );
       if (!key) {
         return {
-          state: "sem_acesso" as const,
+          state: "no_access" as const,
           appId: null as string | null,
           lastVerification: null as Date | null,
         };
@@ -173,7 +173,7 @@ export const configRouter = router({
           code: "INTERNAL_SERVER_ERROR",
           message:
             "não foi possível cifrar o app_secret (envelope/KMS indisponível): " +
-            (err instanceof Error ? err.message : "erro"),
+            (err instanceof Error ? err.message : "error"),
         });
       }
       const appSecretRef = JSON.stringify(blob);
@@ -193,7 +193,7 @@ export const configRouter = router({
               data: {
                 appId: input.appId,
                 appSecretRef,
-                state: "sem_acesso",
+                state: "no_access",
                 healthCheckAt: null,
               },
             });
@@ -203,7 +203,7 @@ export const configRouter = router({
               accountId: ctx.accountId,
               appId: input.appId,
               appSecretRef,
-              state: "sem_acesso",
+              state: "no_access",
             },
           });
         },
@@ -261,9 +261,9 @@ export const configRouter = router({
       // (3) TRANSIÇÃO ativa → não-ativa EM OPERAÇÃO → pausa + notifica
       //     ("reconecte suas chaves"). sem-acesso-desde-sempre é silencioso
       //     (caminho default genérico). (integracao-shopee §Ciclo de vida.)
-      if (key.state === "ativa" && newState !== "ativa") {
+      if (key.state === "active" && newState !== "active") {
         await ctx.notif.emit({
-          type: "chaves_shopee_falharam",
+          type: "shopee_keys_failed",
           entityRef: ctx.accountId,
         });
       }

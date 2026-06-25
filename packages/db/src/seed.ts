@@ -35,7 +35,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
           cooldownDurationMs: 12 * 60 * 60 * 1000,
           // Janela ativa default: o dia inteiro (chips operam 24h).
           chipsActiveWindow: { hour_start: 0, hour_end: 24 },
-          status: "ativa",
+          status: "active",
           // Salt secreto p/ pseudonimizar identidades de membro (HMAC). Gerado 1×
           // na criação; NÃO no update (não clobrar). Existentes: backfill na migração.
           metricSalt: randomBytes(32).toString("hex"),
@@ -55,7 +55,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
             body: DEFAULT_FROM_TO_TEMPLATE,
             version: 1,
             validated: true,
-            state: "ativo",
+            state: "active",
           },
         });
       }

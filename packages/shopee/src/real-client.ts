@@ -84,7 +84,7 @@ export interface RealClientDeps {
   /** Chaves da conta (opcional) — habilita a conversão de afiliado. */
   readonly accountKeys?: AccountKeys;
   /** Estado das chaves da conta — se não for `ativa`, a conversão lança. */
-  readonly accountKeysState?: "ativa" | "invalida" | "revogada" | "sem_acesso";
+  readonly accountKeysState?: "active" | "invalid" | "revoked" | "no_access";
   readonly transport: Transport;
   readonly tokenBucket: TokenBucket;
   /** Anti-SSRF: DNS + fetch de imagem injetados. */
@@ -118,18 +118,18 @@ class RealCentral implements CentralClient {
         pair = await this.d.resolveShortlink(rawLink);
       } catch (e) {
         // erro de rede/SSRF ao seguir → transitória (a campanha reagenda).
-        return { type: "falha_transitoria", reason: `seguir encurtado: ${(e as Error).message}` };
+        return { type: "transient_failure", reason: `seguir encurtado: ${(e as Error).message}` };
       }
     }
     if (!pair) {
-      return { type: "invalido_definitivo", reason: "link não é um produto Shopee resolvível" };
+      return { type: "invalid_definitive", reason: "link não é um produto Shopee resolvível" };
     }
 
     // 2. token-bucket da chave central (teto global + por conta).
     if (!this.d.tokenBucket.tryConsume(accountId)) {
       // central degrada pra "sem dado de produto" → card só com link (resolvido
       // degradado), NUNCA aborta a divulgação. (integracao-shopee §Quota.)
-      return { type: "resolvido", product: degradedFrom(pair) };
+      return { type: "resolved", product: degradedFrom(pair) };
     }
 
     // 3. chama productOfferV2 com a chave CENTRAL, com backoff no 10030.
@@ -143,17 +143,17 @@ class RealCentral implements CentralClient {
       return resp;
     });
 
-    if (outcome.type === "transitoria") {
-      return { type: "falha_transitoria", reason: outcome.reason };
+    if (outcome.type === "transient") {
+      return { type: "transient_failure", reason: outcome.reason };
     }
-    if (outcome.type === "rate_limit_esgotado") {
+    if (outcome.type === "rate_limit_exhausted") {
       // central: degrada pra card só com link (nunca aborta).
-      return { type: "resolvido", product: degradedFrom(pair) };
+      return { type: "resolved", product: degradedFrom(pair) };
     }
 
     const resp = outcome.resp;
     if (resp.status >= 500) {
-      return { type: "falha_transitoria", reason: `5xx Shopee (${resp.status})` };
+      return { type: "transient_failure", reason: `5xx Shopee (${resp.status})` };
     }
     const gql = resp.json as GraphQLResponse<{ productOfferV2?: { nodes?: ProductOfferNode[] } }>;
 
@@ -161,10 +161,10 @@ class RealCentral implements CentralClient {
     if (!nodes || nodes.length === 0) {
       // "sem node" = item fora do programa → DEGRADA (card sem nome/preço),
       // segue enviando. NÃO é erro fatal. (integracao-shopee §Dado do produto.)
-      return { type: "resolvido", product: degradedFrom(pair) };
+      return { type: "resolved", product: degradedFrom(pair) };
     }
 
-    return { type: "resolvido", product: productFromNode(pair, nodes[0]!) };
+    return { type: "resolved", product: productFromNode(pair, nodes[0]!) };
   }
 
   async fetchThumbnail(imageUrl: string): Promise<SecureThumbnail> {
@@ -176,8 +176,8 @@ class RealCentral implements CentralClient {
     perform: () => Promise<HttpResponse>,
   ): Promise<
     | { type: "ok"; resp: HttpResponse }
-    | { type: "transitoria"; reason: string }
-    | { type: "rate_limit_esgotado"; reason: string }
+    | { type: "transient"; reason: string }
+    | { type: "rate_limit_exhausted"; reason: string }
   > {
     const cfg = this.d.backoff ?? { attempts: 3, baseMs: 200 };
     const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -187,7 +187,7 @@ class RealCentral implements CentralClient {
       try {
         resp = await perform();
       } catch (e) {
-        return { type: "transitoria", reason: `rede: ${(e as Error).message}` };
+        return { type: "transient", reason: `rede: ${(e as Error).message}` };
       }
       const gql = resp.json as GraphQLResponse<unknown>;
       if (errorCode(gql) === ERR_RATE_LIMIT) {
@@ -196,11 +196,11 @@ class RealCentral implements CentralClient {
           await sleep(wait);
           continue;
         }
-        return { type: "rate_limit_esgotado", reason: "10030 esgotou o backoff" };
+        return { type: "rate_limit_exhausted", reason: "10030 esgotou o backoff" };
       }
       return { type: "ok", resp };
     }
-    return { type: "rate_limit_esgotado", reason: "10030 esgotou o backoff" };
+    return { type: "rate_limit_exhausted", reason: "10030 esgotou o backoff" };
   }
 }
 
@@ -237,7 +237,7 @@ class RealAccount implements AccountClient {
     // pausa a conta por um soluço do endpoint. Vira erro_transitorio (a campanha
     // reagenda), à parte do sinal de chaves.
     if (resp.status >= 500) {
-      throw new ShopeeError("erro_transitorio", `generateShortLink 5xx (${resp.status})`);
+      throw new ShopeeError("transient_error", `generateShortLink 5xx (${resp.status})`);
     }
 
     const gql = resp.json as GraphQLResponse<{ generateShortLink?: { shortLink?: string } }>;
@@ -247,7 +247,7 @@ class RealAccount implements AccountClient {
     }
     const short = gql.data?.generateShortLink?.shortLink;
     if (!short) {
-      throw new ShopeeError("chaves_invalidas", "generateShortLink sem shortLink na resposta");
+      throw new ShopeeError("invalid_keys", "generateShortLink sem shortLink na resposta");
     }
     return short;
   }
@@ -280,7 +280,7 @@ class RealAccount implements AccountClient {
       // 5xx do gateway = transitório (a campanha/scheduler reagenda), NÃO falha de
       // chave — não pausa a conta por um soluço do endpoint.
       if (resp.status >= 500) {
-        throw new ShopeeError("erro_transitorio", `relatório de comissão 5xx (${resp.status})`);
+        throw new ShopeeError("transient_error", `relatório de comissão 5xx (${resp.status})`);
       }
 
       const gql = resp.json as GraphQLResponse<ReportResponseGraphQL>;
@@ -343,18 +343,18 @@ function numReais(v: string | null | undefined): number {
  */
 function errorFromConversionCode(code: number): ShopeeError {
   if (code === ERR_RATE_LIMIT) {
-    return new ShopeeError("chaves_invalidas", `Shopee rate-limit (10030) nas chaves da conta`);
+    return new ShopeeError("invalid_keys", `Shopee rate-limit (10030) nas chaves da conta`);
   }
   if (code === ERR_NO_ACCESS) {
-    return new ShopeeError("chaves_invalidas", `Shopee sem acesso à Open API (10035)`);
+    return new ShopeeError("invalid_keys", `Shopee sem acesso à Open API (10035)`);
   }
   if (ERRS_INVALID_SIGN.includes(code)) {
-    return new ShopeeError("chaves_invalidas", `Shopee assinatura inválida (${code})`);
+    return new ShopeeError("invalid_keys", `Shopee assinatura inválida (${code})`);
   }
   if (code === ERR_SUBID) {
-    return new ShopeeError("subid_invalido", `Shopee rejeitou o subId (11001)`);
+    return new ShopeeError("subid_invalid", `Shopee rejeitou o subId (11001)`);
   }
-  return new ShopeeError("chaves_invalidas", `Shopee falhou (código ${code})`);
+  return new ShopeeError("invalid_keys", `Shopee falhou (código ${code})`);
 }
 
 function degradedFrom(pair: CanonicalPair): CanonicalProduct {
@@ -399,7 +399,7 @@ export function createRealShopeeClient(deps: RealClientDeps): ShopeeClient {
   const now = deps.nowMs ?? Date.now;
 
   let account: AccountClient | undefined;
-  if (deps.accountKeys && (deps.accountKeysState ?? "sem_acesso") === "ativa") {
+  if (deps.accountKeys && (deps.accountKeysState ?? "no_access") === "active") {
     account = new RealAccount(deps.accountKeys, deps.transport, now);
   }
 

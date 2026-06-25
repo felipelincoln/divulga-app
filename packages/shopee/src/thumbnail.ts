@@ -16,7 +16,7 @@ import sharp from "sharp";
 import { fetchRealThumbnail } from "./rede.js";
 
 /** Modo de composição da imagem do card. */
-export type ThumbnailMode = "original" | "paisagem";
+export type ThumbnailMode = "original" | "landscape";
 
 const LANDSCAPE_SUFFIX = "#paisagem-1200x630;bg=";
 
@@ -40,7 +40,7 @@ export function parseImageRef(ref: string): ParsedImageRef {
   }
   const url = ref.slice(0, i);
   const bg = ref.slice(i + LANDSCAPE_SUFFIX.length) || "#ffffff";
-  return { url, mode: "paisagem", bg };
+  return { url, mode: "landscape", bg };
 }
 
 /** #rrggbb → {r,g,b} (default branco se inválido), p/ o background do sharp. */

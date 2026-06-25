@@ -44,7 +44,7 @@ export function defaultCentralTokenBucket(): TokenBucket {
 export interface CreateShopeeFromEnvOpts {
   /** Chaves DA CONTA (habilita conversão de afiliado) — opcional. */
   accountKeys?: AccountKeys;
-  accountKeysState?: RealClientDeps["estadoChavesConta"];
+  accountKeysState?: RealClientDeps["accountKeysState"];
   /** Permite injetar env/token-bucket em teste; default = process.env + padrão. */
   env?: NodeJS.ProcessEnv;
   tokenBucket?: TokenBucket;

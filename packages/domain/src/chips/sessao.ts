@@ -46,7 +46,7 @@ export interface ChipSessionDeps {
   /** Descarta a credencial cifrada + emite alerta (logout terminal). */
   discardCredential: (e: LoggedOutEvent) => Promise<void>;
   /** Notifica o usuário (chip_deslogado / chip_estacionado). */
-  notify: (type: "chip_deslogado" | "chip_estacionado") => void;
+  notify: (type: "chip_logged_out" | "chip_parked") => void;
   /**
    * Porta de notificações in-app (efeito colateral aditivo). Default = no-op.
    * - queda transitória/replaced/restart → emite `chip_caiu` (alarme que pisca);
@@ -66,7 +66,7 @@ export interface ChipSessionDeps {
 }
 
 export class ChipSession {
-  private state: SessionState = "desconectado";
+  private state: SessionState = "disconnected";
   private consecutiveReconnects = 0;
   private openSinceMs: number | null = null;
   private readonly deps: ChipSessionDeps;
@@ -87,7 +87,7 @@ export class ChipSession {
   }
 
   /** Emite uma notificação de chip (só quando há chipId fiado). Best-effort. */
-  private notifyChip(type: "chip_caiu" | "chip_deslogado" | "chip_estacionado"): void {
+  private notifyChip(type: "chip_dropped" | "chip_logged_out" | "chip_parked"): void {
     if (this.chipId === undefined) return;
     void this.notif.emit({ type, entityRef: this.chipId });
   }
@@ -95,7 +95,7 @@ export class ChipSession {
   /** AUTO-RESOLUÇÃO: o chip reconectou → resolve o alarme `chip_caiu` aberto. */
   private resolveDrop(): void {
     if (this.chipId === undefined) return;
-    void this.notif.resolve({ type: "chip_caiu", entityRef: this.chipId });
+    void this.notif.resolve({ type: "chip_dropped", entityRef: this.chipId });
   }
 
   currentState(): SessionState {
@@ -103,7 +103,7 @@ export class ChipSession {
   }
 
   operable(): boolean {
-    return this.state === "aberto";
+    return this.state === "open";
   }
 
   /** Liga os hooks do transporte e sobe o socket. */
@@ -127,14 +127,14 @@ export class ChipSession {
   }
 
   private onQr(e: QrEvent): void {
-    void this.setState("qr_pendente");
+    void this.setState("qr_pending");
     this.deps.publishQr(e.qr);
   }
 
   private async onOpen(e: OpenEvent): Promise<void> {
     this.consecutiveReconnects = 0;
     this.openSinceMs = this.now().getTime();
-    await this.setState("aberto", e.phone);
+    await this.setState("open", e.phone);
     // AUTO-RESOLUÇÃO: abriu de novo → o alarme `chip_caiu` (queda transitória) some.
     this.resolveDrop();
     this.deps.wakeConsumption();
@@ -157,10 +157,10 @@ export class ChipSession {
 
     switch (e.klass) {
       case "terminal":
-        await this.setState("deslogado");
+        await this.setState("logged_out");
         await this.deps.discardCredential(e);
-        this.deps.notify("chip_deslogado");
-        this.notifyChip("chip_deslogado"); // terminal: pede QR novo (não auto-resolve).
+        this.deps.notify("chip_logged_out");
+        this.notifyChip("chip_logged_out"); // terminal: pede QR novo (não auto-resolve).
         return; // NÃO reconecta
 
       case "replaced":
@@ -170,17 +170,17 @@ export class ChipSession {
           return;
         }
         // Número caiu mas vai tentar voltar → alarme `chip_caiu` (auto-resolve no open).
-        this.notifyChip("chip_caiu");
+        this.notifyChip("chip_dropped");
         this.consecutiveReconnects += 1;
         await this.reconnect(0);
         return;
 
       case "restart":
-        this.notifyChip("chip_caiu"); // 515: caiu, reconecta já (auto-resolve no open).
+        this.notifyChip("chip_dropped"); // 515: caiu, reconecta já (auto-resolve no open).
         await this.reconnect(0);
         return;
 
-      case "transitorio":
+      case "transient":
       default: {
         this.consecutiveReconnects += 1;
         if (this.consecutiveReconnects > TETO_RECONEXOES) {
@@ -188,7 +188,7 @@ export class ChipSession {
           return;
         }
         // Queda transitória: alarme que pisca → coalesce em "1 (×N)"; resolve no open.
-        this.notifyChip("chip_caiu");
+        this.notifyChip("chip_dropped");
         await this.reconnect(this.backoffMs());
         return;
       }
@@ -205,24 +205,24 @@ export class ChipSession {
   }
 
   private async reconnect(delayMs: number): Promise<void> {
-    await this.setState("desconectado");
+    await this.setState("disconnected");
     this.schedule(delayMs, () => void this.deps.transport.connect());
   }
 
   private async park(): Promise<void> {
-    await this.setState("estacionado");
-    this.deps.notify("chip_estacionado");
+    await this.setState("parked");
+    this.deps.notify("chip_parked");
     // Promove o alarme transitório `chip_caiu` ao estado terminal `chip_estacionado`:
     // resolve a queda (não pisca mais) e emite o aviso de estacionamento.
     this.resolveDrop();
-    this.notifyChip("chip_estacionado");
+    this.notifyChip("chip_parked");
     await this.deps.transport.destroy();
   }
 
   /** Perda de lease → destroy imediato (anti split-brain). */
   async lostLease(): Promise<void> {
     await this.deps.transport.destroy();
-    await this.setState("desconectado");
+    await this.setState("disconnected");
   }
 
   /** Desliga os hooks (encerramento do runner). */

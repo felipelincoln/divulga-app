@@ -39,7 +39,7 @@ const slugInput = z
     message: "slug: minúsculas, dígitos e hífens (sem hífen inicial).",
   });
 
-const inviteCriterion = z.enum(["menos_cheio"]);
+const inviteCriterion = z.enum(["least_full"]);
 
 const createInviteInput = z.object({
   slug: slugInput,
@@ -90,7 +90,7 @@ export const invitesRouter = router({
         ctx.accountId,
         (tx) =>
           tx.inviteLink.findMany({
-            where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+            where: { accountId: ctx.accountId, state: { not: "archived" } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: limit + 1,
             ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
@@ -120,7 +120,7 @@ export const invitesRouter = router({
           tx.inviteLink.findUnique({
             where: { id: input.id },
             include: {
-              groups: { include: { group: true } },
+              groups: { include: { grupo: true } },
               _count: { select: { clicks: true } },
             },
           }),
@@ -154,7 +154,7 @@ export const invitesRouter = router({
             accountId: ctx.accountId,
             name: input.name,
             sourceLabel: input.sourceLabel,
-            criterion: input.criterion ?? "menos_cheio",
+            criterion: input.criterion ?? "least_full",
             ...(input.groupIds && input.groupIds.length > 0
               ? { groups: { create: input.groupIds.map((groupId) => ({ groupId })) } }
               : {}),
@@ -203,7 +203,7 @@ export const invitesRouter = router({
         (tx) =>
           tx.inviteLink.update({
             where: { id: input.id },
-            data: { state: "ativo", disabledAt: null },
+            data: { state: "active", disabledAt: null },
           }),
         ctx.db,
       );
@@ -218,7 +218,7 @@ export const invitesRouter = router({
         (tx) =>
           tx.inviteLink.update({
             where: { id: input.id },
-            data: { state: "desabilitado", disabledAt: new Date() },
+            data: { state: "disabled", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -234,7 +234,7 @@ export const invitesRouter = router({
         (tx) =>
           tx.inviteLink.update({
             where: { id: input.id },
-            data: { state: "arquivado", archivedAt: new Date() },
+            data: { state: "archived", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -255,7 +255,7 @@ export const invitesRouter = router({
           }),
         ctx.db,
       );
-      if (!c || c.state === "arquivado") {
+      if (!c || c.state === "archived") {
         throw new TRPCError({ code: "NOT_FOUND", message: "link de convite não encontrado" });
       }
       return { url: publicUrl(c.id) };

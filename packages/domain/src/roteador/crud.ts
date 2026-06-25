@@ -34,7 +34,7 @@ export class InviteLinkStore {
             id: input.id,
             accountId,
             name: input.name,
-            criterion: input.criterion ?? "menos_cheio",
+            criterion: input.criterion ?? "least_full",
             sourceLabel: input.sourceLabel ?? null,
             groups: {
               create: dedup(input.groupIds).map((groupId) => ({ groupId })),
@@ -61,7 +61,7 @@ export class InviteLinkStore {
       accountId,
       async (tx) => {
         const rows = await tx.inviteLink.findMany({
-          where: opts.includeArchived ? {} : { state: { not: "arquivado" } },
+          where: opts.includeArchived ? {} : { state: { not: "archived" } },
           include: { groups: { select: { groupId: true } } },
           orderBy: { createdAt: "asc" },
         });
@@ -75,7 +75,7 @@ export class InviteLinkStore {
   async update(
     accountId: string,
     id: string,
-    patch: { name?: string; criterion?: "menos_cheio"; sourceLabel?: string | null },
+    patch: { name?: string; criterion?: "least_full"; sourceLabel?: string | null },
   ): Promise<InviteLinkView | null> {
     return withAccount(
       accountId,
@@ -137,23 +137,23 @@ export class InviteLinkStore {
 
   /** Habilita (estado=ativo, limpa desabilitado_em). */
   async enable(accountId: string, id: string): Promise<InviteLinkView | null> {
-    return this.setState(accountId, id, "ativo");
+    return this.setState(accountId, id, "active");
   }
 
   /** Desabilita (estado=desabilitado) — não roteia, mas não some. */
   async disable(accountId: string, id: string): Promise<InviteLinkView | null> {
-    return this.setState(accountId, id, "desabilitado");
+    return this.setState(accountId, id, "disabled");
   }
 
   /** Arquiva (tombstone lógico). NUNCA hard-delete. */
   async archive(accountId: string, id: string): Promise<InviteLinkView | null> {
-    return this.setState(accountId, id, "arquivado");
+    return this.setState(accountId, id, "archived");
   }
 
   private async setState(
     accountId: string,
     id: string,
-    state: "ativo" | "desabilitado" | "arquivado",
+    state: "active" | "disabled" | "archived",
   ): Promise<InviteLinkView | null> {
     return withAccount(
       accountId,
@@ -163,8 +163,8 @@ export class InviteLinkStore {
           where: { id },
           data: {
             state,
-            disabledAt: state === "desabilitado" ? now : null,
-            archivedAt: state === "arquivado" ? now : null,
+            disabledAt: state === "disabled" ? now : null,
+            archivedAt: state === "archived" ? now : null,
           },
         });
         return load(tx, id);
@@ -200,9 +200,9 @@ function toView(row: {
   return {
     id: row.id,
     name: row.name,
-    criterion: row.criterion as "menos_cheio",
+    criterion: row.criterion as "least_full",
     sourceLabel: row.sourceLabel,
-    state: row.state as InviteLinkView["estado"],
+    state: row.state as InviteLinkView["state"],
     groupIds: row.groups.map((g) => g.groupId),
   };
 }

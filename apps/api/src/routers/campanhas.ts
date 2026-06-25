@@ -33,18 +33,18 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-const campaignStatus = z.enum(["rascunho", "ativa", "pausada", "arquivada"]);
+const campaignStatus = z.enum(["draft", "active", "paused", "archived"]);
 
 const previewInput = z
   .object({
     title: z.boolean().optional(),
     description: z.boolean().optional(),
-    image: z.enum(["original", "paisagem"]).optional(),
+    image: z.enum(["original", "landscape"]).optional(),
     backgroundColor: z
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/)
       .optional(),
-    mode: z.enum(["card", "midia"]).optional(),
+    mode: z.enum(["card", "media"]).optional(),
   })
   .optional();
 
@@ -52,7 +52,7 @@ const createCampaignInput = z.object({
   name: z.string().min(1),
   templateId: z.string().uuid().optional(),
   couponId: z.string().uuid().optional(),
-  source: z.enum(["grupo_entrada", "colagem"]).optional(),
+  source: z.enum(["entry_group", "paste"]).optional(),
   sourceConfig: z.record(z.unknown()).optional(),
   targetGroupIds: z.array(z.string().uuid()).optional(),
   window: z.object({ start: z.string(), end: z.string() }).optional(),
@@ -97,7 +97,7 @@ export const campaignsRouter = router({
           tx.campaign.findMany({
             where: {
               accountId: ctx.accountId,
-              state: { not: "arquivado" },
+              state: { not: "archived" },
               ...(input?.status ? { status: input.status } : {}),
             },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -123,7 +123,7 @@ export const campaignsRouter = router({
         (tx) =>
           tx.campaign.findUnique({
             where: { id: input.id },
-            include: { groups: true, template: true, coupon: true },
+            include: { groups: true, template: true, cupom: true },
           }),
         ctx.db,
       );
@@ -144,7 +144,7 @@ export const campaignsRouter = router({
               name: input.name,
               templateId: input.templateId,
               couponId: input.couponId,
-              source: input.source ?? "grupo_entrada",
+              source: input.source ?? "entry_group",
               sourceConfig: input.sourceConfig as never,
               window: input.window as never,
               daysOfWeek: input.daysOfWeek ?? [],
@@ -214,7 +214,7 @@ export const campaignsRouter = router({
       return withAccount(
         ctx.accountId,
         (tx) =>
-          tx.campaign.update({ where: { id: input.id }, data: { status: "pausada" } }),
+          tx.campaign.update({ where: { id: input.id }, data: { status: "paused" } }),
         ctx.db,
       );
     }),
@@ -225,7 +225,7 @@ export const campaignsRouter = router({
       return withAccount(
         ctx.accountId,
         (tx) =>
-          tx.campaign.update({ where: { id: input.id }, data: { status: "ativa" } }),
+          tx.campaign.update({ where: { id: input.id }, data: { status: "active" } }),
         ctx.db,
       );
     }),
@@ -239,7 +239,7 @@ export const campaignsRouter = router({
         (tx) =>
           tx.campaign.update({
             where: { id: input.id },
-            data: { state: "arquivado", status: "arquivada", archivedAt: new Date() },
+            data: { state: "archived", status: "archived", archivedAt: new Date() },
           }),
         ctx.db,
       );
@@ -261,7 +261,7 @@ export const campaignsRouter = router({
       // resolver via depsPadraoDaConta.
       const resultPerLine: Array<{
         link: string;
-        status: "valido" | "invalido" | "loja_nao_suportada" | "resolucao_indisponivel";
+        status: "valido" | "invalid" | "store_not_supported" | "resolution_unavailable";
         productId?: string;
         firedGroups?: number;
         reason?: string;
@@ -273,20 +273,20 @@ export const campaignsRouter = router({
           resultPerLine.push({
             link,
             status:
-              r.outcome === "resolvido"
+              r.outcome === "resolved"
                 ? "valido"
-                : r.outcome === "link_invalido"
-                  ? "invalido"
-                  : "resolucao_indisponivel",
+                : r.outcome === "link_invalid"
+                  ? "invalid"
+                  : "resolution_unavailable",
             productId: r.canonicalProductId,
             firedGroups: r.firedGroups,
-            ...(r.outcome !== "resolvido" && { reason: r.outcome }),
+            ...(r.outcome !== "resolved" && { reason: r.outcome }),
           });
         } catch (err) {
           resultPerLine.push({
             link,
-            status: "resolucao_indisponivel",
-            reason: err instanceof Error ? err.message : "erro",
+            status: "resolution_unavailable",
+            reason: err instanceof Error ? err.message : "error",
           });
         }
       }
@@ -314,7 +314,7 @@ export const campaignsRouter = router({
       return {
         items: items.map((r) => ({
           linkId: r.id,
-          link: r.rawLink,
+          link: r.linkCru,
           receivedAt: r.createdAt,
           status: r.status,
           reason: r.reason ?? undefined,
@@ -339,7 +339,7 @@ export const campaignsRouter = router({
         ctx.accountId,
         (tx) =>
           tx.job.groupBy({
-            by: ["estado"],
+            by: ["state"],
             where: { accountId: ctx.accountId, batchId: input.id },
             _count: { _all: true },
           }),
@@ -353,7 +353,7 @@ export const campaignsRouter = router({
           {
             batchId: input.id,
             perState,
-            revertible: (perState["pendente"] ?? 0) > 0 || (perState["entregue"] ?? 0) > 0,
+            revertible: (perState["pending"] ?? 0) > 0 || (perState["delivered"] ?? 0) > 0,
           },
         ],
       };
@@ -382,12 +382,12 @@ export const campaignsRouter = router({
         idempotencyKey: ctx.idempotencyKey,
         who: "operador",
       });
-      if (r.outcome !== "resolvido") {
+      if (r.outcome !== "resolved") {
         // link inválido (não é produto) ou resolução transitória indisponível.
         throw new TRPCError({
-          code: r.outcome === "link_invalido" ? "BAD_REQUEST" : "TIMEOUT",
+          code: r.outcome === "link_invalid" ? "BAD_REQUEST" : "TIMEOUT",
           message:
-            r.outcome === "link_invalido"
+            r.outcome === "link_invalid"
               ? "link não resolve em produto (forçar só vale p/ produto da campanha)"
               : "resolução do produto indisponível agora — tente de novo",
         });

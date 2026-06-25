@@ -52,7 +52,7 @@ export const chipsRouter = router({
       ctx.accountId,
       (tx) =>
         tx.chip.findMany({
-          where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+          where: { accountId: ctx.accountId, state: { not: "archived" } },
           orderBy: { createdAt: "desc" },
         }),
       ctx.db,
@@ -92,7 +92,7 @@ export const chipsRouter = router({
             }),
             ...(input.warmupOn !== undefined && {
               warmupOn: input.warmupOn,
-              rampState: input.warmupOn ? "aquecendo" : "aquecido",
+              rampState: input.warmupOn ? "warming" : "warmed",
             }),
           },
         }),
@@ -117,7 +117,7 @@ export const chipsRouter = router({
             // desligar aquecimento marca o chip como aquecido (orquestracao-chips).
             ...(input.warmupOn !== undefined && {
               warmupOn: input.warmupOn,
-              ...(input.warmupOn ? {} : { rampState: "aquecido" as const }),
+              ...(input.warmupOn ? {} : { rampState: "warmed" as const }),
             }),
           },
         }),
@@ -134,7 +134,7 @@ export const chipsRouter = router({
         (tx) =>
           tx.chip.update({
             where: { id: input.id },
-            data: { state: "ativo", disabledAt: null },
+            data: { state: "active", disabledAt: null },
           }),
         ctx.db,
       );
@@ -148,7 +148,7 @@ export const chipsRouter = router({
         (tx) =>
           tx.chip.update({
             where: { id: input.id },
-            data: { state: "desabilitado", disabledAt: new Date() },
+            data: { state: "disabled", disabledAt: new Date() },
           }),
         ctx.db,
       );
@@ -165,7 +165,7 @@ export const chipsRouter = router({
           await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
           return tx.chip.update({
             where: { id: input.id },
-            data: { state: "arquivado", archivedAt: new Date(), sessionState: "deslogado" },
+            data: { state: "archived", archivedAt: new Date(), sessionState: "logged_out" },
           });
         },
         ctx.db,
@@ -190,12 +190,12 @@ export const chipsRouter = router({
             where: { id: input.id },
             select: { sessionState: true },
           });
-          if (current.sessionState === "aberto") {
+          if (current.sessionState === "open") {
             return { started: false, alreadyConnected: true, chipId: input.id };
           }
           await tx.chip.update({
             where: { id: input.id },
-            data: { sessionState: "qr_pendente" },
+            data: { sessionState: "qr_pending" },
           });
           // WIRE-RUNTIME: o supervisor sobe o socket e dispara onQr no pareamento.
           return { started: true, alreadyConnected: false, chipId: input.id };
@@ -214,7 +214,7 @@ export const chipsRouter = router({
           await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
           await tx.chip.update({
             where: { id: input.id },
-            data: { sessionState: "deslogado", phone: null },
+            data: { sessionState: "logged_out", phone: null },
           });
         },
         ctx.db,
@@ -233,7 +233,7 @@ export const chipsRouter = router({
       ctx.accountId,
       async (tx) => {
         const chips = await tx.chip.findMany({
-          where: { accountId: ctx.accountId, state: { not: "arquivado" } },
+          where: { accountId: ctx.accountId, state: { not: "archived" } },
           include: {
             dailyBalances: {
               where: { day: new Date(today.toISOString().slice(0, 10)) },
@@ -243,7 +243,7 @@ export const chipsRouter = router({
         });
         const account = await tx.account.findUnique({ where: { id: ctx.accountId } });
         const depth = await tx.job.count({
-          where: { accountId: ctx.accountId, state: "pendente" },
+          where: { accountId: ctx.accountId, state: "pending" },
         });
 
         const perChip = chips.map((c) => {

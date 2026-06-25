@@ -11,7 +11,7 @@ import { TokenBucket } from "./token-bucket.js";
 import type { DnsResolver, Fetcher } from "./anti-ssrf.js";
 
 const CENTRAL = { appId: "CENTRAL", appSecret: "central-secret" };
-const CHAVES_CONTA = { appId: "CONTA", appSecret: "conta-secret" };
+const CHAVES_ACCOUNT = { appId: "CONTA", appSecret: "conta-secret" };
 
 const dnsNoop: DnsResolver = async () => ["1.2.3.4"];
 const fetchNoop: Fetcher = async () => ({ status: 200, body: Buffer.from("") });
@@ -19,8 +19,8 @@ const fetchNoop: Fetcher = async () => ({ status: 200, body: Buffer.from("") });
 function clienteComConta(transport: Transport) {
   return createRealShopeeClient({
     central: CENTRAL,
-    accountKeys: CHAVES_CONTA,
-    accountKeysState: "ativa",
+    accountKeys: CHAVES_ACCOUNT,
+    accountKeysState: "active",
     transport,
     tokenBucket: new TokenBucket({
       globalCapacity: 100,
@@ -86,7 +86,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     const out = await cli.account!.pullCommissionReport({
       since: new Date(0),
       until: new Date(2_000_000),
-      mode: "ao_vivo",
+      mode: "live",
     });
     expect(out).toEqual([
       { conversionId: "c1", utmContent: "camp1-grp1", liveRevenue: 12.34, validatedRevenue: null },
@@ -128,7 +128,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     const out = await cli.account!.pullCommissionReport({
       since: new Date(0),
       until: new Date(1000),
-      mode: "ao_vivo",
+      mode: "live",
     });
     expect(out.map((c) => c.conversionId)).toEqual(["a", "b"]);
     // a 2ª chamada carrega o scrollId da 1ª página.
@@ -171,14 +171,14 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
         json: { data: { conversionReport: { nodes: [], pageInfo: { hasNextPage: false } } } },
       };
     });
-    await cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "ao_vivo" });
-    expect(headersVistos[0]!.Authorization).toContain(`Credential=${CHAVES_CONTA.appId}`);
+    await cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "live" });
+    expect(headersVistos[0]!.Authorization).toContain(`Credential=${CHAVES_ACCOUNT.appId}`);
   });
 
   it("5xx → erro transitório (não falha de chave)", async () => {
     const cli = clienteComConta(async () => ({ status: 502, json: {} }));
     await expect(
-      cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "ao_vivo" }),
-    ).rejects.toMatchObject({ kind: "erro_transitorio" });
+      cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "live" }),
+    ).rejects.toMatchObject({ kind: "transient_error" });
   });
 });

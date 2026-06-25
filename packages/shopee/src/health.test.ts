@@ -31,7 +31,7 @@ describe("bodyHealthProbe", () => {
 describe("sondarChavesConta — classifica o estado real", () => {
   it("200 + data (sem erros) → ativa", async () => {
     const { t } = transporteFixo({ status: 200, json: { data: { shopeeOfferV2: { nodes: [] } } } });
-    expect(await probeAccountKeys(CHAVES, t)).toBe("ativa");
+    expect(await probeAccountKeys(CHAVES, t)).toBe("active");
   });
 
   it("erro 10035 (Open API não aprovada) → sem_acesso", async () => {
@@ -39,19 +39,19 @@ describe("sondarChavesConta — classifica o estado real", () => {
       status: 200,
       json: { errors: [{ extensions: { code: 10035 } }] },
     });
-    expect(await probeAccountKeys(CHAVES, t)).toBe("sem_acesso");
+    expect(await probeAccountKeys(CHAVES, t)).toBe("no_access");
   });
 
   it("erro de assinatura (10020/10024) → invalida", async () => {
     const { t: t1 } = transporteFixo({ status: 200, json: { errors: [{ extensions: { code: 10020 } }] } });
-    expect(await probeAccountKeys(CHAVES, t1)).toBe("invalida");
+    expect(await probeAccountKeys(CHAVES, t1)).toBe("invalid");
     const { t: t2 } = transporteFixo({ status: 200, json: { errors: [{ extensions: { code: 10024 } }] } });
-    expect(await probeAccountKeys(CHAVES, t2)).toBe("invalida");
+    expect(await probeAccountKeys(CHAVES, t2)).toBe("invalid");
   });
 
   it("outros códigos de auth → invalida", async () => {
     const { t } = transporteFixo({ status: 200, json: { errors: [{ extensions: { code: 99999 } }] } });
-    expect(await probeAccountKeys(CHAVES, t)).toBe("invalida");
+    expect(await probeAccountKeys(CHAVES, t)).toBe("invalid");
   });
 
   it("5xx → null (transitório: NÃO rebaixa)", async () => {

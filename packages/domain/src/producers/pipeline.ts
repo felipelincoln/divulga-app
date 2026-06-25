@@ -67,18 +67,18 @@ async function resolve(
   rawLink: string,
 ): Promise<
   | { ok: true; canonicalProductId: string; product: ShopeeProduto }
-  | { ok: false; outcome: "link_invalido" | "erro_transitorio" }
+  | { ok: false; outcome: "link_invalid" | "transient_error" }
 > {
   const now = (deps.now ?? (() => new Date()))();
 
   // A.1 — cache HIT recente?
   const cache = await readResolution(accountId, rawLink, deps.db);
   if (cache) {
-    if (cache.outcome === "invalido_definitivo") {
-      return { ok: false, outcome: "link_invalido" };
+    if (cache.outcome === "invalid_definitive") {
+      return { ok: false, outcome: "link_invalid" };
     }
-    if (cache.outcome === "falha_transitoria") {
-      return { ok: false, outcome: "erro_transitorio" };
+    if (cache.outcome === "transient_failure") {
+      return { ok: false, outcome: "transient_error" };
     }
     // resolvido: precisamos do produto p/ montar. Mesmo com HIT, re-resolvemos
     // p/ o snapshot do produto (barato no fake; no real o produto_canonico já
@@ -88,22 +88,22 @@ async function resolve(
   // A.2 — miss/resolvido: resolve via chave central (3 desfechos).
   const desf = await deps.shopee.central.resolve(rawLink, accountId);
 
-  if (desf.type === "invalido_definitivo") {
-    await saveResolution(accountId, rawLink, { outcome: "invalido_definitivo" }, deps.db);
-    return { ok: false, outcome: "link_invalido" };
+  if (desf.type === "invalid_definitive") {
+    await saveResolution(accountId, rawLink, { outcome: "invalid_definitive" }, deps.db);
+    return { ok: false, outcome: "link_invalid" };
   }
-  if (desf.type === "falha_transitoria") {
+  if (desf.type === "transient_failure") {
     await saveResolution(
       accountId,
       rawLink,
       {
-        outcome: "falha_transitoria",
+        outcome: "transient_failure",
         attempts: (cache?.attempts ?? 0) + 1,
         nextAttemptAt: new Date(now.getTime() + 60_000),
       },
       deps.db,
     );
-    return { ok: false, outcome: "erro_transitorio" };
+    return { ok: false, outcome: "transient_error" };
   }
 
   // resolvido → get-or-create do produto canônico (cross-conta, sem RLS).
@@ -111,7 +111,7 @@ async function resolve(
   await saveResolution(
     accountId,
     rawLink,
-    { outcome: "resolvido", canonicalProductId },
+    { outcome: "resolved", canonicalProductId },
     deps.db,
   );
   return { ok: true, canonicalProductId, product: desf.product };
@@ -192,9 +192,9 @@ async function groupLink(
     // CHAVES DA CONTA falharam EM OPERAÇÃO (era ativa) → avisa o usuário e pausa a
     // campanha (nunca cai pra genérico em silêncio). Efeito colateral aditivo: a
     // notificação é best-effort e o throw original PROPAGA inalterado (rollback).
-    if (err instanceof ShopeeError && err.kind === "chaves_invalidas") {
+    if (err instanceof ShopeeError && err.kind === "invalid_keys") {
       await (deps.notif ?? NOTIF_NOOP).emit({
-        type: "chaves_shopee_falharam",
+        type: "shopee_keys_failed",
         entityRef: e.accountId,
       });
     }
@@ -212,9 +212,9 @@ export interface PreparedPost {
 }
 
 export type PrepareResult =
-  | { outcome: "link_invalido" | "erro_transitorio" }
+  | { outcome: "link_invalid" | "transient_error" }
   | {
-      outcome: "resolvido";
+      outcome: "resolved";
       canonicalProductId: string;
       cycle: bigint;
       posts: PreparedPost[];
@@ -260,12 +260,12 @@ export async function prepareCampaignPosts(
       variables: e.campaign.variables,
       coupon: e.campaign.coupon ?? null,
       preview: e.campaign.preview,
-      mode: e.campaign.previewMode === "midia" ? "midia" : "card",
+      mode: e.campaign.previewMode === "media" ? "media" : "card",
     });
     posts.push({ groupId, post, templateVersion, link, rateKey: groupId });
   }
 
-  return { outcome: "resolvido", canonicalProductId, cycle, posts };
+  return { outcome: "resolved", canonicalProductId, cycle, posts };
 }
 
 /**
@@ -279,7 +279,7 @@ export async function processLink(
 ): Promise<ProcessLinkResult> {
   const now = (deps.now ?? (() => new Date()))();
   const empty: ProcessLinkResult = {
-    outcome: "resolvido",
+    outcome: "resolved",
     expectedGroups: 0,
     firedGroups: 0,
     groupsInCooldown: 0,
@@ -293,9 +293,9 @@ export async function processLink(
     // não resolveu agora → "resolução indisponível" (entidade=campanha; reenfileire
     // manual). Coalesce na janela do catálogo. `link_invalido` é desfecho normal de
     // borda (link ruim do usuário) e NÃO notifica.
-    if (res.outcome === "erro_transitorio") {
+    if (res.outcome === "transient_error") {
       await (deps.notif ?? NOTIF_NOOP).emit({
-        type: "resolucao_indisponivel",
+        type: "resolution_unavailable",
         entityRef: e.campaign.campaignId,
       });
     }
@@ -314,7 +314,7 @@ export async function processLink(
     // nem chega a gravar pedido por não ter grupo). Fiar na borda da fila que
     // marca `aguardando_cobertura`, chamando emitir({tipo:'grupo_descoberto',
     // entidadeRef: grupoId}) — o próprio emitir() reconfere o gate. Deferido.
-    return { ...empty, outcome: "resolvido", canonicalProductId, expectedGroups: 0 };
+    return { ...empty, outcome: "resolved", canonicalProductId, expectedGroups: 0 };
   }
 
   const cycle = cooldownCycle(now.getTime(), e.campaign.cooldownDurationMs);
@@ -370,15 +370,15 @@ export async function processLink(
           variables: e.campaign.variables,
           coupon: e.campaign.coupon ?? null,
           preview: e.campaign.preview,
-          mode: e.campaign.previewMode === "midia" ? "midia" : "card",
+          mode: e.campaign.previewMode === "media" ? "media" : "card",
         });
 
         // (3) PEDIDO + OUTBOX na MESMA TX.
         const envelope: Job = {
           job_id: jobId,
-          account_id: e.accountId as Job["conta_id"],
-          group_id: groupId as Job["grupo_id"],
-          source: { type: "campanha", campaign_id: e.campaign.campaignId as never },
+          account_id: e.accountId as Job["account_id"],
+          group_id: groupId as Job["group_id"],
+          source: { type: "campaign", campaign_id: e.campaign.campaignId as never },
           batch_id: e.campaign.campaignId as Job["batch_id"],
           rate_key: groupId as string as Job["rate_key"], // campanha: rate_key = grupo
           post,
@@ -419,7 +419,7 @@ export async function processLink(
   }
 
   return {
-    outcome: "resolvido",
+    outcome: "resolved",
     canonicalProductId,
     expectedGroups: groups.length,
     firedGroups,
@@ -441,13 +441,13 @@ export async function processLink(
  *    `tickGating` da fila promove a `elegivel` respeitando janela/dias/intervalo
  *    por rate_key (a posse do gating fino fica na fila).
  */
-export function jobRow(envelope: Job, now: Date): Prisma.PedidoCreateManyInput {
+export function jobRow(envelope: Job, now: Date): Prisma.JobCreateManyInput {
   const freePass = !envelope.blast_policy;
   return {
     jobId: envelope.job_id,
     accountId: envelope.account_id,
     groupId: envelope.group_id,
-    source: envelope.source.type as Prisma.PedidoCreateManyInput["origem"],
+    source: envelope.source.type as Prisma.JobCreateManyInput["source"],
     batchId: envelope.batch_id,
     rateKey: envelope.rate_key,
     post: envelope.post as Prisma.InputJsonValue,
@@ -455,8 +455,8 @@ export function jobRow(envelope: Job, now: Date): Prisma.PedidoCreateManyInput {
     blastPolicy: envelope.blast_policy
       ? (envelope.blast_policy as Prisma.InputJsonValue)
       : Prisma.JsonNull,
-    state: "pendente",
-    subState: freePass ? "elegivel" : "aguardando_janela",
+    state: "pending",
+    subState: freePass ? "eligible" : "awaiting_window",
     availableAt: now,
     depositedAt: now,
   };

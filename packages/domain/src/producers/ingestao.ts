@@ -47,7 +47,7 @@ export interface IngestionDeps extends PipelineDeps {
     entryGroupJid: string,
   ) => Promise<CampaignSnapshot | null>;
   /** aplica o react no WhatsApp (best-effort, pós-commit). Opcional. */
-  applyReact?: (msg: InboundMsg, reaction: "ampulheta" | FinalReaction) => Promise<void>;
+  applyReact?: (msg: InboundMsg, reaction: "hourglass" | FinalReaction) => Promise<void>;
   /** confere o echo-guard durável por messageId. Opcional (default: sem guard). */
   isEcho?: (chipId: string, messageId: string) => Promise<boolean>;
 }
@@ -55,11 +55,11 @@ export interface IngestionDeps extends PipelineDeps {
 export interface IngestionResult {
   /** por que o handler terminou. */
   outcome:
-    | "ignorado_eco"
-    | "ignorado_sem_link"
-    | "ignorado_duplicado"
-    | "ignorado_sem_campanha"
-    | "processado";
+    | "ignored_echo"
+    | "ignored_no_link"
+    | "ignored_duplicate"
+    | "ignored_no_campaign"
+    | "processed";
   reaction?: FinalReaction | null;
 }
 
@@ -72,13 +72,13 @@ export async function onInbound(
 
   // 1. Echo-guard.
   if (deps.isEcho && (await deps.isEcho(m.chipId, m.messageId))) {
-    return { outcome: "ignorado_eco" };
+    return { outcome: "ignored_echo" };
   }
 
   // 2. Extrai o link.
   const rawLink = extractShopeeLink(m.text);
   if (!rawLink) {
-    return { outcome: "ignorado_sem_link" };
+    return { outcome: "ignored_no_link" };
   }
 
   // 3. DEDUP DURÁVEL cross-chip — exatamente 1 chip vence.
@@ -94,13 +94,13 @@ export async function onInbound(
     deps.db,
   );
   if (won === 0) {
-    return { outcome: "ignorado_duplicado" };
+    return { outcome: "ignored_duplicate" };
   }
 
   // 4. Resolve a campanha-alvo.
   const campaign = await deps.loadCampaignByEntryGroup(m.accountId, m.entryGroupJid);
   if (!campaign) {
-    return { outcome: "ignorado_sem_campanha" };
+    return { outcome: "ignored_no_campaign" };
   }
 
   // 5. Abre o link status + react ⌛.
@@ -111,7 +111,7 @@ export async function onInbound(
     key: m.key,
     rawLink,
   });
-  await deps.applyReact?.(m, "ampulheta");
+  await deps.applyReact?.(m, "hourglass");
 
   // 6. Pipeline (§1).
   const result = await processLink(deps, {
@@ -140,7 +140,7 @@ export async function onInbound(
     (tx) =>
       tx.ingestionDedup.update({
         where: {
-          contaId_grupoEntradaJid_messageId: {
+          accountId_entryGroupJid_messageId: {
             accountId: m.accountId,
             entryGroupJid: m.entryGroupJid,
             messageId: m.messageId,
@@ -151,5 +151,5 @@ export async function onInbound(
     deps.db,
   );
 
-  return { outcome: "processado", reaction };
+  return { outcome: "processed", reaction };
 }

@@ -58,7 +58,7 @@ export async function blastQuick(
             blastId: e.blastId,
             accountId: e.accountId,
             message: e.message,
-            aggregateStatus: "enviando",
+            aggregateStatus: "sending",
             createdAt: now,
           },
         ],
@@ -74,14 +74,14 @@ export async function blastQuick(
         });
 
         const post: Job["post"] = e.media
-          ? { type: "midia", text: e.message, media: e.media }
+          ? { type: "media", text: e.message, media: e.media }
           : { type: "card", text: e.message }; // raw, sem prévia/montagem
 
         const envelope: Job = {
           job_id: jobId,
-          account_id: e.accountId as Job["conta_id"],
-          group_id: groupId as Job["grupo_id"],
-          source: { type: "disparo_rapido", blast_id: e.blastId as never },
+          account_id: e.accountId as Job["account_id"],
+          group_id: groupId as Job["group_id"],
+          source: { type: "quick_blast", blast_id: e.blastId as never },
           batch_id: e.blastId as string as Job["batch_id"],
           rate_key: `rapido:${e.blastId}` as Job["rate_key"], // DISJUNTO
           post,

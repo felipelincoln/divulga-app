@@ -60,11 +60,11 @@ export interface RevertDeps {
 
 /** Desfecho por pedido no relatório do lote. */
 export type RevertOutcome =
-  | "cancelado" // pendente → nao_entregue (tombstone)
-  | "revogado" // já enviado, revoke aceito dentro da janela
-  | "fora_da_janela" // tentou apagar e o WhatsApp recusou
-  | "nao_acionavel" // nem deu p/ tentar (fila/transporte indisponível, número deslogado)
-  | "revogacao_pendente"; // em voo: revogar-ao-confirmar marcado
+  | "cancelled" // pendente → nao_entregue (tombstone)
+  | "revoked" // já enviado, revoke aceito dentro da janela
+  | "out_of_window" // tentou apagar e o WhatsApp recusou
+  | "not_actionable" // nem deu p/ tentar (fila/transporte indisponível, número deslogado)
+  | "revocation_pending"; // em voo: revogar-ao-confirmar marcado
 
 export interface ReportItem {
   jobId: string;
@@ -109,7 +109,7 @@ export async function revert(
     accountId,
     (tx) =>
       tx.revertBatch.findUnique({
-        where: { contaId_batchId: { accountId, batchId } },
+        where: { accountId_batchId: { accountId, batchId } },
         select: { report: true },
       }),
     deps.db,
@@ -162,7 +162,7 @@ export async function revert(
 
   // (3) Cancelados pela fila entram no relatório como "cancelado".
   for (const id of cancelled) {
-    report.push({ jobId: id, outcome: "cancelado" });
+    report.push({ jobId: id, outcome: "cancelled" });
   }
 
   // (4) Por despacho, classifica e aciona o revoke.
@@ -174,7 +174,7 @@ export async function revert(
     if (d.sendCalled && !d.ackReceived) {
       report.push({
         jobId: d.jobId,
-        outcome: "revogacao_pendente",
+        outcome: "revocation_pending",
         chipId: d.chipId,
         messageId: d.messageId,
         groupId: d.groupId,
@@ -192,7 +192,7 @@ export async function revert(
     // despacho registrado mas send NÃO chamado: o pedido não tocou o wire. Se a
     // fila não o cancelou (em_lease no momento do cancel, ou fila caiu), é
     // não-acionável via revoke — o lote é best-effort e reporta honestamente.
-    report.push({ jobId: d.jobId, outcome: "nao_acionavel" });
+    report.push({ jobId: d.jobId, outcome: "not_actionable" });
   }
   void queueDown;
 
@@ -215,11 +215,11 @@ export async function revert(
   //     não pôde ser desfeita (fora da janela / não acionável). Emite UMA vez por
   //     lote (entidade = batch_id). Best-effort, pós-gravação durável.
   const partial = report.some(
-    (i) => i.outcome === "fora_da_janela" || i.outcome === "nao_acionavel",
+    (i) => i.outcome === "out_of_window" || i.outcome === "not_actionable",
   );
   if (partial) {
     const notif = deps.notif ?? NOTIF_NOOP;
-    await notif.emit({ type: "reverter_parcial", entityRef: batchId });
+    await notif.emit({ type: "revert_partial", entityRef: batchId });
   }
 
   return { batchId, report, idempotent: false };
@@ -253,7 +253,7 @@ export async function revokeOnConfirm(
   for (const batch of batches) {
     const rel = batch.report as unknown as ReportItem[];
     const idx = rel.findIndex(
-      (i) => i.jobId === jobId && i.outcome === "revogacao_pendente",
+      (i) => i.jobId === jobId && i.outcome === "revocation_pending",
     );
     if (idx < 0) continue;
 
@@ -265,7 +265,7 @@ export async function revokeOnConfirm(
       groupId: item.groupId ?? "",
       sendCalled: true,
       ackReceived: true,
-      state: "entregue",
+      state: "delivered",
       subState: null,
     });
 
@@ -307,16 +307,16 @@ async function revokeNow(
   },
 ): Promise<RevertOutcome> {
   const transport = deps.transportByChip(d.chipId);
-  if (!transport) return "nao_acionavel"; // só o número que enviou revoga; deslogado.
+  if (!transport) return "not_actionable"; // só o número que enviou revoga; deslogado.
 
   const jid = await deps.groupJid(d.groupId);
-  if (!jid) return "nao_acionavel";
+  if (!jid) return "not_actionable";
 
   try {
     await transport.revoke(jid as Jid, d.messageId as MessageId);
-    return "revogado";
+    return "revoked";
   } catch {
     // best-effort: fora da janela / WhatsApp recusou.
-    return "fora_da_janela";
+    return "out_of_window";
   }
 }

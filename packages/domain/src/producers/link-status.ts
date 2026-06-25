@@ -43,9 +43,9 @@ export async function openLinkStatus(
           campaignId: args.campaignId,
           messageId: args.messageId,
           key: args.key as never,
-          rawLink: args.rawLink,
-          status: "recebido",
-          reactionApplied: "ampulheta",
+          linkCru: args.rawLink,
+          status: "received",
+          reactionApplied: "hourglass",
           createdAt: now,
         },
         select: { id: true },
@@ -88,7 +88,7 @@ export async function seedLinkStatusCount(
   const now = (deps.now ?? (() => new Date()))();
 
   // erro_transitorio mantém ⌛: nada a semear nem a fixar (reagendável).
-  if (r.outcome === "erro_transitorio") return null;
+  if (r.outcome === "transient_error") return null;
 
   // Sem grupo disparado → não haverá terminal: fecha já (❌ ou ⚠️).
   if (r.firedGroups === 0) {
@@ -118,28 +118,28 @@ export async function seedLinkStatusCount(
 }
 
 interface Transition {
-  status: "concluido" | "parcial" | "nao_disparou" | "recebido";
-  reaction: "ampulheta" | "check" | "warn" | "x";
+  status: "completed" | "partial" | "not_blasted" | "received";
+  reaction: "hourglass" | "check" | "warn" | "x";
   reason?: string;
 }
 
 /** Mapa de transição (do DESIGN §2). */
 export function fanoutTransition(r: ProcessLinkResult): Transition {
-  if (r.outcome === "erro_transitorio") {
+  if (r.outcome === "transient_error") {
     // permanece ⌛ — o link fica reagendável.
-    return { status: "recebido", reaction: "ampulheta" };
+    return { status: "received", reaction: "hourglass" };
   }
-  if (r.outcome === "link_invalido" || r.expectedGroups === 0) {
-    return { status: "nao_disparou", reaction: "x", reason: "link inválido ou sem cobertura" };
+  if (r.outcome === "link_invalid" || r.expectedGroups === 0) {
+    return { status: "not_blasted", reaction: "x", reason: "link inválido ou sem cobertura" };
   }
   if (r.firedGroups === r.expectedGroups && r.firedGroups > 0) {
-    return { status: "concluido", reaction: "check" };
+    return { status: "completed", reaction: "check" };
   }
   if (r.firedGroups > 0) {
-    return { status: "parcial", reaction: "warn", reason: "parte dos grupos disparou" };
+    return { status: "partial", reaction: "warn", reason: "parte dos grupos disparou" };
   }
   // gruposDisparados == 0 mas havia esperados (todos em cooldown) → ⚠️.
-  return { status: "parcial", reaction: "warn", reason: "todos os grupos em cooldown" };
+  return { status: "partial", reaction: "warn", reason: "todos os grupos em cooldown" };
 }
 
 /**
@@ -158,7 +158,7 @@ export async function closeLinkStatusFanout(
   const t = fanoutTransition(r);
 
   // erro_transitorio mantém ⌛: nada a fixar.
-  if (t.reaction === "ampulheta") return null;
+  if (t.reaction === "hourglass") return null;
 
   return withAccount(
     accountId,

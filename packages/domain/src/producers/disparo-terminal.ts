@@ -27,7 +27,7 @@ export interface BlastTerminalDeps {
 }
 
 /** Status agregado do disparo (espelha enum DisparoStatus). */
-export type BlastAggregateStatus = "concluido" | "parcial" | "falhou";
+export type BlastAggregateStatus = "completed" | "partial" | "failed";
 
 interface AggregateRow {
   total: bigint;
@@ -46,9 +46,9 @@ export function decideBlastStatus(c: {
 }): BlastAggregateStatus | null {
   if (c.total === 0) return null; // sem pedidos: nada a fechar.
   if (c.pending > 0) return null; // quórum incompleto → continua `enviando`.
-  if (c.delivered === 0) return "falhou"; // nenhum recebeu.
-  if (c.delivered === c.total) return "concluido"; // todos entregues.
-  return "parcial"; // alguns sim, outros não.
+  if (c.delivered === 0) return "failed"; // nenhum recebeu.
+  if (c.delivered === c.total) return "completed"; // todos entregues.
+  return "partial"; // alguns sim, outros não.
 }
 
 /**

@@ -77,9 +77,9 @@ export interface CanonicalProduct {
  * (integracao-shopee §Dado do produto "Classifica o resultado em 3 desfechos".)
  */
 export type ResolutionOutcome =
-  | { readonly type: "resolvido"; readonly product: CanonicalProduct }
-  | { readonly type: "invalido_definitivo"; readonly reason: string }
-  | { readonly type: "falha_transitoria"; readonly reason: string };
+  | { readonly type: "resolved"; readonly product: CanonicalProduct }
+  | { readonly type: "invalid_definitive"; readonly reason: string }
+  | { readonly type: "transient_failure"; readonly reason: string };
 
 // ────────────────────────────────────────────────────────────────────────────
 // Chaves da conta (geram link de afiliado) vs chave central (só-leitura)
@@ -135,7 +135,7 @@ export const SUBID_RE = /^[A-Za-z0-9]{1,50}$/;
 export function assertSubIdValid(value: string, label: string): void {
   if (!SUBID_RE.test(value)) {
     throw new ShopeeError(
-      "subid_invalido",
+      "subid_invalid",
       `subId ${label} inválido: "${value}" — precisa ser alfanumérico, sem "-"/"_", 1..50 chars (Shopee erro 11001)`,
     );
   }
@@ -146,13 +146,13 @@ export function assertSubIdValid(value: string, label: string): void {
 // ────────────────────────────────────────────────────────────────────────────
 
 export type ShopeeErrorKind =
-  | "subid_invalido"
-  | "link_invalido"
-  | "erro_transitorio"
-  | "ssrf_bloqueado"
-  | "central_nao_gera_link" // INVARIANTE física: chave central nunca gera link
-  | "quota_esgotada"
-  | "chaves_invalidas";
+  | "subid_invalid"
+  | "link_invalid"
+  | "transient_error"
+  | "ssrf_blocked"
+  | "central_does_not_generate_link" // INVARIANTE física: chave central nunca gera link
+  | "quota_exhausted"
+  | "invalid_keys";
 
 /** Erro de domínio do pacote Shopee — `kind` discrimina o caso. */
 export class ShopeeError extends Error {

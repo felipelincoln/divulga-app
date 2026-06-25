@@ -22,9 +22,9 @@ import type { Prisma } from "@divulga/db";
 // FeedbackTerminal) usam o sabor ZOD. Para um único sabor consistente em toda a
 // fila — e p/ que Reserva.id_pedido case com Pedido.id_pedido sem casts —
 // derivamos os ids dos campos desses objetos (sem importar zod direto).
-export type JobId = Job["id_pedido"];
-export type AccountId = Job["conta_id"];
-export type GroupId = Job["grupo_id"];
+export type JobId = Job["job_id"];
+export type AccountId = Job["account_id"];
+export type GroupId = Job["group_id"];
 export type ChipId = DispatchRecord["chip_id"];
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -38,8 +38,8 @@ export type ChipId = DispatchRecord["chip_id"];
  *  - tombstoned : id já terminalizou/cancelou — NÃO ressuscita (replay = no-op).
  */
 export type DepositResult =
-  | { result: "depositado"; job_id: JobId }
-  | { result: "duplicado"; job_id: JobId }
+  | { result: "deposited"; job_id: JobId }
+  | { result: "duplicate"; job_id: JobId }
   | { result: "tombstoned"; job_id: JobId };
 
 // ───────────────────────────────────────────────────────────────────────────

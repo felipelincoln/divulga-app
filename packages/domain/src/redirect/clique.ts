@@ -45,7 +45,7 @@ export async function registerProductClick(
 ): Promise<Result> {
   const wrapper = await deps.wrappers.resolve(params.slug);
   // Sem wrapper p/ o slug → 404. O slug é inadivinhável: não existir = forja/lixo.
-  if (!wrapper) return { type: "nao_encontrado" };
+  if (!wrapper) return { type: "not_found" };
 
   const ts = (deps.now ?? (() => new Date()))();
   await deps.clicks.saveProduct({
@@ -87,7 +87,7 @@ export async function registerInviteClick(
   params: InviteClickParams,
 ): Promise<Result> {
   const link = await deps.invites.resolveLink(params.inviteLinkId);
-  if (!link) return { type: "nao_encontrado" };
+  if (!link) return { type: "not_found" };
 
   const ts = (deps.now ?? (() => new Date()))();
   const convite = await deps.invites.chooseInvite(params.inviteLinkId);

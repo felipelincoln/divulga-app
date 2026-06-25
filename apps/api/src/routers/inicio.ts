@@ -17,13 +17,13 @@ export const homeRouter = router({
       async (tx) => {
         const [connectedChips, groupsAgg] = await Promise.all([
           tx.chip.count({
-            where: { accountId: ctx.accountId, sessionState: "aberto" },
+            where: { accountId: ctx.accountId, sessionState: "open" },
           }),
           tx.group.aggregate({
             where: {
               accountId: ctx.accountId,
-              state: "ativo",
-              membership: { in: ["ativo", "curado", "cheio"] },
+              state: "active",
+              membership: { in: ["active", "curated", "full"] },
             },
             _count: { _all: true },
             _sum: { membersCount: true },
