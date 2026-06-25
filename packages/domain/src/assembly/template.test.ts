@@ -15,7 +15,7 @@ function render(body: string, m: Record<string, string>): string {
 
 describe("parse + render — tags simples", () => {
   it("substitui tag por valor", () => {
-    expect(render("Olá $nome!", { name: "Mundo" })).toBe("Olá Mundo!");
+    expect(render("Olá $nome!", { nome: "Mundo" })).toBe("Olá Mundo!");
   });
 
   it("tag ausente resolve VAZIO", () => {
@@ -34,29 +34,29 @@ describe("blocos condicionais {{cupom}} / {{^cupom}}", () => {
 
   it("COM cupom: renderiza o bloco positivo (De/Por)", () => {
     const out = render(tpl, {
-      coupon: "ACHADINHO",
-      price: "R$ 99,00",
-      price_with_coupon: "R$ 66,00",
+      cupom: "ACHADINHO",
+      preco: "R$ 99,00",
+      preco_com_cupom: "R$ 66,00",
     });
     expect(out).toBe("De: ~R$ 99,00~\nPor: *R$ 66,00* 🎟️ ACHADINHO");
   });
 
   it("SEM cupom: renderiza o bloco negativo, some o positivo inteiro", () => {
-    const out = render(tpl, { price: "R$ 99,00" });
+    const out = render(tpl, { preco: "R$ 99,00" });
     expect(out).toBe("Por: *R$ 99,00*");
   });
 
   it("bloco positivo some inteiro (texto literal + tags lá dentro) quando vazio", () => {
-    expect(render("X{{cupom}}qualquer $preco coisa{{/cupom}}Y", { price: "R$ 10" })).toBe("XY");
+    expect(render("X{{cupom}}qualquer $preco coisa{{/cupom}}Y", { preco: "R$ 10" })).toBe("XY");
   });
 
   it("{{^tag}} é o inverso — aparece só quando NÃO há valor", () => {
     expect(render("{{^cupom}}sem cupom{{/cupom}}", {})).toBe("sem cupom");
-    expect(render("{{^cupom}}sem cupom{{/cupom}}", { coupon: "X" })).toBe("");
+    expect(render("{{^cupom}}sem cupom{{/cupom}}", { cupom: "X" })).toBe("");
   });
 
   it("predicado vale p/ qualquer tag (ex. {{preco}})", () => {
-    expect(render("{{preco}}tem preço{{/preco}}", { price: "R$ 5" })).toBe("tem preço");
+    expect(render("{{preco}}tem preço{{/preco}}", { preco: "R$ 5" })).toBe("tem preço");
     expect(render("{{preco}}tem preço{{/preco}}", {})).toBe("");
   });
 
@@ -70,16 +70,16 @@ describe("blocos condicionais {{cupom}} / {{^cupom}}", () => {
 
 describe("hermeticidade — valor nunca re-parseado", () => {
   it("$ dentro de um valor sai como texto, não reabre tag", () => {
-    expect(render("$nome", { name: "$preco" })).toBe("$preco");
+    expect(render("$nome", { nome: "$preco" })).toBe("$preco");
   });
 
   it("{{ dentro de um valor não reabre bloco", () => {
-    expect(render("$nome", { name: "{{cupom}}X{{/cupom}}" })).toBe("{{cupom}}X{{/cupom}}");
+    expect(render("$nome", { nome: "{{cupom}}X{{/cupom}}" })).toBe("{{cupom}}X{{/cupom}}");
   });
 
   it("nome de produto com $ e {{ passa literal", () => {
     const out = render("Produto: $nome_produto", {
-      product_name: "Cabo $USB {{50% off}}",
+      nome_produto: "Cabo $USB {{50% off}}",
     });
     expect(out).toBe("Produto: Cabo $USB {{50% off}}");
   });

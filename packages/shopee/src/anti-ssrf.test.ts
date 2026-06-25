@@ -122,7 +122,7 @@ describe("buscarThumbnailSegura — fluxo completo", () => {
   it("recusa imagem acima do teto de bytes", async () => {
     const big = Buffer.concat([jpeg(600, 600), Buffer.alloc(700 * 1024)]);
     const fetch: Fetcher = async () => okImg(big);
-    await expect(fetchSecureThumbnail("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/cap/);
+    await expect(fetchSecureThumbnail("https://shopee.com.br/x", { dns, fetch })).rejects.toThrow(/teto/);
   });
 
   it("recusa dimensão abaixo do mínimo (≥300px)", async () => {

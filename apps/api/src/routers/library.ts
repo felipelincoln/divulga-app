@@ -45,12 +45,12 @@ const statusInactiveActive = z.enum(["active", "inactive"]);
 
 // System tags (mirrors buildPost.SYSTEM_TAGS / 03-api §6 /templates/tags).
 const SYSTEM_TAGS = [
-  "product_name",
+  "nome_produto",
   "preco",
-  "price_with_coupon",
+  "preco_com_cupom",
   "cupom",
-  "coupon_link",
-  "product_link",
+  "link_cupom",
+  "link_produto",
 ] as const;
 
 // ═════════════════════════════════════════════════════════════════════════════

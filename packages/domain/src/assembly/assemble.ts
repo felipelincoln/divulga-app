@@ -30,12 +30,12 @@ import {
 // System tags (montagem-do-post.md §Template). The user's $variables layer on
 // top of these in the environment (but can't mask a system tag).
 const SYSTEM_TAGS = new Set([
-  "product_name",
+  "nome_produto",
   "preco",
-  "price_with_coupon",
+  "preco_com_cupom",
   "cupom",
-  "coupon_link",
-  "product_link",
+  "link_cupom",
+  "link_produto",
 ]);
 
 /**
@@ -106,14 +106,14 @@ export function buildPost(
   // (2b) resolution environment — system tags first, $variables on top (without
   // masking the system ones). Everything is LITERAL TEXT.
   const system: Record<string, string> = {
-    product_name: product.name ?? "",
-    price: priceFmt,
-    price_with_coupon: priceWithCouponFmt,
-    coupon: appliedCoupon.applicable ? appliedCoupon.code : "",
+    nome_produto: product.name ?? "",
+    preco: priceFmt,
+    preco_com_cupom: priceWithCouponFmt,
+    cupom: appliedCoupon.applicable ? appliedCoupon.code : "",
     // no separate coupon-link endpoint: the product link serves both; the
     // {{cupom}} block governs when it appears. (field reserved for the future.)
-    coupon_link: appliedCoupon.applicable ? link : "",
-    product_link: link,
+    link_cupom: appliedCoupon.applicable ? link : "",
+    link_produto: link,
   };
 
   const env: Environment = (slug) => {

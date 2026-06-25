@@ -106,7 +106,7 @@ describe("StaticKeyProvider validação", () => {
   });
 
   it("rejeita mapa vazio", () => {
-    expect(() => new StaticKeyProvider(new Map(), "x")).toThrow(/ao menos uma key/);
+    expect(() => new StaticKeyProvider(new Map(), "x")).toThrow(/ao menos uma chave/);
   });
 
   it("rejeita currentKeyId ausente do mapa", () => {
