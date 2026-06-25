@@ -300,8 +300,9 @@ export function ShopeeForm() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ACCOUNT CONFIG (optional on the screen): timezone, cooldown and active window.
-// config.get → { timezone, cooldownDurationSec, defaultActiveWindow?, ... }
+// ACCOUNT CONFIG (optional on the screen): timezone + cooldown (account-level).
+// The active window is now PER-CAMPAIGN (campaign.window) — no longer here.
+// config.get → { timezone, cooldownDurationSec, ... }
 // config.update → PATCH of the same fields.
 // ─────────────────────────────────────────────────────────────────────────────
 function AccountConfigCard() {
@@ -314,8 +315,6 @@ function AccountConfigCard() {
 
   const [timezone, setTimezone] = useState('')
   const [cooldown, setCooldown] = useState('')
-  const [windowStart, setWindowStart] = useState('')
-  const [windowEnd, setWindowEnd] = useState('')
 
   useEffect(() => {
     if (!data) return
@@ -323,8 +322,6 @@ function AccountConfigCard() {
     setCooldown(
       data.cooldownDurationSec != null ? String(data.cooldownDurationSec) : ''
     )
-    setWindowStart(data.defaultActiveWindow?.start ?? '')
-    setWindowEnd(data.defaultActiveWindow?.end ?? '')
   }, [data])
 
   const save = useMutation(
@@ -346,15 +343,9 @@ function AccountConfigCard() {
       toast.error('Cooldown deve ser um número de segundos (≥ 0)')
       return
     }
-    // the window is only sent if both HH:MM fields are filled in.
-    const window =
-      windowStart && windowEnd
-        ? { start: windowStart, end: windowEnd }
-        : undefined
     save.mutate({
       ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
       ...(cd !== undefined ? { cooldownDurationSec: cd } : {}),
-      ...(window ? { defaultActiveWindow: window } : {}),
     })
   }
 
@@ -363,8 +354,8 @@ function AccountConfigCard() {
       <CardHeader>
         <CardTitle className='text-base'>Configurações da conta</CardTitle>
         <CardDescription>
-          Fuso horário (reset diário dos limites), cooldown entre disparos e
-          janela ativa padrão dos chips.
+          Fuso horário (reset diário dos limites) e cooldown entre disparos. A
+          janela de envio agora é definida por campanha.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -376,7 +367,6 @@ function AccountConfigCard() {
           </p>
         ) : isLoading ? (
           <div className='space-y-4'>
-            <Skeleton className='h-9 w-full' />
             <Skeleton className='h-9 w-full' />
             <Skeleton className='h-9 w-full' />
           </div>
@@ -403,31 +393,6 @@ function AccountConfigCard() {
                 onChange={(e) => setCooldown(e.target.value)}
                 placeholder='0'
               />
-            </div>
-
-            <div className='space-y-2'>
-              <Label>Janela ativa padrão</Label>
-              <div className='flex items-center gap-2'>
-                <Input
-                  aria-label='Início da janela'
-                  type='time'
-                  value={windowStart}
-                  onChange={(e) => setWindowStart(e.target.value)}
-                />
-                <span className='text-muted-foreground'>até</span>
-                <Input
-                  aria-label='Fim da janela'
-                  type='time'
-                  value={windowEnd}
-                  onChange={(e) => setWindowEnd(e.target.value)}
-                />
-              </div>
-              {/* WIRE: the backend stores the window in whole HOURS
-                  (hora_ini/hora_fim) — the time picker's minutes are truncated
-                  in the router (janelaParaContrato/horaDe). */}
-              <p className='text-xs text-muted-foreground'>
-                A janela é gravada em horas inteiras; os minutos são ignorados.
-              </p>
             </div>
 
             <Button type='submit' disabled={save.isPending}>

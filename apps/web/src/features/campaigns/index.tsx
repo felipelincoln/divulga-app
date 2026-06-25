@@ -24,16 +24,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,18 +31,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import {
   Table,
   TableBody,
@@ -65,6 +44,7 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 import { CampaignDetailSheet } from './campaign-detail'
+import { NewCampaignDialog } from './campaign-form'
 import { campaignStatusInfo } from './status'
 
 function StatusBadge({ status }: { status: string }) {
@@ -75,356 +55,6 @@ function StatusBadge({ status }: { status: string }) {
       <span className={cn('me-1 size-2 rounded-full', info.dot)} />
       {info.label}
     </Badge>
-  )
-}
-
-// Select sentinel value for "none" (Radix Select doesn't accept value="").
-const NONE = '__nenhum__'
-
-// REAL campaign-creation form. Wires into trpc.campanhas.create (READ
-// apps/api/src/routers/campanhas.ts → criarCampanhaInput). Only `nome` is
-// required; we expose the most useful direct fields (source, template, coupon,
-// target-groups, convertAffiliate). window/weekdays/interval/preview live
-// outside this simple form — adjustable later via update. // WIRE
-function NewCampaignDialog() {
-  const trpc = useTRPC()
-  const queryClient = useQueryClient()
-
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [source, setSource] = useState<'entry_group' | 'paste'>('entry_group')
-  const [templateId, setTemplateId] = useState<string>(NONE)
-  const [couponId, setCouponId] = useState<string>(NONE)
-  const [targetGroupIds, setTargetGroupIds] = useState<string[]>([])
-  const [convertAffiliate, setConvertAffiliate] = useState(false)
-
-  // ── Post preview ── (goes into the `preview` field of trpc.campanhas.create)
-  const [previewTitle, setPreviewTitle] = useState(true)
-  const [previewDescription, setPreviewDescription] = useState(true)
-  const [previewImage, setPreviewImage] = useState<'original' | 'landscape'>(
-    'original'
-  )
-  const [previewBackgroundColor, setPreviewBackgroundColor] = useState('#ffffff')
-
-  // Selects/multiselect fed by real lists from the backend.
-  const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
-  const groups = groupsQuery.data?.items ?? []
-  const templatesQuery = useQuery(trpc.library.templates.list.queryOptions({}))
-  const templates = templatesQuery.data?.items ?? []
-  const couponsQuery = useQuery(trpc.library.coupons.list.queryOptions({}))
-  const coupons = couponsQuery.data?.items ?? []
-
-  function reset() {
-    setName('')
-    setSource('entry_group')
-    setTemplateId(NONE)
-    setCouponId(NONE)
-    setTargetGroupIds([])
-    setConvertAffiliate(false)
-    setPreviewTitle(true)
-    setPreviewDescription(true)
-    setPreviewImage('original')
-    setPreviewBackgroundColor('#ffffff')
-  }
-
-  const create = useMutation(
-    trpc.campaigns.create.mutationOptions({
-      onSuccess: async () => {
-        await queryClient.invalidateQueries({
-          queryKey: trpc.campaigns.list.queryKey(),
-        })
-        toast.success('Campanha criada')
-        setOpen(false)
-        reset()
-      },
-      onError: (e) => {
-        toast.error(
-          e instanceof Error ? e.message : 'Não foi possível criar a campanha'
-        )
-      },
-    })
-  )
-
-  const canSave = name.trim().length > 0 && !create.isPending
-
-  function toggleGroup(id: string, checked: boolean) {
-    setTargetGroupIds((prev) =>
-      checked ? [...prev, id] : prev.filter((g) => g !== id)
-    )
-  }
-
-  function submit() {
-    create.mutate({
-      name: name.trim(),
-      source,
-      convertAffiliate,
-      preview: {
-        title: previewTitle,
-        description: previewDescription,
-        image: previewImage,
-        // background color only makes sense in landscape mode.
-        ...(previewImage === 'landscape'
-          ? { backgroundColor: previewBackgroundColor }
-          : {}),
-      },
-      ...(templateId !== NONE ? { templateId } : {}),
-      ...(couponId !== NONE ? { couponId } : {}),
-      ...(targetGroupIds.length > 0 ? { targetGroupIds } : {}),
-    })
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o)
-        if (!o) reset()
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button>
-          <Plus />
-          Nova campanha
-        </Button>
-      </DialogTrigger>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-lg'>
-        <DialogHeader>
-          <DialogTitle>Nova campanha</DialogTitle>
-          <DialogDescription>
-            Defina o nome e a configuração base. Os demais ajustes (janela,
-            cadência, preview) podem ser editados depois.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className='space-y-4 py-2'>
-          {/* ── Name (required) ── */}
-          <div className='space-y-2'>
-            <Label htmlFor='campanha-nome'>Nome</Label>
-            <Input
-              id='campanha-nome'
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder='Ex.: Ofertas do dia'
-            />
-          </div>
-
-          {/* ── Source ── */}
-          <div className='space-y-2'>
-            <Label>Fonte</Label>
-            <Select
-              value={source}
-              onValueChange={(v) => setSource(v as 'entry_group' | 'paste')}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='entry_group'>Grupo de entrada</SelectItem>
-                <SelectItem value='paste'>Colagem (links manuais)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* ── Template (optional) ── */}
-          <div className='space-y-2'>
-            <Label>Template</Label>
-            <Select value={templateId} onValueChange={setTemplateId}>
-              <SelectTrigger>
-                <SelectValue
-                  placeholder={
-                    templatesQuery.isLoading ? 'Carregando…' : 'Sem template'
-                  }
-                />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Sem template</SelectItem>
-                {templates.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* ── Coupon (optional) ── */}
-          <div className='space-y-2'>
-            <Label>Cupom</Label>
-            <Select value={couponId} onValueChange={setCouponId}>
-              <SelectTrigger>
-                <SelectValue
-                  placeholder={
-                    couponsQuery.isLoading ? 'Carregando…' : 'Sem cupom'
-                  }
-                />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Sem cupom</SelectItem>
-                {coupons.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.code}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* ── Target groups (optional multiselect) ── */}
-          <div className='space-y-2'>
-            <Label>Grupos-alvo</Label>
-            <div className='max-h-48 space-y-1 overflow-y-auto rounded-md border p-2'>
-              {groupsQuery.isLoading ? (
-                Array.from({ length: 4 }).map((_, i) => (
-                  <Skeleton key={i} className='h-6 w-full' />
-                ))
-              ) : groupsQuery.isError ? (
-                <p className='px-1 py-2 text-xs text-destructive'>
-                  Não foi possível carregar os grupos.
-                </p>
-              ) : groups.length === 0 ? (
-                <p className='px-1 py-2 text-xs text-muted-foreground'>
-                  Nenhum grupo disponível.
-                </p>
-              ) : (
-                groups.map((g) => {
-                  const checked = targetGroupIds.includes(g.id)
-                  return (
-                    <label
-                      key={g.id}
-                      className='flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-accent'
-                    >
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={(v) => toggleGroup(g.id, v === true)}
-                      />
-                      <span className='truncate text-sm'>{g.subject}</span>
-                    </label>
-                  )
-                })
-              )}
-            </div>
-            {targetGroupIds.length > 0 ? (
-              <p className='text-xs text-muted-foreground'>
-                {targetGroupIds.length} grupo(s) selecionado(s).
-              </p>
-            ) : null}
-          </div>
-
-          {/* ── Convert affiliate ── */}
-          <div className='flex items-center justify-between rounded-md border p-3'>
-            <div className='space-y-0.5'>
-              <Label htmlFor='campanha-converter'>Converter afiliado</Label>
-              <p className='text-xs text-muted-foreground'>
-                Reescreve links para o seu identificador de afiliado.
-              </p>
-            </div>
-            <Switch
-              id='campanha-converter'
-              checked={convertAffiliate}
-              onCheckedChange={setConvertAffiliate}
-            />
-          </div>
-
-          {/* ── Post preview ── */}
-          <div className='space-y-3 rounded-md border p-3'>
-            <div className='space-y-0.5'>
-              <Label>Prévia do post</Label>
-              <p className='text-xs text-muted-foreground'>
-                O que aparece na mensagem enviada para os grupos.
-              </p>
-            </div>
-
-            {/* Title on/off */}
-            <div className='flex items-center justify-between'>
-              <Label
-                htmlFor='preview-titulo'
-                className='font-normal text-muted-foreground'
-              >
-                Título
-              </Label>
-              <Switch
-                id='preview-titulo'
-                checked={previewTitle}
-                onCheckedChange={setPreviewTitle}
-              />
-            </div>
-
-            {/* Description/price on/off */}
-            <div className='flex items-center justify-between'>
-              <Label
-                htmlFor='preview-descricao'
-                className='font-normal text-muted-foreground'
-              >
-                Descrição / preço
-              </Label>
-              <Switch
-                id='preview-descricao'
-                checked={previewDescription}
-                onCheckedChange={setPreviewDescription}
-              />
-            </div>
-
-            {/* Image: original | landscape */}
-            <div className='space-y-2'>
-              <Label className='font-normal text-muted-foreground'>Imagem</Label>
-              <RadioGroup
-                value={previewImage}
-                onValueChange={(v) =>
-                  setPreviewImage(v as 'original' | 'landscape')
-                }
-                className='flex gap-4'
-              >
-                <div className='flex items-center gap-2'>
-                  <RadioGroupItem value='original' id='preview-img-original' />
-                  <Label htmlFor='preview-img-original' className='font-normal'>
-                    Original
-                  </Label>
-                </div>
-                <div className='flex items-center gap-2'>
-                  <RadioGroupItem value='landscape' id='preview-img-paisagem' />
-                  <Label htmlFor='preview-img-paisagem' className='font-normal'>
-                    Paisagem
-                  </Label>
-                </div>
-              </RadioGroup>
-            </div>
-
-            {/* Background color — only in landscape mode */}
-            {previewImage === 'landscape' ? (
-              <div className='flex items-center justify-between'>
-                <Label
-                  htmlFor='preview-cor-fundo'
-                  className='font-normal text-muted-foreground'
-                >
-                  Cor de fundo
-                </Label>
-                <Input
-                  id='preview-cor-fundo'
-                  type='color'
-                  value={previewBackgroundColor}
-                  onChange={(e) => setPreviewBackgroundColor(e.target.value)}
-                  className='h-8 w-14 cursor-pointer p-1'
-                />
-              </div>
-            ) : null}
-          </div>
-
-          {create.isError ? (
-            <p className='text-xs text-destructive'>
-              {create.error instanceof Error
-                ? create.error.message
-                : 'Não foi possível criar a campanha.'}
-            </p>
-          ) : null}
-        </div>
-
-        <DialogFooter>
-          <Button disabled={!canSave} onClick={submit}>
-            {create.isPending ? 'Criando…' : 'Criar campanha'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }
 
@@ -557,10 +187,6 @@ function CampaignRow({
 }
 
 export function Campaigns() {
-  // ── tRPC + TanStack Query (v5) PATTERN ─────────────────────────────────────
-  // `useTRPC()` returns queryOptions proxies typed by the AppRouter; pass the
-  // result to `useQuery`. The query hits /trpc/campanhas.list (Vite proxy →
-  // apps/api) and returns { items, nextCursor }.
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
     trpc.campaigns.list.queryOptions({})
@@ -587,11 +213,17 @@ export function Campaigns() {
       <Main>
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Campanhas</h1>
-          <NewCampaignDialog />
+          <NewCampaignDialog
+            trigger={
+              <Button>
+                <Plus />
+                Nova campanha
+              </Button>
+            }
+          />
         </div>
 
         {isError ? (
-          // ── ERROR ───────────────────────────────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
@@ -615,7 +247,6 @@ export function Campaigns() {
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  // ── LOADING (skeleton rows) ────────────────────────────────
                   Array.from({ length: 5 }).map((_, i) => (
                     <TableRow key={i}>
                       <TableCell>
@@ -630,7 +261,6 @@ export function Campaigns() {
                     </TableRow>
                   ))
                 ) : items.length === 0 ? (
-                  // ── EMPTY (CTA "Nova campanha") ────────────────────────────
                   <TableRow>
                     <TableCell colSpan={3} className='py-16'>
                       <div className='flex flex-col items-center justify-center gap-3 text-center'>
@@ -643,12 +273,18 @@ export function Campaigns() {
                             Crie sua primeira campanha para começar a divulgar.
                           </p>
                         </div>
-                        <NewCampaignDialog />
+                        <NewCampaignDialog
+                          trigger={
+                            <Button>
+                              <Plus />
+                              Nova campanha
+                            </Button>
+                          }
+                        />
                       </div>
                     </TableCell>
                   </TableRow>
                 ) : (
-                  // ── REAL DATA ──────────────────────────────────────────────
                   items.map((c) => (
                     <CampaignRow
                       key={c.id}
