@@ -12,7 +12,7 @@ import { prisma, withAccount, DEFAULT_ACCOUNT } from "@divulga/db";
 import type { AccountId, GroupId } from "@divulga/queue";
 import { createShopeeFromEnv } from "@divulga/shopee";
 
-import type { CampaignSnapshot, PipelineDeps } from "./tipos.js";
+import type { CampaignSnapshot, PipelineDeps } from "./types.js";
 
 export const ACCOUNT = DEFAULT_ACCOUNT;
 export { prisma, withAccount };

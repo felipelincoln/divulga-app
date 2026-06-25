@@ -39,12 +39,12 @@ import {
   decryptedAccountKeys,
   invalidateShopeeAccount,
   shopeeForAccount,
-} from "./shopee-conta.js";
+} from "./shopee-account.js";
 import {
   clearRuntimeControls,
   publishRuntimeControls,
   controlsRuntimeForAccount,
-} from "./controles-runtime.js";
+} from "./controls-runtime.js";
 import {
   decrypt,
   decryptChipAuth,
@@ -116,7 +116,7 @@ export {
   invalidateShopeeAccount,
   type DecryptedAccountKeys,
   type AccountKeyState,
-} from "./shopee-conta.js";
+} from "./shopee-account.js";
 
 // Ponte de runtime dos CONTROLES (reverter): handles vivos (Fila + registry) que
 // a borda da api alcança no all-in-one. (C11/C12)
@@ -125,7 +125,7 @@ export {
   clearRuntimeControls,
   controlsRuntimeForAccount,
   type RuntimeControls,
-} from "./controles-runtime.js";
+} from "./controls-runtime.js";
 
 const LEASE_TTL_MS = 30_000;
 const LANE_LEASE_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico

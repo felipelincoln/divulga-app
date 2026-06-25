@@ -11,8 +11,8 @@ import { withAccount } from "@divulga/db";
 import type { PrismaClient, Prisma } from "@divulga/db";
 import type { AccountId, GroupId } from "@divulga/queue";
 
-import type { Coupon, VariableLib } from "../montagem/tipos.js";
-import type { CampaignSnapshot } from "./tipos.js";
+import type { Coupon, VariableLib } from "../assembly/types.js";
+import type { CampaignSnapshot } from "./types.js";
 
 /** Linha de campanha já com os includes que a montagem precisa. */
 type CampaignWithInclude = Prisma.CampaignGetPayload<{

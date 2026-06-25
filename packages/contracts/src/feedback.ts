@@ -14,7 +14,7 @@ import {
   jobIdSchema,
   messageIdSchema,
 } from "./ids.js";
-import { sourceSchema } from "./origem.js";
+import { sourceSchema } from "./source.js";
 import { terminalStateSchema } from "./enums.js";
 
 // ───────────────────────────────────────────────────────────────────────────

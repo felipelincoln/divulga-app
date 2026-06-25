@@ -11,7 +11,7 @@
 import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 
-import type { ProcessLinkResult } from "./tipos.js";
+import type { ProcessLinkResult } from "./types.js";
 
 export interface LinkStatusDeps {
   db: PrismaClient;

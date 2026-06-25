@@ -35,20 +35,20 @@ export const sidebarData: SidebarData = {
       title: 'Geral',
       items: [
         { title: 'Início', url: '/', icon: LayoutDashboard },
-        { title: 'Campanhas', url: '/campanhas', icon: Megaphone },
-        { title: 'Disparo rápido', url: '/disparo', icon: Zap },
-        { title: 'Notificações', url: '/notificacoes', icon: Bell },
-        { title: 'Métricas', url: '/metricas', icon: TrendingUp },
+        { title: 'Campanhas', url: '/campaigns', icon: Megaphone },
+        { title: 'Disparo rápido', url: '/blast', icon: Zap },
+        { title: 'Notificações', url: '/notifications', icon: Bell },
+        { title: 'Métricas', url: '/metrics', icon: TrendingUp },
       ],
     },
     {
       title: 'Catálogo & envio',
       items: [
-        { title: 'Números', url: '/numeros', icon: Smartphone },
-        { title: 'Grupos', url: '/grupos', icon: Users },
-        { title: 'Cupons', url: '/cupons', icon: Ticket },
+        { title: 'Números', url: '/numbers', icon: Smartphone },
+        { title: 'Grupos', url: '/groups', icon: Users },
+        { title: 'Cupons', url: '/coupons', icon: Ticket },
         { title: 'Templates', url: '/templates', icon: FileText },
-        { title: 'Convites', url: '/convites', icon: Link2 },
+        { title: 'Convites', url: '/invites', icon: Link2 },
       ],
     },
     {

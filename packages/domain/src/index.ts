@@ -9,7 +9,7 @@ export * from "./chips/index.js";
 
 // Módulo MONTAGEM — render hermética/determinística do post (template + cupom +
 // variáveis + prévia) → Post de @divulga/contracts.
-export * from "./montagem/index.js";
+export * from "./assembly/index.js";
 
 // Módulo PRODUCERS — a ponte producer→fila: campanha (pipeline+reação), disparo
 // rápido, relay outbox→fila, ingestão. SÓ ESCREVE (resolve/reserva/monta/grava).
@@ -17,18 +17,18 @@ export * from "./producers/index.js";
 
 // Módulo CONTROLES — Forçar (ignora cooldown, forcado_seq) + Reverter (cancel por
 // batch_id + revoke + revogar-ao-confirmar), idempotentes.
-export * from "./controles/index.js";
+export * from "./controls/index.js";
 
 // Módulo MÉTRICAS — agregações read-only rotuladas por confiabilidade (clique firme,
 // comissão defasada por conversionId, recibo piso) + funil + captação.
-export * from "./metricas/index.js";
+export * from "./metrics/index.js";
 
 // Módulo ROTEADOR — convite: links ilimitados (subconjunto de grupos), melhor-grupo
 // com reserva otimista + invite_cache.
-export * from "./roteador/index.js";
+export * from "./router/index.js";
 
 // Módulo NOTIFICAÇÕES — in-app: 12 tipos, coalescência por dedup_key, auto-resolução
 // por estado oposto, list/unread + porta NotificacoesPort + hook p/ a borda SSE.
-export * from "./notificacoes/index.js";
+export * from "./notifications/index.js";
 
 // (redirect fica em subpath export @divulga/domain/redirect — usado pelo apps/redirector)

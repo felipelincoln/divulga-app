@@ -19,14 +19,14 @@ import { Route as errors401RouteImport } from './routes/(errors)/401'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedTemplatesIndexRouteImport } from './routes/_authenticated/templates/index'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
-import { Route as AuthenticatedNumerosIndexRouteImport } from './routes/_authenticated/numeros/index'
-import { Route as AuthenticatedNotificacoesIndexRouteImport } from './routes/_authenticated/notificacoes/index'
-import { Route as AuthenticatedMetricasIndexRouteImport } from './routes/_authenticated/metricas/index'
-import { Route as AuthenticatedGruposIndexRouteImport } from './routes/_authenticated/grupos/index'
-import { Route as AuthenticatedDisparoIndexRouteImport } from './routes/_authenticated/disparo/index'
-import { Route as AuthenticatedCuponsIndexRouteImport } from './routes/_authenticated/cupons/index'
-import { Route as AuthenticatedConvitesIndexRouteImport } from './routes/_authenticated/convites/index'
-import { Route as AuthenticatedCampanhasIndexRouteImport } from './routes/_authenticated/campanhas/index'
+import { Route as AuthenticatedNumbersIndexRouteImport } from './routes/_authenticated/numbers/index'
+import { Route as AuthenticatedNotificationsIndexRouteImport } from './routes/_authenticated/notifications/index'
+import { Route as AuthenticatedMetricsIndexRouteImport } from './routes/_authenticated/metrics/index'
+import { Route as AuthenticatedInvitesIndexRouteImport } from './routes/_authenticated/invites/index'
+import { Route as AuthenticatedGroupsIndexRouteImport } from './routes/_authenticated/groups/index'
+import { Route as AuthenticatedCouponsIndexRouteImport } from './routes/_authenticated/coupons/index'
+import { Route as AuthenticatedCampaignsIndexRouteImport } from './routes/_authenticated/campaigns/index'
+import { Route as AuthenticatedBlastIndexRouteImport } from './routes/_authenticated/blast/index'
 import { Route as AuthenticatedSettingsShopeeRouteImport } from './routes/_authenticated/settings/shopee'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
@@ -83,54 +83,53 @@ const AuthenticatedSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
-const AuthenticatedNumerosIndexRoute =
-  AuthenticatedNumerosIndexRouteImport.update({
-    id: '/numeros/',
-    path: '/numeros/',
+const AuthenticatedNumbersIndexRoute =
+  AuthenticatedNumbersIndexRouteImport.update({
+    id: '/numbers/',
+    path: '/numbers/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedNotificacoesIndexRoute =
-  AuthenticatedNotificacoesIndexRouteImport.update({
-    id: '/notificacoes/',
-    path: '/notificacoes/',
+const AuthenticatedNotificationsIndexRoute =
+  AuthenticatedNotificationsIndexRouteImport.update({
+    id: '/notifications/',
+    path: '/notifications/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedMetricasIndexRoute =
-  AuthenticatedMetricasIndexRouteImport.update({
-    id: '/metricas/',
-    path: '/metricas/',
+const AuthenticatedMetricsIndexRoute =
+  AuthenticatedMetricsIndexRouteImport.update({
+    id: '/metrics/',
+    path: '/metrics/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedGruposIndexRoute =
-  AuthenticatedGruposIndexRouteImport.update({
-    id: '/grupos/',
-    path: '/grupos/',
+const AuthenticatedInvitesIndexRoute =
+  AuthenticatedInvitesIndexRouteImport.update({
+    id: '/invites/',
+    path: '/invites/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedDisparoIndexRoute =
-  AuthenticatedDisparoIndexRouteImport.update({
-    id: '/disparo/',
-    path: '/disparo/',
+const AuthenticatedGroupsIndexRoute =
+  AuthenticatedGroupsIndexRouteImport.update({
+    id: '/groups/',
+    path: '/groups/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedCuponsIndexRoute =
-  AuthenticatedCuponsIndexRouteImport.update({
-    id: '/cupons/',
-    path: '/cupons/',
+const AuthenticatedCouponsIndexRoute =
+  AuthenticatedCouponsIndexRouteImport.update({
+    id: '/coupons/',
+    path: '/coupons/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedConvitesIndexRoute =
-  AuthenticatedConvitesIndexRouteImport.update({
-    id: '/convites/',
-    path: '/convites/',
+const AuthenticatedCampaignsIndexRoute =
+  AuthenticatedCampaignsIndexRouteImport.update({
+    id: '/campaigns/',
+    path: '/campaigns/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedCampanhasIndexRoute =
-  AuthenticatedCampanhasIndexRouteImport.update({
-    id: '/campanhas/',
-    path: '/campanhas/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
+const AuthenticatedBlastIndexRoute = AuthenticatedBlastIndexRouteImport.update({
+  id: '/blast/',
+  path: '/blast/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedSettingsShopeeRoute =
   AuthenticatedSettingsShopeeRouteImport.update({
     id: '/shopee',
@@ -161,14 +160,14 @@ export interface FileRoutesByFullPath {
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/shopee': typeof AuthenticatedSettingsShopeeRoute
-  '/campanhas/': typeof AuthenticatedCampanhasIndexRoute
-  '/convites/': typeof AuthenticatedConvitesIndexRoute
-  '/cupons/': typeof AuthenticatedCuponsIndexRoute
-  '/disparo/': typeof AuthenticatedDisparoIndexRoute
-  '/grupos/': typeof AuthenticatedGruposIndexRoute
-  '/metricas/': typeof AuthenticatedMetricasIndexRoute
-  '/notificacoes/': typeof AuthenticatedNotificacoesIndexRoute
-  '/numeros/': typeof AuthenticatedNumerosIndexRoute
+  '/blast/': typeof AuthenticatedBlastIndexRoute
+  '/campaigns/': typeof AuthenticatedCampaignsIndexRoute
+  '/coupons/': typeof AuthenticatedCouponsIndexRoute
+  '/groups/': typeof AuthenticatedGroupsIndexRoute
+  '/invites/': typeof AuthenticatedInvitesIndexRoute
+  '/metrics/': typeof AuthenticatedMetricsIndexRoute
+  '/notifications/': typeof AuthenticatedNotificationsIndexRoute
+  '/numbers/': typeof AuthenticatedNumbersIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/templates/': typeof AuthenticatedTemplatesIndexRoute
 }
@@ -182,14 +181,14 @@ export interface FileRoutesByTo {
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/shopee': typeof AuthenticatedSettingsShopeeRoute
-  '/campanhas': typeof AuthenticatedCampanhasIndexRoute
-  '/convites': typeof AuthenticatedConvitesIndexRoute
-  '/cupons': typeof AuthenticatedCuponsIndexRoute
-  '/disparo': typeof AuthenticatedDisparoIndexRoute
-  '/grupos': typeof AuthenticatedGruposIndexRoute
-  '/metricas': typeof AuthenticatedMetricasIndexRoute
-  '/notificacoes': typeof AuthenticatedNotificacoesIndexRoute
-  '/numeros': typeof AuthenticatedNumerosIndexRoute
+  '/blast': typeof AuthenticatedBlastIndexRoute
+  '/campaigns': typeof AuthenticatedCampaignsIndexRoute
+  '/coupons': typeof AuthenticatedCouponsIndexRoute
+  '/groups': typeof AuthenticatedGroupsIndexRoute
+  '/invites': typeof AuthenticatedInvitesIndexRoute
+  '/metrics': typeof AuthenticatedMetricsIndexRoute
+  '/notifications': typeof AuthenticatedNotificationsIndexRoute
+  '/numbers': typeof AuthenticatedNumbersIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/templates': typeof AuthenticatedTemplatesIndexRoute
 }
@@ -206,14 +205,14 @@ export interface FileRoutesById {
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/shopee': typeof AuthenticatedSettingsShopeeRoute
-  '/_authenticated/campanhas/': typeof AuthenticatedCampanhasIndexRoute
-  '/_authenticated/convites/': typeof AuthenticatedConvitesIndexRoute
-  '/_authenticated/cupons/': typeof AuthenticatedCuponsIndexRoute
-  '/_authenticated/disparo/': typeof AuthenticatedDisparoIndexRoute
-  '/_authenticated/grupos/': typeof AuthenticatedGruposIndexRoute
-  '/_authenticated/metricas/': typeof AuthenticatedMetricasIndexRoute
-  '/_authenticated/notificacoes/': typeof AuthenticatedNotificacoesIndexRoute
-  '/_authenticated/numeros/': typeof AuthenticatedNumerosIndexRoute
+  '/_authenticated/blast/': typeof AuthenticatedBlastIndexRoute
+  '/_authenticated/campaigns/': typeof AuthenticatedCampaignsIndexRoute
+  '/_authenticated/coupons/': typeof AuthenticatedCouponsIndexRoute
+  '/_authenticated/groups/': typeof AuthenticatedGroupsIndexRoute
+  '/_authenticated/invites/': typeof AuthenticatedInvitesIndexRoute
+  '/_authenticated/metrics/': typeof AuthenticatedMetricsIndexRoute
+  '/_authenticated/notifications/': typeof AuthenticatedNotificationsIndexRoute
+  '/_authenticated/numbers/': typeof AuthenticatedNumbersIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/templates/': typeof AuthenticatedTemplatesIndexRoute
 }
@@ -230,14 +229,14 @@ export interface FileRouteTypes {
     | '/errors/$error'
     | '/settings/appearance'
     | '/settings/shopee'
-    | '/campanhas/'
-    | '/convites/'
-    | '/cupons/'
-    | '/disparo/'
-    | '/grupos/'
-    | '/metricas/'
-    | '/notificacoes/'
-    | '/numeros/'
+    | '/blast/'
+    | '/campaigns/'
+    | '/coupons/'
+    | '/groups/'
+    | '/invites/'
+    | '/metrics/'
+    | '/notifications/'
+    | '/numbers/'
     | '/settings/'
     | '/templates/'
   fileRoutesByTo: FileRoutesByTo
@@ -251,14 +250,14 @@ export interface FileRouteTypes {
     | '/errors/$error'
     | '/settings/appearance'
     | '/settings/shopee'
-    | '/campanhas'
-    | '/convites'
-    | '/cupons'
-    | '/disparo'
-    | '/grupos'
-    | '/metricas'
-    | '/notificacoes'
-    | '/numeros'
+    | '/blast'
+    | '/campaigns'
+    | '/coupons'
+    | '/groups'
+    | '/invites'
+    | '/metrics'
+    | '/notifications'
+    | '/numbers'
     | '/settings'
     | '/templates'
   id:
@@ -274,14 +273,14 @@ export interface FileRouteTypes {
     | '/_authenticated/errors/$error'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/shopee'
-    | '/_authenticated/campanhas/'
-    | '/_authenticated/convites/'
-    | '/_authenticated/cupons/'
-    | '/_authenticated/disparo/'
-    | '/_authenticated/grupos/'
-    | '/_authenticated/metricas/'
-    | '/_authenticated/notificacoes/'
-    | '/_authenticated/numeros/'
+    | '/_authenticated/blast/'
+    | '/_authenticated/campaigns/'
+    | '/_authenticated/coupons/'
+    | '/_authenticated/groups/'
+    | '/_authenticated/invites/'
+    | '/_authenticated/metrics/'
+    | '/_authenticated/notifications/'
+    | '/_authenticated/numbers/'
     | '/_authenticated/settings/'
     | '/_authenticated/templates/'
   fileRoutesById: FileRoutesById
@@ -367,60 +366,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
-    '/_authenticated/numeros/': {
-      id: '/_authenticated/numeros/'
-      path: '/numeros'
-      fullPath: '/numeros/'
-      preLoaderRoute: typeof AuthenticatedNumerosIndexRouteImport
+    '/_authenticated/numbers/': {
+      id: '/_authenticated/numbers/'
+      path: '/numbers'
+      fullPath: '/numbers/'
+      preLoaderRoute: typeof AuthenticatedNumbersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/notificacoes/': {
-      id: '/_authenticated/notificacoes/'
-      path: '/notificacoes'
-      fullPath: '/notificacoes/'
-      preLoaderRoute: typeof AuthenticatedNotificacoesIndexRouteImport
+    '/_authenticated/notifications/': {
+      id: '/_authenticated/notifications/'
+      path: '/notifications'
+      fullPath: '/notifications/'
+      preLoaderRoute: typeof AuthenticatedNotificationsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/metricas/': {
-      id: '/_authenticated/metricas/'
-      path: '/metricas'
-      fullPath: '/metricas/'
-      preLoaderRoute: typeof AuthenticatedMetricasIndexRouteImport
+    '/_authenticated/metrics/': {
+      id: '/_authenticated/metrics/'
+      path: '/metrics'
+      fullPath: '/metrics/'
+      preLoaderRoute: typeof AuthenticatedMetricsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/grupos/': {
-      id: '/_authenticated/grupos/'
-      path: '/grupos'
-      fullPath: '/grupos/'
-      preLoaderRoute: typeof AuthenticatedGruposIndexRouteImport
+    '/_authenticated/invites/': {
+      id: '/_authenticated/invites/'
+      path: '/invites'
+      fullPath: '/invites/'
+      preLoaderRoute: typeof AuthenticatedInvitesIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/disparo/': {
-      id: '/_authenticated/disparo/'
-      path: '/disparo'
-      fullPath: '/disparo/'
-      preLoaderRoute: typeof AuthenticatedDisparoIndexRouteImport
+    '/_authenticated/groups/': {
+      id: '/_authenticated/groups/'
+      path: '/groups'
+      fullPath: '/groups/'
+      preLoaderRoute: typeof AuthenticatedGroupsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/cupons/': {
-      id: '/_authenticated/cupons/'
-      path: '/cupons'
-      fullPath: '/cupons/'
-      preLoaderRoute: typeof AuthenticatedCuponsIndexRouteImport
+    '/_authenticated/coupons/': {
+      id: '/_authenticated/coupons/'
+      path: '/coupons'
+      fullPath: '/coupons/'
+      preLoaderRoute: typeof AuthenticatedCouponsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/convites/': {
-      id: '/_authenticated/convites/'
-      path: '/convites'
-      fullPath: '/convites/'
-      preLoaderRoute: typeof AuthenticatedConvitesIndexRouteImport
+    '/_authenticated/campaigns/': {
+      id: '/_authenticated/campaigns/'
+      path: '/campaigns'
+      fullPath: '/campaigns/'
+      preLoaderRoute: typeof AuthenticatedCampaignsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/campanhas/': {
-      id: '/_authenticated/campanhas/'
-      path: '/campanhas'
-      fullPath: '/campanhas/'
-      preLoaderRoute: typeof AuthenticatedCampanhasIndexRouteImport
+    '/_authenticated/blast/': {
+      id: '/_authenticated/blast/'
+      path: '/blast'
+      fullPath: '/blast/'
+      preLoaderRoute: typeof AuthenticatedBlastIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/settings/shopee': {
@@ -469,14 +468,14 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
-  AuthenticatedCampanhasIndexRoute: typeof AuthenticatedCampanhasIndexRoute
-  AuthenticatedConvitesIndexRoute: typeof AuthenticatedConvitesIndexRoute
-  AuthenticatedCuponsIndexRoute: typeof AuthenticatedCuponsIndexRoute
-  AuthenticatedDisparoIndexRoute: typeof AuthenticatedDisparoIndexRoute
-  AuthenticatedGruposIndexRoute: typeof AuthenticatedGruposIndexRoute
-  AuthenticatedMetricasIndexRoute: typeof AuthenticatedMetricasIndexRoute
-  AuthenticatedNotificacoesIndexRoute: typeof AuthenticatedNotificacoesIndexRoute
-  AuthenticatedNumerosIndexRoute: typeof AuthenticatedNumerosIndexRoute
+  AuthenticatedBlastIndexRoute: typeof AuthenticatedBlastIndexRoute
+  AuthenticatedCampaignsIndexRoute: typeof AuthenticatedCampaignsIndexRoute
+  AuthenticatedCouponsIndexRoute: typeof AuthenticatedCouponsIndexRoute
+  AuthenticatedGroupsIndexRoute: typeof AuthenticatedGroupsIndexRoute
+  AuthenticatedInvitesIndexRoute: typeof AuthenticatedInvitesIndexRoute
+  AuthenticatedMetricsIndexRoute: typeof AuthenticatedMetricsIndexRoute
+  AuthenticatedNotificationsIndexRoute: typeof AuthenticatedNotificationsIndexRoute
+  AuthenticatedNumbersIndexRoute: typeof AuthenticatedNumbersIndexRoute
   AuthenticatedTemplatesIndexRoute: typeof AuthenticatedTemplatesIndexRoute
 }
 
@@ -484,14 +483,14 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
-  AuthenticatedCampanhasIndexRoute: AuthenticatedCampanhasIndexRoute,
-  AuthenticatedConvitesIndexRoute: AuthenticatedConvitesIndexRoute,
-  AuthenticatedCuponsIndexRoute: AuthenticatedCuponsIndexRoute,
-  AuthenticatedDisparoIndexRoute: AuthenticatedDisparoIndexRoute,
-  AuthenticatedGruposIndexRoute: AuthenticatedGruposIndexRoute,
-  AuthenticatedMetricasIndexRoute: AuthenticatedMetricasIndexRoute,
-  AuthenticatedNotificacoesIndexRoute: AuthenticatedNotificacoesIndexRoute,
-  AuthenticatedNumerosIndexRoute: AuthenticatedNumerosIndexRoute,
+  AuthenticatedBlastIndexRoute: AuthenticatedBlastIndexRoute,
+  AuthenticatedCampaignsIndexRoute: AuthenticatedCampaignsIndexRoute,
+  AuthenticatedCouponsIndexRoute: AuthenticatedCouponsIndexRoute,
+  AuthenticatedGroupsIndexRoute: AuthenticatedGroupsIndexRoute,
+  AuthenticatedInvitesIndexRoute: AuthenticatedInvitesIndexRoute,
+  AuthenticatedMetricsIndexRoute: AuthenticatedMetricsIndexRoute,
+  AuthenticatedNotificationsIndexRoute: AuthenticatedNotificationsIndexRoute,
+  AuthenticatedNumbersIndexRoute: AuthenticatedNumbersIndexRoute,
   AuthenticatedTemplatesIndexRoute: AuthenticatedTemplatesIndexRoute,
 }
 

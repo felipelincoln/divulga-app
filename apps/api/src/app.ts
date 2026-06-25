@@ -6,16 +6,16 @@
 
 import { router } from "./trpc.js";
 
-import { campaignsRouter } from "./routers/campanhas.js";
+import { campaignsRouter } from "./routers/campaigns.js";
 import { chipsRouter } from "./routers/chips.js";
-import { blastRouter } from "./routers/disparo.js";
-import { groupsRouter } from "./routers/grupos.js";
-import { libraryRouter } from "./routers/biblioteca.js";
-import { metricsRouter } from "./routers/metricas.js";
-import { notificationsRouter } from "./routers/notificacoes.js";
-import { invitesRouter } from "./routers/convites.js";
+import { blastRouter } from "./routers/blast.js";
+import { groupsRouter } from "./routers/groups.js";
+import { libraryRouter } from "./routers/library.js";
+import { metricsRouter } from "./routers/metrics.js";
+import { notificationsRouter } from "./routers/notifications.js";
+import { invitesRouter } from "./routers/invites.js";
 import { configRouter } from "./routers/config.js";
-import { homeRouter } from "./routers/inicio.js";
+import { homeRouter } from "./routers/home.js";
 
 export const appRouter = router({
   // EXEMPLARES (completos).

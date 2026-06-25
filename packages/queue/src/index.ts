@@ -10,7 +10,7 @@
 
 export const PACKAGE_NAME = "@divulga/queue";
 
-export { createQueue, intervalReleased } from "./fila.js";
+export { createQueue, intervalReleased } from "./queue.js";
 export type {
   Queue,
   DepositResult,

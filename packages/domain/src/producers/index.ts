@@ -36,28 +36,28 @@ export type { LinkStatusDeps, FinalReaction } from "./link-status.js";
 export {
   countCampaignTerminal,
   resolveTerminalReservation,
-} from "./campanha-terminal.js";
-export type { CampaignTerminalDeps } from "./campanha-terminal.js";
+} from "./campaign-terminal.js";
+export type { CampaignTerminalDeps } from "./campaign-terminal.js";
 
 export {
   countBlastTerminal,
   decideBlastStatus,
-} from "./disparo-terminal.js";
+} from "./blast-terminal.js";
 export type {
   BlastTerminalDeps,
   BlastAggregateStatus,
-} from "./disparo-terminal.js";
+} from "./blast-terminal.js";
 
-export { persistReceipts } from "./recibos.js";
-export type { ReceiptsDeps } from "./recibos.js";
+export { persistReceipts } from "./receipts.js";
+export type { ReceiptsDeps } from "./receipts.js";
 
-export { blastQuick, InvalidBlastError } from "./disparo.js";
+export { blastQuick, InvalidBlastError } from "./blast.js";
 
 export { drainOutbox, startRelay } from "./relay.js";
 export type { RelayDeps } from "./relay.js";
 
-export { onInbound, extractShopeeLink } from "./ingestao.js";
-export type { IngestionDeps, IngestionResult } from "./ingestao.js";
+export { onInbound, extractShopeeLink } from "./ingestion.js";
+export type { IngestionDeps, IngestionResult } from "./ingestion.js";
 
 export {
   loadCampaignSnapshot,
@@ -72,4 +72,4 @@ export type {
   QuickBlastInput,
   InboundMsg,
   WrapperPort,
-} from "./tipos.js";
+} from "./types.js";

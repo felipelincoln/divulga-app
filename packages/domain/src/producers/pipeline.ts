@@ -30,15 +30,15 @@ import {
 import type { CanonicalProduct as ShopeeProduto } from "@divulga/shopee";
 import type { Job } from "@divulga/contracts";
 
-import { NOTIF_NOOP } from "../notificacoes/port.js";
-import { buildPost } from "../montagem/montar.js";
-import type { CanonicalProduct as MontagemProduto } from "../montagem/tipos.js";
+import { NOTIF_NOOP } from "../notifications/port.js";
+import { buildPost } from "../assembly/assemble.js";
+import type { CanonicalProduct as MontagemProduto } from "../assembly/types.js";
 import { cooldownCycle, campaignJobId } from "./ids.js";
 import type {
   PipelineDeps,
   ProcessLinkInput,
   ProcessLinkResult,
-} from "./tipos.js";
+} from "./types.js";
 
 /** subId Shopee aceita só alfanum, ≤50 — derivamos um namespace seguro do id. */
 function safeSubId(id: string): string {

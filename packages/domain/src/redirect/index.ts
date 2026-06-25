@@ -11,7 +11,7 @@ export {
   type ProductClickParams,
   type InviteClickDeps,
   type InviteClickParams,
-} from "./clique.js";
+} from "./click.js";
 
 export {
   getOrCreateWrapper,
@@ -34,4 +34,4 @@ export {
   type InviteClickEvent,
   type ClickSignature,
   type Result,
-} from "./tipos.js";
+} from "./types.js";

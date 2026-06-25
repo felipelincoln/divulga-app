@@ -24,7 +24,7 @@ export const PACKAGE_NAME = "@divulga/shopee";
 export * from "./types.js";
 export * from "./url.js";
 export * from "./client.js";
-export * from "./assinatura.js";
+export * from "./signature.js";
 export * from "./graphql.js";
 export * from "./health.js";
 export * from "./token-bucket.js";
@@ -73,7 +73,7 @@ export {
   type FetcherOpts,
   secureShortlinkResolver,
   fetchRealThumbnail,
-} from "./rede.js";
+} from "./network.js";
 
 export {
   getOrCreateCanonicalProduct,

@@ -12,20 +12,20 @@
 //  - piso de cadência respeitado (loop dirigido por relógio, sem busy-wait).
 
 export { deriveMessageId } from "./message-id.js";
-export { Cadence, floorMs } from "./cadencia.js";
-export type { CadenceConfig, Rng } from "./cadencia.js";
-export { DispatchStore } from "./despacho.js";
-export type { DispatchRow, DispatchStoreDeps } from "./despacho.js";
-export { dayInTz, ensureDayBalance, remainingBalance } from "./saldo.js";
-export { warmupCurve, daysElapsed, RAMP_DAYS } from "./rampa.js";
+export { Cadence, floorMs } from "./cadence.js";
+export type { CadenceConfig, Rng } from "./cadence.js";
+export { DispatchStore } from "./dispatch.js";
+export type { DispatchRow, DispatchStoreDeps } from "./dispatch.js";
+export { dayInTz, ensureDayBalance, remainingBalance } from "./balance.js";
+export { warmupCurve, daysElapsed, RAMP_DAYS } from "./ramp.js";
 export { Reaper } from "./reaper.js";
 export type { ReaperDeps, ReaperResult } from "./reaper.js";
-export { sweepCoverage } from "./cobertura.js";
-export type { CoverageDeps, DiscoveredRow } from "./cobertura.js";
-export { Assigner, plan } from "./atribuidor.js";
-export type { AssignerDeps, GroupAssignmentResult } from "./atribuidor.js";
-export { ChipSession } from "./sessao.js";
-export type { ChipSessionDeps } from "./sessao.js";
+export { sweepCoverage } from "./coverage.js";
+export type { CoverageDeps, DiscoveredRow } from "./coverage.js";
+export { Assigner, plan } from "./assigner.js";
+export type { AssignerDeps, GroupAssignmentResult } from "./assigner.js";
+export { ChipSession } from "./session.js";
+export type { ChipSessionDeps } from "./session.js";
 export { ChipRunner } from "./runner.js";
 export type { ChipRunnerDeps, ChipSnapshot } from "./runner.js";
 export { LaneHeartbeat } from "./heartbeat.js";

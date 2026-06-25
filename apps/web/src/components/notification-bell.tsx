@@ -22,7 +22,7 @@ export function NotificationBell() {
       size='icon'
       className='relative scale-95 rounded-full'
     >
-      <Link to='/notificacoes' aria-label='Notificações'>
+      <Link to='/notifications' aria-label='Notificações'>
         <Bell className='size-[1.2rem]' />
         {temNaoLidas && (
           <span

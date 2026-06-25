@@ -13,7 +13,7 @@
 
 import sharp from "sharp";
 
-import { fetchRealThumbnail } from "./rede.js";
+import { fetchRealThumbnail } from "./network.js";
 
 /** Modo de composição da imagem do card. */
 export type ThumbnailMode = "original" | "landscape";

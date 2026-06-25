@@ -17,9 +17,9 @@ import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
 import type { AccountId, Queue, GroupId } from "@divulga/queue";
 
-import { NOTIF_NOOP, type NotificationsPort } from "../notificacoes/port.js";
-import { dayInTz } from "./saldo.js";
-import { sweepCoverage } from "./cobertura.js";
+import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
+import { dayInTz } from "./balance.js";
+import { sweepCoverage } from "./coverage.js";
 
 export interface ReaperDeps {
   db: PrismaClient;

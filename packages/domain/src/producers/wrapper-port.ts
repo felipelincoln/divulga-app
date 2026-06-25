@@ -19,7 +19,7 @@ import {
   type WrapperStore,
 } from "../redirect/wrapper-repo.js";
 import { withAccount, type PrismaClient } from "@divulga/db";
-import type { WrapperPort } from "./tipos.js";
+import type { WrapperPort } from "./types.js";
 
 export interface WrapperPortDeps {
   db: PrismaClient;

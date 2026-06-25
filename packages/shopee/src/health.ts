@@ -14,8 +14,8 @@
 // Real-only: o `Transporte` é INJETADO (em produção, `transporteFetch()` de
 // rede.ts). Os testes exercitam assinatura+classificação sem rede.
 
-import { signRequest } from "./assinatura.js";
-import type { SigningMaterial } from "./assinatura.js";
+import { signRequest } from "./signature.js";
+import type { SigningMaterial } from "./signature.js";
 import {
   errorCode,
   ENDPOINT_BR,

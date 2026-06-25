@@ -17,7 +17,7 @@ import {
   dnsResolverNode,
   secureImageFetcher,
   secureShortlinkResolver,
-} from "./rede.js";
+} from "./network.js";
 
 /** Lê a chave CENTRAL (só-leitura) do ambiente. Lança se ausente — real-only. */
 export function centralKeyFromEnv(env: NodeJS.ProcessEnv = process.env): CentralKey {

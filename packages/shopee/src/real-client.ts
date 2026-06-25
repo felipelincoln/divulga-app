@@ -17,8 +17,8 @@
 
 import { fetchSecureThumbnail } from "./anti-ssrf.js";
 import type { SecureThumbnail, DnsResolver, Fetcher } from "./anti-ssrf.js";
-import { signRequest } from "./assinatura.js";
-import type { SigningMaterial } from "./assinatura.js";
+import { signRequest } from "./signature.js";
+import type { SigningMaterial } from "./signature.js";
 import type {
   CentralClient,
   AccountClient,

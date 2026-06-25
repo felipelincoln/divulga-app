@@ -16,8 +16,8 @@ import type { Jid, SendContent, SendErrorResult } from "@divulga/contracts";
 import type { ChipId, AccountId, Queue, GroupId, Reservation } from "@divulga/queue";
 import type { LabeledTransport } from "@divulga/transport";
 
-import { Cadence } from "./cadencia.js";
-import { DispatchStore } from "./despacho.js";
+import { Cadence } from "./cadence.js";
+import { DispatchStore } from "./dispatch.js";
 import { deriveMessageId } from "./message-id.js";
 
 export interface ChipSnapshot {
