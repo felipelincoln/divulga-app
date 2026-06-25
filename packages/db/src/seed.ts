@@ -7,6 +7,8 @@
 // Roda dentro de withConta(CONTA_PADRAO): sob FORCE RLS, sem app.conta_id setado
 // o WITH CHECK rejeitaria os INSERTs. Idempotente: upsert/find por chave.
 
+import { randomBytes } from "node:crypto";
+
 import { PrismaClient, CONTA_PADRAO, withConta } from "./client.js";
 
 const TEMPLATE_DEFAULT_DE_POR = [
@@ -34,6 +36,9 @@ export async function seed(prisma: PrismaClient): Promise<void> {
           // Janela ativa default: o dia inteiro (chips operam 24h).
           janelaAtivaChips: { hora_ini: 0, hora_fim: 24 },
           status: "ativa",
+          // Salt secreto p/ pseudonimizar identidades de membro (HMAC). Gerado 1×
+          // na criação; NÃO no update (não clobrar). Existentes: backfill na migração.
+          metricaSalt: randomBytes(32).toString("hex"),
         },
       });
 

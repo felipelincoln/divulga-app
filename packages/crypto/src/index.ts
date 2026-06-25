@@ -31,3 +31,5 @@ export {
 } from "./buffer-json.js";
 
 export { encryptChipAuth, decryptChipAuth } from "./chip-auth.js";
+
+export { hashPseudonimo } from "./hash.js";

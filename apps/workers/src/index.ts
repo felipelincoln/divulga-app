@@ -49,6 +49,7 @@ import {
   decrypt,
   decryptChipAuth,
   encryptChipAuth,
+  hashPseudonimo,
   keyProviderFromEnv,
   type ChipAuthState,
   type EncryptedBlob,
@@ -400,7 +401,20 @@ export interface IniciarChipOpts {
 }
 
 // ── MEMBERSHIP — reconciliação + reaper + delta (refresh de membros) ─────────
-const VINTE_QUATRO_H_MS = 24 * 60 * 60 * 1000;
+// Salt POR CONTA (cache de processo) p/ hashPseudonimo das identidades de membro.
+// Lido 1× de Conta.metricaSalt. Sem salt → tracking de membro degradado (pula).
+const saltCache = new Map<string, string>();
+async function saltDaConta(contaId: string): Promise<string> {
+  const cached = saltCache.get(contaId);
+  if (cached) return cached;
+  const conta = await prisma.conta.findUnique({
+    where: { id: contaId },
+    select: { metricaSalt: true },
+  });
+  const salt = conta?.metricaSalt ?? "";
+  if (salt) saltCache.set(contaId, salt);
+  return salt;
+}
 
 // Dedup de POOL: o MESMO group-participants.update chega em TODO chip que
 // participa do grupo. Aplica o delta 1× por evento numa janela curta; sem isso
@@ -433,6 +447,7 @@ async function reconciliarMembershipDb(
   chipId: string,
   grupos: GroupsEvento,
 ): Promise<{ grupos: Array<{ id: string; jid: string }>; reaped: number }> {
+  const salt = await saltDaConta(contaId);
   return withConta(
     contaId,
     async (tx) => {
@@ -447,7 +462,7 @@ async function reconciliarMembershipDb(
           // CREATE nasce 'ativo'. (audit #1: não rebaixar a curadoria do usuário.)
           update: {
             subject: g.subject,
-            ...(g.membros != null
+            ...(g.membros != null && g.membros > 0
               ? { membrosCount: g.membros, membrosCountLidoEm: agora }
               : {}),
           },
@@ -456,7 +471,7 @@ async function reconciliarMembershipDb(
             jid: g.jid,
             subject: g.subject,
             membership: "ativo",
-            ...(g.membros != null
+            ...(g.membros != null && g.membros > 0
               ? { membrosCount: g.membros, membrosCountLidoEm: agora }
               : {}),
           },
@@ -476,6 +491,56 @@ async function reconciliarMembershipDb(
         });
         presentes.add(g.jid);
         out.push({ id: grupo.id, jid: g.jid });
+
+        // ── DIFF DE MEMBROS (join/left por diferença de conjuntos) ──
+        // Só com lista REAL de participantes (um fetch sem lista NÃO zera o
+        // conjunto). atual = hashes do snapshot; existente = grupo_membro.
+        // Cold-start (existente vazio) = baseline: semeia SEM gerar join.
+        const lista = g.participantes;
+        if (salt && Array.isArray(lista) && lista.length > 0) {
+          const atual = new Set(lista.map((p) => hashPseudonimo(salt, p)));
+          const rows = await tx.grupoMembro.findMany({
+            where: { grupoId: grupo.id },
+            select: { userHash: true },
+          });
+          const existente = new Set(rows.map((r) => r.userHash));
+          const coldStart = existente.size === 0;
+          const entraram = [...atual].filter((h) => !existente.has(h));
+          const sairam = [...existente].filter((h) => !atual.has(h));
+          if (!coldStart && entraram.length > 0) {
+            await tx.membroEvento.createMany({
+              data: entraram.map((h) => ({
+                contaId, grupoId: grupo.id, userHash: h, acao: "entrou" as const, ts: agora,
+              })),
+            });
+          }
+          if (!coldStart && sairam.length > 0) {
+            await tx.membroEvento.createMany({
+              data: sairam.map((h) => ({
+                contaId, grupoId: grupo.id, userHash: h, acao: "saiu" as const, ts: agora,
+              })),
+            });
+          }
+          if (entraram.length > 0) {
+            await tx.grupoMembro.createMany({
+              data: entraram.map((h) => ({ contaId, grupoId: grupo.id, userHash: h })),
+              skipDuplicates: true,
+            });
+          }
+          if (sairam.length > 0) {
+            await tx.grupoMembro.deleteMany({
+              where: { grupoId: grupo.id, userHash: { in: sairam } },
+            });
+          }
+          // membros_count = COUNT(grupo_membro) — fonte ÚNICA (a UNIÃO real entre
+          // chips, não a visão de 1 chip via atual.size). Mesma fonte do push →
+          // os dois escritores convergem (audit #1/#2).
+          const total = await tx.grupoMembro.count({ where: { grupoId: grupo.id } });
+          await tx.grupo.update({
+            where: { id: grupo.id },
+            data: { membrosCount: total, membrosCountLidoEm: agora },
+          });
+        }
       }
       let reaped = 0;
       if (presentes.size > 0) {
@@ -507,6 +572,7 @@ async function reconciliarMembershipDb(
       return { grupos: out, reaped };
     },
     prisma,
+    { timeout: 60_000, maxWait: 5_000 }, // reconcile grande não pode estourar 5s
   );
 }
 
@@ -587,9 +653,18 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
   // SessaoChip). persistirRecibos faz upsert idempotente por participante; o
   // callback é best-effort (try/catch) p/ que um recibo nunca derrube o runner.
   const unsubRecibos = transport.onReceipts((recibos: ReceiptsEvento) => {
-    void persistirRecibos({ db: prisma }, contaId, recibos).catch((e) =>
-      console.error(`[${APP_NAME}] recibos chip ${chipId}`, e),
-    );
+    // Salt lido por-evento (cacheado quando não-vazio) — NÃO congelado no boot,
+    // p/ não ficar preso em "" se o salt for provisionado depois (audit #9). Sem
+    // salt → não persiste (não pseudonimiza com chave pública), igual membership.
+    void (async () => {
+      const salt = await saltDaConta(contaId);
+      if (!salt) return;
+      await persistirRecibos(
+        { db: prisma, hashUser: (lid) => hashPseudonimo(salt, lid) },
+        contaId,
+        recibos,
+      );
+    })().catch((e) => console.error(`[${APP_NAME}] recibos chip ${chipId}`, e));
   });
 
   // C1 — INGESTÃO (§5). Espelha o padrão recibos: assina o hook cru `onInbound`
@@ -663,56 +738,62 @@ export async function iniciarChip(opts: IniciarChipOpts): Promise<RunnerHandle> 
       raias = await atribuidor.raiasDoChip(contaId, chipId);
     },
     aplicarMembrosDelta: async (e) => {
-      // EVENT-DRIVEN: push de entrar/sair → delta no membros_count (zero query).
-      // Dedup de pool (1×/evento), guard de base nula, e a cada >24h recalibra o
-      // absoluto (1 grupo) em vez de delta. NÃO carimba membros_count_lido_em no
-      // delta — só o pull absoluto carimba, p/ o TTL forçar recalibração.
+      // EVENT-DRIVEN: push de entrar/sair → grava membro_evento (log) + atualiza o
+      // conjunto materializado (grupo_membro) + membros_count. Zero query ao
+      // WhatsApp. Dedup de pool (1×/evento). A recalibração do absoluto fica por
+      // conta do reconcile (connect/Atualizar), não de um pull aqui.
       const agora = Date.now();
       const chave = `${e.jid}|${e.autor}|${[...e.participantes].sort().join(",")}|${e.delta}`;
       if (!deltaInedito(chave, agora)) return;
+      const salt = await saltDaConta(contaId);
+      if (!salt || e.participantes.length === 0) return;
       const grupo = await withConta(
         contaId,
         (tx) =>
           tx.grupo.findUnique({
             where: { contaId_jid: { contaId, jid: e.jid } },
-            select: { id: true, membrosCount: true, membrosCountLidoEm: true },
+            select: { id: true },
           }),
         prisma,
       );
       if (!grupo) return; // grupo ainda não descoberto
-      const stale =
-        grupo.membrosCountLidoEm == null ||
-        agora - grupo.membrosCountLidoEm.getTime() > VINTE_QUATRO_H_MS;
-      if (stale) {
-        const md = await transport
-          .lerMetadataGrupo(e.jid as unknown as Jid)
-          .catch(() => null);
-        if (md) {
-          await withConta(
-            contaId,
-            (tx) =>
-              tx.grupo.update({
-                where: { id: grupo.id },
-                data: { membrosCount: md.membros, membrosCountLidoEm: new Date() },
-              }),
-            prisma,
-          );
-          return;
-        }
-        // audit #3: o pull absoluto FALHOU → NÃO descarta o evento; cai no delta
-        // abaixo (a chave de dedup já foi consumida; perder o delta seria pior).
-      }
-      if (grupo.membrosCount == null) return; // sem base → o reconcile semeia
-      // audit #2: increment ATÔMICO (evita lost-update entre deltas concorrentes
-      // e contra o reconcile). Piso <0 é raro e o reconcile de 24h/boot recalibra.
-      // NÃO carimba membros_count_lido_em (só a leitura absoluta carimba).
+      const grupoId = grupo.id;
+      const hashes = e.participantes.map((p) => hashPseudonimo(salt, p));
+      const acao = e.delta > 0 ? ("entrou" as const) : ("saiu" as const);
+      const ts = new Date();
       await withConta(
         contaId,
-        (tx) =>
-          tx.grupo.update({
-            where: { id: grupo.id },
-            data: { membrosCount: { increment: e.delta } },
-          }),
+        async (tx) => {
+          await tx.membroEvento.createMany({
+            data: hashes.map((h) => ({ contaId, grupoId, userHash: h, acao, ts })),
+          });
+          // change = nº REAL de linhas mudadas em grupo_membro (não o tamanho do
+          // payload: createMany skipDuplicates pode inserir menos; deleteMany pode
+          // achar 0). É o delta verdadeiro do conjunto.
+          let change: number;
+          if (acao === "entrou") {
+            const r = await tx.grupoMembro.createMany({
+              data: hashes.map((h) => ({ contaId, grupoId, userHash: h })),
+              skipDuplicates: true,
+            });
+            change = r.count;
+          } else {
+            const r = await tx.grupoMembro.deleteMany({
+              where: { grupoId, userHash: { in: hashes } },
+            });
+            change = -r.count;
+          }
+          // membros_count INCREMENTAL pelo change real — NÃO COUNT absoluto: se
+          // grupo_membro ainda não foi semeado por um reconcile, COUNT zeraria o
+          // valor real (audit #5/#14). Ancorado em COUNT pelo reconcile, ambos
+          // convergem. Como change ≤ linhas existentes, nunca fica negativo.
+          if (change !== 0) {
+            await tx.grupo.update({
+              where: { id: grupoId },
+              data: { membrosCount: { increment: change } },
+            });
+          }
+        },
         prisma,
       );
     },
@@ -1692,6 +1773,50 @@ export function iniciarSupervisorChips(opts: {
   };
 }
 
+// SCHEDULER DE GC — janela rolante de 30 dias dos eventos de métrica (LGPD +
+// escala). DELETE simples (volume modesto; partição só se a escala exigir). NÃO
+// toca grupo_membro (é estado atual, não série temporal). Conta-escopado.
+const RETENCAO_MS = 30 * 24 * 60 * 60 * 1000;
+export function iniciarSchedulerGc(opts: {
+  contaId: string;
+  intervaloMs: number;
+  sinal: AbortSignal;
+}): { parar: () => void } {
+  const tick = async (): Promise<void> => {
+    const corte = new Date(Date.now() - RETENCAO_MS);
+    await withConta(
+      opts.contaId,
+      async (tx) => {
+        await tx.cliqueEvento.deleteMany({
+          where: { contaId: opts.contaId, ts: { lt: corte } },
+        });
+        await tx.conviteCliqueEvento.deleteMany({
+          where: { contaId: opts.contaId, ts: { lt: corte } },
+        });
+        await tx.reciboLeitura.deleteMany({
+          where: { contaId: opts.contaId, criadoEm: { lt: corte } },
+        });
+        await tx.membroEvento.deleteMany({
+          where: { contaId: opts.contaId, ts: { lt: corte } },
+        });
+      },
+      prisma,
+    );
+  };
+  const loop = async (): Promise<void> => {
+    while (!opts.sinal.aborted) {
+      try {
+        await tick();
+      } catch (e) {
+        console.error(`[${APP_NAME}] scheduler-gc`, e);
+      }
+      await sleep(opts.intervaloMs, opts.sinal);
+    }
+  };
+  void loop();
+  return { parar: () => {} };
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // iniciarOrquestracao — sobe TODOS os loops com 1 AbortSignal raiz + 1 Fila
 // compartilhada + 1 PublicadorSse. ORDEM DE BOOT (deps ↓):
@@ -1802,6 +1927,14 @@ export async function iniciarOrquestracao(opts: {
     registryChips: sup.registry,
   });
 
+  // GC — janela rolante de 30d dos eventos de métrica (LGPD + escala). Roda no
+  // boot e a cada 6h.
+  const pararGc = iniciarSchedulerGc({
+    contaId,
+    intervaloMs: 6 * 60 * 60 * 1000,
+    sinal,
+  });
+
   console.log(`[${APP_NAME}] orquestração iniciada (conta=${contaId}, fuso=${fusoConta})`);
 
   return {
@@ -1810,6 +1943,7 @@ export async function iniciarOrquestracao(opts: {
       // ordem inversa do boot.
       limparRuntimeControles(contaId); // C11 — handles vivos saem do registro.
       await sup.parar();
+      pararGc.parar();
       pararInviteCache.parar();
       pararComissao.parar();
       pararHealthShopee.parar();

@@ -241,6 +241,11 @@ model Conta {
   /// IANA (ex. "America/Sao_Paulo") — reset diário e janelas.
   fuso String @default("America/Sao_Paulo")
 
+  /// Salt secreto POR CONTA p/ pseudonimizar identidades de membros (HMAC do LID
+  /// → user_hash). Nunca exposto; só serve p/ dedup de métricas (join/left/read)
+  /// sem guardar o identificador cru. LGPD. Gerado 1× por randomBytes.
+  metricaSalt String @default("") @map("metrica_salt")
+
   /// Config por conta (override por campanha/produto). interval do Postgres.
   /// DECISAO: representado como ms (Int) p/ portabilidade do Prisma (sem tipo
   /// `interval` nativo); a app converte. Default 12h.
@@ -1146,7 +1151,7 @@ model ReciboLeitura {
   conta   Conta  @relation(fields: [contaId], references: [id])
 
   messageId String @map("message_id") // casa por messageId→envio
-  userLid   String @map("user_lid") // LID — RISCO LGPD
+  userHash  String @map("user_hash") // HMAC(salt_conta, LID) — pseudônimo, sem PII crua
 
   deliveredAt DateTime? @map("delivered_at")
   readAt      DateTime? @map("read_at")
@@ -1155,9 +1160,51 @@ model ReciboLeitura {
 
   criadoEm DateTime @default(now()) @map("criado_em")
 
-  @@unique([contaId, messageId, userLid]) // idempotência do upsert por participante
+  @@unique([contaId, messageId, userHash]) // idempotência do upsert por participante
   @@index([contaId, messageId])
+  @@index([contaId, criadoEm]) // GC de 30d
   @@map("recibo_leitura")
+}
+
+/// Ação de membro num grupo (entrar/sair) — base de join/left.
+enum MembroAcao {
+  entrou
+  saiu
+}
+
+/// CONJUNTO MATERIALIZADO dos membros ATUAIS de um grupo (pseudonimizado).
+/// Reconciliado por DIFERENÇA no discovery/Atualizar e incrementalmente no push
+/// (group-participants.update). Estado atual (add/remove) — NÃO cresce com o
+/// tempo, logo SEM GC. Base de: membros únicos, membros_count e o diff join/left.
+/// scalar-only (sem relations) — RLS pelo conta_id; integridade pela app.
+model GrupoMembro {
+  contaId  String @map("conta_id")
+  grupoId  String @map("grupo_id")
+  userHash String @map("user_hash") // HMAC(salt_conta, lid/jid do participante)
+
+  criadoEm DateTime @default(now()) @map("criado_em")
+
+  @@id([grupoId, userHash])
+  @@index([contaId])
+  @@index([grupoId])
+  @@map("grupo_membro")
+}
+
+/// LOG append-only de entrar/sair por grupo (pseudonimizado). Alimentado pelo
+/// push (tempo real) e pelo backfill do diff no reconcile. GC de 30d.
+/// scalar-only — RLS pelo conta_id.
+model MembroEvento {
+  id       String @id @default(uuid(7))
+  contaId  String @map("conta_id")
+  grupoId  String @map("grupo_id")
+  userHash String @map("user_hash")
+
+  acao MembroAcao
+  ts   DateTime @default(now())
+
+  @@index([contaId, grupoId, ts])
+  @@index([contaId, ts]) // GC de 30d
+  @@map("membro_evento")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

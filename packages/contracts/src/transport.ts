@@ -47,6 +47,8 @@ export const grupoDescobertoSchema = z.object({
   subject: z.string(),
   /** Nº de participantes no snapshot do discovery (best-effort). */
   membros: z.number().int().nonnegative().optional(),
+  /** IDs (lid/jid) dos participantes — base do diff de membros (grupo_membro). */
+  participantes: z.array(z.string()).optional(),
 });
 export type GrupoDescoberto = z.infer<typeof grupoDescobertoSchema>;
 export const groupsEventoSchema = z.array(grupoDescobertoSchema);

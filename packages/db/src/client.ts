@@ -49,11 +49,17 @@ export async function withConta<T>(
   contaId: string,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   client: PrismaClient = prisma,
+  // Override dos defaults do Prisma (5s/2s). Transações grandes (ex.: reconcile
+  // de membros de centenas de grupos) precisam de mais — senão P2028 reverte tudo.
+  opts?: { timeout?: number; maxWait?: number },
 ): Promise<T> {
-  return client.$transaction(async (tx) => {
-    // set_config(name, value, is_local=true) == SET LOCAL, mas parametrizável
-    // com segurança (evita injeção no nome/valor do setting).
-    await tx.$executeRaw`SELECT set_config('app.conta_id', ${contaId}, true)`;
-    return fn(tx);
-  });
+  return client.$transaction(
+    async (tx) => {
+      // set_config(name, value, is_local=true) == SET LOCAL, mas parametrizável
+      // com segurança (evita injeção no nome/valor do setting).
+      await tx.$executeRaw`SELECT set_config('app.conta_id', ${contaId}, true)`;
+      return fn(tx);
+    },
+    opts,
+  );
 }

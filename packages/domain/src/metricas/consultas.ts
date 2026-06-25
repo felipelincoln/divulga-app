@@ -135,11 +135,11 @@ export async function visaoGeral(contaId: string, args: Args): Promise<VisaoGera
         where: { contaId, estado: "entregue", depositadoEm: { gte: args.desde, lt: args.ate } },
       });
 
-      // Leitores distintos PISO: LIDs distintos (cota inferior, nunca taxa).
+      // Leitores distintos PISO: pseudônimos distintos (cota inferior, nunca taxa).
       const lids = await tx.reciboLeitura.findMany({
         where: { contaId, criadoEm: { gte: args.desde, lt: args.ate } },
-        select: { userLid: true },
-        distinct: ["userLid"],
+        select: { userHash: true },
+        distinct: ["userHash"],
       });
 
       return {
@@ -439,13 +439,13 @@ export async function leitores(
           criadoEm: { gte: args.desde, lt: args.ate },
           ...(messageIds ? { messageId: { in: messageIds } } : {}),
         },
-        select: { userLid: true, cobertura: true },
+        select: { userHash: true, cobertura: true },
       });
 
       const porLid = new Map<string, number>();
       let coberturaBaixa = 0;
       for (const r of recibos) {
-        porLid.set(r.userLid, (porLid.get(r.userLid) ?? 0) + 1);
+        porLid.set(r.userHash, (porLid.get(r.userHash) ?? 0) + 1);
         if (r.cobertura === "baixa") coberturaBaixa++;
       }
 

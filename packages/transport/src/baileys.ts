@@ -681,7 +681,7 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
     this.emit(this.membrosDeltaHooks, {
       jid: u.id as MembrosDeltaEvento["jid"],
       autor: u.author ?? "",
-      participantes: u.participants,
+      participantes: u.participants.map((p) => jidNormalizedUser(p)),
       delta,
     } satisfies MembrosDeltaEvento);
   }
@@ -835,11 +835,19 @@ export class BaileysTransport implements Transport, LeitorGrupoTransport {
   async lerGruposParticipando(): Promise<GroupsEvento> {
     const mapa = await this.sock?.groupFetchAllParticipating();
     if (!mapa) throw new Error("groupFetchAllParticipating: socket indisponível");
-    return Object.values(mapa).map((g) => ({
-      jid: g.id as GrupoDescoberto["jid"],
-      subject: g.subject ?? "",
-      membros: g.size ?? (Array.isArray(g.participants) ? g.participants.length : 0),
-    }));
+    return Object.values(mapa).map((g) => {
+      // Normaliza o id (colapsa sufixo de device) ANTES do hash, p/ a mesma
+      // pessoa não virar 2 hashes. (NÃO resolve lid↔telefone — ver §multi-chip.)
+      const participantes = Array.isArray(g.participants)
+        ? g.participants.map((p) => jidNormalizedUser(p.id))
+        : [];
+      return {
+        jid: g.id as GrupoDescoberto["jid"],
+        subject: g.subject ?? "",
+        membros: g.size ?? participantes.length,
+        participantes,
+      };
+    });
   }
 
   // ── INGESTÃO — messages.upsert filtrado em camadas. §Ingestão. ───────────────
