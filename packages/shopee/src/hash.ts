@@ -1,11 +1,11 @@
-// Hash do link cru — chave de cache estável de resolucao_cache.
+// Raw-link hash — stable cache key for resolution_cache.
 //
-// O link cru colado no grupo de entrada vira a chave de cache por conta. Hash
-// pra (a) não guardar a URL crua repetida e (b) ter uma chave de tamanho fixo.
+// The raw link pasted into the entry group becomes the per-account cache key. We
+// hash it to (a) avoid storing the repeated raw URL and (b) have a fixed-size key.
 
 import { createHash } from "node:crypto";
 
-/** SHA-256 hex do link cru (normalizado: trim). Chave de resolucao_cache. */
+/** SHA-256 hex of the raw link (normalized: trim). resolution_cache key. */
 export function hashRawLink(rawLink: string): string {
   return createHash("sha256").update(rawLink.trim(), "utf8").digest("hex");
 }

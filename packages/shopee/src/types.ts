@@ -1,29 +1,29 @@
-// @divulga/shopee — tipos do domínio Shopee.
+// @divulga/shopee — Shopee domain types.
 //
-// Fonte de comportamento: /Users/felipe/Repos/divulga/integracao-shopee.md +
+// Source of behavior: /Users/felipe/Repos/divulga/integracao-shopee.md +
 // planejamento/01-data-model.md §4-5.
 //
-// Aqui mora SÓ "como falar com a Shopee": o dado de produto (via chave central,
-// só-leitura) e a conversão em link de afiliado (opcional, sob as chaves da
-// PRÓPRIA conta). Quem decide QUANDO usar cada um é a campanha (domain) — este
-// pacote expõe só o mecanismo.
+// This holds ONLY "how to talk to Shopee": the product data (via the central key,
+// read-only) and the conversion into an affiliate link (optional, under the
+// account's OWN keys). WHEN to use each is decided by the campaign (domain) — this
+// package exposes only the mechanism.
 
 import { z } from "zod";
 
 // ────────────────────────────────────────────────────────────────────────────
-// Par canônico do produto
+// Product canonical pair
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Par canônico `(shopId, itemId)` — a identidade estável de um produto Shopee.
- * O link postado é SEMPRE reconstruído deste par (link limpo), NUNCA o
- * `originUrl` colado — assim nenhum subId/afiliado de terceiro embutido no link
- * de entrada vaza pro post. (integracao-shopee §Conversão "reconstruído a
- * partir do par canônico").
+ * Canonical pair `(shopId, itemId)` — the stable identity of a Shopee product.
+ * The posted link is ALWAYS reconstructed from this pair (clean link), NEVER the
+ * pasted `originUrl` — that way no third-party subId/affiliate embedded in the
+ * inbound link leaks into the post. (integracao-shopee §Conversão "reconstruído a
+ * partir do par canônico".)
  *
- * `shopId`/`itemId` são `bigint`: a Shopee BR usa ids de 64 bits (a coluna no
- * schema é `bigint`). Vão inline como `Int` na query GraphQL (variável Int64 é
- * rejeitada — erro 10010).
+ * `shopId`/`itemId` are `bigint`: Shopee BR uses 64-bit ids (the schema column is
+ * `bigint`). They go inline as `Int` in the GraphQL query (an Int64 variable is
+ * rejected — error 10010).
  */
 export interface CanonicalPair {
   readonly shopId: bigint;
@@ -36,44 +36,44 @@ export const canonicalPairSchema = z.object({
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// Produto canônico (dado resolvido pela chave central)
+// Canonical product (data resolved by the central key)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Dado de produto resolvido via chave central (`productOfferV2`). Campos podem
- * vir nulos quando o item está fora do programa de afiliados (`degradado`):
- * card só com link, segue enviando — o clique não depende do nome.
+ * Product data resolved via the central key (`productOfferV2`). Fields may come
+ * back null when the item is outside the affiliate program (`degraded`): a
+ * link-only card, keeps sending — the click does not depend on the name.
  * (integracao-shopee §Dado do produto "Item fora do programa = inválido-
- * definitivo de DADOS, nunca erro fatal. Degrada pra card sem nome/preço").
+ * definitivo de DADOS, nunca erro fatal. Degrada pra card sem nome/preço".)
  */
 export interface CanonicalProduct {
   readonly shopId: bigint;
   readonly itemId: bigint;
   readonly name: string | null;
-  /** Preço mínimo em reais (string crua "12.34" → number). */
+  /** Minimum price in reais (raw string "12.34" → number). */
   readonly priceMin: number | null;
   readonly imageUrl: string | null;
-  /** Taxa de comissão (fração, ex. 0.05). */
+  /** Commission rate (fraction, e.g. 0.05). */
   readonly commissionRate: number | null;
   readonly shopName: string | null;
-  /** Item fora do programa → card genérico (sem nome/preço). */
+  /** Item outside the program → generic card (no name/price). */
   readonly degraded: boolean;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Os 3 DESFECHOS da resolução (consumidos pela campanha)
+// The 3 OUTCOMES of resolution (consumed by the campaign)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Resolver um link tem EXATAMENTE 3 desfechos, que a campanha consome:
- *  - `resolvido`          → produto válido {nome, preço, imagem, comissão};
- *                           inclui o caso degradado (item fora do programa, mas
- *                           o par canônico resolveu → segue enviando).
- *  - `invalido_definitivo`→ link recusado (não é produto / par não resolve).
- *  - `falha_transitoria`  → timeout/5xx/rede. O módulo CLASSIFICA e DEVOLVE sem
- *                           retentar; quem reagenda a retentativa é a campanha.
- *                           (Exceção: 10030 rate-limit tem backoff interno antes
- *                           de degradar — ver token-bucket.)
+ * Resolving a link has EXACTLY 3 outcomes, which the campaign consumes:
+ *  - `resolved`           → valid product {name, price, image, commission};
+ *                           includes the degraded case (item outside the program,
+ *                           but the canonical pair resolved → keeps sending).
+ *  - `invalid_definitive` → link refused (not a product / pair does not resolve).
+ *  - `transient_failure`  → timeout/5xx/network. The module CLASSIFIES and RETURNS
+ *                           without retrying; the campaign reschedules the retry.
+ *                           (Exception: 10030 rate-limit has internal backoff before
+ *                           degrading — see token-bucket.)
  * (integracao-shopee §Dado do produto "Classifica o resultado em 3 desfechos".)
  */
 export type ResolutionOutcome =
@@ -82,27 +82,26 @@ export type ResolutionOutcome =
   | { readonly type: "transient_failure"; readonly reason: string };
 
 // ────────────────────────────────────────────────────────────────────────────
-// Chaves da conta (geram link de afiliado) vs chave central (só-leitura)
+// Account keys (generate affiliate links) vs central key (read-only)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Chaves Shopee da PRÓPRIA conta — o ÚNICO portador da capacidade de gerar link
- * de afiliado. O `appSecret` chega DECIFRADO (em memória, pelo worker de
- * assinatura) — nunca persistido decifrado, nunca logado junto do payload.
+ * The account's OWN Shopee keys — the ONLY bearer of the capability to generate an
+ * affiliate link. The `appSecret` arrives DECRYPTED (in memory, by the signing
+ * worker) — never persisted decrypted, never logged alongside the payload.
  * (integracao-shopee §Segredos / §Direção "SHA256(AppId+Timestamp+Payload+Secret)".)
  */
 export interface AccountKeys {
   readonly appId: string;
-  /** appSecret DECIFRADO em memória (do envelope KMS). Nunca logar c/ payload. */
+  /** appSecret DECRYPTED in memory (from the KMS envelope). Never log with payload. */
   readonly appSecret: string;
 }
 
 /**
- * Chave CENTRAL — credencial da plataforma, compartilhada, usada SÓ pra ler
- * produto. Marcada nominalmente como só-leitura; a separação FÍSICA de
- * capacidades (não-geração de link) é garantida pelo `ClienteCentral` não
- * expor `gerarLinkAfiliado` (ver client.ts). Aqui guardamos só o material de
- * assinatura.
+ * CENTRAL key — the platform credential, shared, used ONLY to read product data.
+ * Nominally marked read-only; the PHYSICAL separation of capabilities (no link
+ * generation) is guaranteed by the `CentralClient` not exposing
+ * `generateAffiliateLink` (see client.ts). Here we keep only the signing material.
  */
 export interface CentralKey {
   readonly appId: string;
@@ -110,28 +109,29 @@ export interface CentralKey {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// subId — atribuição por campanha × grupo
+// subId — attribution by campaign × group
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * `subId1` = campanha, `subId2` = grupo. Voltam concatenados num `utmContent`
- * único separados por HÍFEN no relatório → recupera por parse posicional. Por
- * isso cada valor é alfanumérico SEM hífen/underscore (a Shopee rejeita `-`/`_`
- * no subId — erro 11001), ≤50 chars, namespaced. (integracao-shopee §subId.)
+ * `subId1` = campaign, `subId2` = group. They come back concatenated in a single
+ * `utmContent` separated by a HYPHEN in the report → recovered by positional
+ * parse. That is why each value is alphanumeric WITHOUT hyphen/underscore (Shopee
+ * rejects `-`/`_` in the subId — error 11001), ≤50 chars, namespaced.
+ * (integracao-shopee §subId.)
  */
 export interface SubIds {
-  /** subId1 = campanha. */
+  /** subId1 = campaign. */
   readonly campaign: string;
-  /** subId2 = grupo. */
+  /** subId2 = group. */
   readonly group: string;
 }
 
-/** Separador posicional do utmContent no relatório Shopee. */
+/** Positional separator of the utmContent in the Shopee report. */
 export const UTM_SEP = "-";
-/** Charset/limite que o subId aceita (alfanum, sem `-`/`_`, ≤50). */
+/** Charset/limit the subId accepts (alphanum, no `-`/`_`, ≤50). */
 export const SUBID_RE = /^[A-Za-z0-9]{1,50}$/;
 
-/** Lança se um subId viola a regra da Shopee (erro 11001 / parse posicional). */
+/** Throws if a subId violates Shopee's rule (error 11001 / positional parse). */
 export function assertSubIdValid(value: string, label: string): void {
   if (!SUBID_RE.test(value)) {
     throw new ShopeeError(
@@ -142,7 +142,7 @@ export function assertSubIdValid(value: string, label: string): void {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Erros tipados
+// Typed errors
 // ────────────────────────────────────────────────────────────────────────────
 
 export type ShopeeErrorKind =
@@ -150,11 +150,11 @@ export type ShopeeErrorKind =
   | "link_invalid"
   | "transient_error"
   | "ssrf_blocked"
-  | "central_does_not_generate_link" // INVARIANTE física: chave central nunca gera link
+  | "central_does_not_generate_link" // physical INVARIANT: the central key never generates a link
   | "quota_exhausted"
   | "invalid_keys";
 
-/** Erro de domínio do pacote Shopee — `kind` discrimina o caso. */
+/** Domain error of the Shopee package — `kind` discriminates the case. */
 export class ShopeeError extends Error {
   constructor(
     readonly kind: ShopeeErrorKind,

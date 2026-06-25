@@ -1,16 +1,16 @@
-// MONTAGEM §4–§5 — orquestrador. montagem-do-post.md (a frente inteira).
+// ASSEMBLY §4–§5 — orchestrator. montagem-do-post.md (the whole front).
 //
-// `montarPost(entrada)` → { post, templateVersion }, render HERMÉTICA e
-// DETERMINÍSTICA por id_pedido (mesmo id_pedido ⇒ mesmo Post):
-//   1) revalida o template (rejeita mal-formado) e parseia → AST;
-//   2) resolve o ambiente: tags do sistema + cupom aplicado + $variáveis
-//      sorteadas por id_pedido;
-//   3) renderiza o corpo (blocos {{cupom}}/{{^cupom}} resolvidos);
-//   4) monta a `previa` do card conforme os controles (título/descrição/imagem);
-//   5) devolve um Post de @divulga/contracts (card vs mídia).
+// `buildPost(input)` → { post, templateVersion }, a HERMETIC and DETERMINISTIC
+// render by job_id (same job_id ⇒ same Post):
+//   1) revalidates the template (rejects malformed) and parses → AST;
+//   2) resolves the environment: system tags + applied coupon + $variables
+//      drawn by job_id;
+//   3) renders the body ({{cupom}}/{{^cupom}} blocks resolved);
+//   4) builds the card's `preview` per the controls (title/description/image);
+//   5) returns a Post from @divulga/contracts (card vs media).
 //
-// Ramo degradado: produto inválido → RECUSA montar (ProdutoInvalidoError),
-// bloqueia em vez de renderizar link vazio.
+// Degraded branch: invalid product → REFUSES to assemble (InvalidProductError),
+// blocks instead of rendering an empty link.
 
 import type { Post } from "@divulga/contracts";
 
@@ -27,8 +27,8 @@ import {
   type CanonicalProduct,
 } from "./types.js";
 
-// Tags do sistema (montagem-do-post.md §Template). $variáveis do usuário entram
-// por cima destas no ambiente (mas não podem mascarar uma tag do sistema).
+// System tags (montagem-do-post.md §Template). The user's $variables layer on
+// top of these in the environment (but can't mask a system tag).
 const SYSTEM_TAGS = new Set([
   "product_name",
   "preco",
@@ -39,28 +39,29 @@ const SYSTEM_TAGS = new Set([
 ]);
 
 /**
- * Produto válido p/ montar? Exige par canônico + ao menos identidade mínima.
- * Degradado NÃO é inválido — é o card genérico (imagem genérica + link), que a
- * resolução já decidiu; a montagem o aceita e só omite o que falta (via blocos).
+ * Product valid to assemble? Requires the canonical pair + at least minimal
+ * identity. Degraded is NOT invalid — it's the generic card (generic image +
+ * link), already decided by resolution; assembly accepts it and only omits what's
+ * missing (via blocks).
  */
 function validateProduct(p: CanonicalProduct, link: string): void {
   if (!link || link.trim() === "") {
     throw new InvalidProductError("link ausente (a montagem não renderiza link vazio)");
   }
-  // par canônico tem de existir (identidade do produto).
+  // the canonical pair must exist (product identity).
   if (p.shopId === undefined || p.shopId === null || p.itemId === undefined || p.itemId === null) {
     throw new InvalidProductError("produto sem par canônico (shop × item)");
   }
 }
 
-/** Monta a prévia do card a partir dos controles + valores resolvidos. */
+/** Builds the card preview from the controls + resolved values. */
 function buildPreview(
   cfg: PreviewConfig,
   product: CanonicalProduct,
   displayedPrice: string | undefined,
 ): Post["preview"] | undefined {
-  // Sem imagem do produto → SEM card (texto + link cru; o WhatsApp desdobra o
-  // link sozinho). O card só existe com uma imagem que o ancore.
+  // No product image → NO card (text + raw link; WhatsApp unfurls the link on
+  // its own). The card only exists with an image to anchor it.
   if (!product.safeImage) return undefined;
 
   const preview: { title?: string; description?: string; image?: string } = {};
@@ -68,9 +69,10 @@ function buildPreview(
   if (cfg.title && product.name) preview.title = product.name;
   if (cfg.description && displayedPrice) preview.description = displayedPrice;
 
-  // imagem: original = a fonte segura tal qual; paisagem = quadro 1200×630.
-  // A montagem só REFERENCIA a composição (ref opaca); a renderização real do
-  // quadro/cor de fundo é da camada de imagem (não re-comprime aqui).
+  // image: original = the safe source as-is; landscape = a 1200×630 frame.
+  // Assembly only REFERENCES the composition (opaque ref); the actual rendering
+  // of the frame/background color belongs to the image layer (no re-compression
+  // here).
   preview.image =
     cfg.image === "landscape"
       ? `${product.safeImage}#paisagem-1200x630;bg=${cfg.backgroundColor}`
@@ -79,50 +81,50 @@ function buildPreview(
   return preview;
 }
 
-/** A função pública da frente de montagem. */
+/** The assembly front's public function. */
 export function buildPost(
-  entrada: AssemblyInput,
+  input: AssemblyInput,
   now: Date = new Date(),
 ): AssemblyResult {
-  const { product, link, template, variables, coupon, preview, mode, jobId } = entrada;
+  const { product, link, template, variables, coupon, preview, mode, jobId } = input;
 
-  // (0) ramo degradado: produto inválido → bloqueia.
+  // (0) degraded branch: invalid product → blocks.
   validateProduct(product, link);
 
-  // (1) parse + validação do template (rejeita mal-formado).
+  // (1) template parse + validation (rejects malformed).
   const ast = parseTemplate(template.body);
 
-  // (2) cupom aplicado (ou não) + preços.
+  // (2) applied coupon (or not) + prices.
   const appliedCoupon = applyCoupon(product, coupon, now);
   const hasPrice = product.price !== null && product.price > 0;
   const priceFmt = hasPrice ? formatPrice(product.price!) : "";
   const priceWithCouponFmt = appliedCoupon.applicable ? formatPrice(appliedCoupon.priceWithCoupon) : "";
 
-  // $variáveis sorteadas deterministicamente por id_pedido.
+  // $variables drawn deterministically by job_id.
   const vars = resolveVariables(variables, jobId);
 
-  // (2b) ambiente de resolução — tags do sistema primeiro, $variáveis por cima
-  // (sem mascarar as do sistema). Tudo é TEXTO LITERAL.
+  // (2b) resolution environment — system tags first, $variables on top (without
+  // masking the system ones). Everything is LITERAL TEXT.
   const system: Record<string, string> = {
     product_name: product.name ?? "",
     price: priceFmt,
     price_with_coupon: priceWithCouponFmt,
     coupon: appliedCoupon.applicable ? appliedCoupon.code : "",
-    // sem endpoint de link-de-cupom separado: o link do produto serve aos dois;
-    // o bloco {{cupom}} governa quando aparece. (campo reservado p/ futuro.)
+    // no separate coupon-link endpoint: the product link serves both; the
+    // {{cupom}} block governs when it appears. (field reserved for the future.)
     coupon_link: appliedCoupon.applicable ? link : "",
     product_link: link,
   };
 
   const env: Environment = (slug) => {
     if (SYSTEM_TAGS.has(slug)) return system[slug];
-    return vars.get(slug); // $variável do usuário; undefined = desconhecida → vazio
+    return vars.get(slug); // user $variable; undefined = unknown → empty
   };
 
-  // (3) render do corpo (blocos condicionais resolvidos).
+  // (3) render the body (conditional blocks resolved).
   const text = renderTemplate(ast, env);
 
-  // (4) prévia do card (só no modo card; em mídia a imagem é mídia real).
+  // (4) card preview (only in card mode; in media the image is real media).
   const displayedPrice = appliedCoupon.applicable ? priceWithCouponFmt : priceFmt || undefined;
 
   let post: Post;
@@ -139,7 +141,7 @@ export function buildPost(
     post = {
       type: "card",
       text,
-      // sem imagem → sem card: `previa` ausente, o WhatsApp desdobra o link cru.
+      // no image → no card: `preview` absent, WhatsApp unfurls the raw link.
       ...(previewContent ? { preview: previewContent } : {}),
     };
   }

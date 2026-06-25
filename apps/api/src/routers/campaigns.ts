@@ -1,21 +1,21 @@
-// @divulga/api — router CAMPANHAS (EXEMPLAR).
+// @divulga/api — CAMPAIGNS router (EXEMPLAR).
 //
-// 03-api-contratos §1. Mostra o PADRÃO completo p/ os agentes da próxima fase
-// copiarem: CRUD (list/get/create/update/archive) + ciclo (pause/resume) +
-// ingestão por colagem (links) + log + lotes + as 2 ações de controle (forcar
-// [Idempotency-Key] + reverter [Idempotency-Key, idempotente por batch_id]).
+// 03-api-contratos §1. Shows the complete PATTERN for the next phase's agents to
+// copy: CRUD (list/get/create/update/archive) + lifecycle (pause/resume) +
+// paste ingestion (links) + log + batches + the 2 control actions (force
+// [Idempotency-Key] + revert [Idempotency-Key, idempotent per batch_id]).
 //
-// REGRAS GERAIS espelhadas dos contratos:
-//  - conta_id NUNCA vem do input — sai de ctx.contaId (single-workspace).
-//  - toda query de domínio roda sob withConta (RLS por conta).
-//  - listas paginadas → { items, nextCursor } (keyset).
-//  - DELETE = arquivar (soft); NUNCA hard-delete (06-ciclo-vida).
-//  - links → relatório-por-linha (nunca tudo-ou-nada): 3 desfechos da resolução.
+// GENERAL RULES mirrored from the contracts:
+//  - account_id NEVER comes from the input — derived from ctx.accountId (single-workspace).
+//  - every domain query runs under withAccount (per-account RLS).
+//  - paginated lists → { items, nextCursor } (keyset).
+//  - DELETE = archive (soft); NEVER hard-delete (06-ciclo-vida).
+//  - links → report-per-line (never all-or-nothing): 3 resolution outcomes.
 //
-// As ações forcar/reverter usam `efeitoExternoProcedure` (Idempotency-Key
-// obrigatório). A RESOLUÇÃO/MONTAGEM real do pedido forçado e os hooks de
-// fila/transporte do reverter são runtime das frentes producer/controles:
-// marcados // WIRE-RUNTIME, com o esqueleto já no formato do contrato.
+// The force/revert actions use `externalEffectProcedure` (Idempotency-Key
+// required). The actual RESOLUTION/ASSEMBLY of the forced job and the
+// queue/transport hooks of revert are runtime from the producer/controls fronts:
+// marked // WIRE-RUNTIME, with the skeleton already in the contract's shape.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -69,7 +69,7 @@ const editCampaignInput = createCampaignInput.partial().extend({
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Aplica os campos de preview (achatados no schema da tabela). */
+/** Applies the preview fields (flattened in the table schema). */
 function previewFields(p?: z.infer<typeof previewInput>) {
   if (!p) return {};
   return {
@@ -86,7 +86,7 @@ function previewFields(p?: z.infer<typeof previewInput>) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const campaignsRouter = router({
-  // ── LISTA ──────────────────────────────────────────────────────────────────
+  // ── LIST ────────────────────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.extend({ status: campaignStatus.optional() }).optional())
     .query(async ({ ctx, input }) => {
@@ -114,7 +114,7 @@ export const campaignsRouter = router({
       };
     }),
 
-  // ── DETALHE (+ log resumido) ────────────────────────────────────────────────
+  // ── DETAIL (+ summarized log) ───────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
@@ -131,7 +131,7 @@ export const campaignsRouter = router({
       return c;
     }),
 
-  // ── CRIA ────────────────────────────────────────────────────────────────────
+  // ── CREATE ──────────────────────────────────────────────────────────────────
   create: publicProcedure
     .input(createCampaignInput)
     .mutation(async ({ ctx, input }) => {
@@ -165,7 +165,7 @@ export const campaignsRouter = router({
       );
     }),
 
-  // ── EDITA ───────────────────────────────────────────────────────────────────
+  // ── EDIT ────────────────────────────────────────────────────────────────────
   update: publicProcedure
     .input(editCampaignInput)
     .mutation(async ({ ctx, input }) => {
@@ -173,7 +173,7 @@ export const campaignsRouter = router({
       return withAccount(
         ctx.accountId,
         async (tx) => {
-          // re-sincroniza grupos-alvo se vier no input (substitui o set).
+          // re-sync target groups if present in the input (replaces the set).
           if (targetGroupIds) {
             await tx.campaignGroup.deleteMany({ where: { campaignId: id } });
             if (targetGroupIds.length > 0) {
@@ -207,7 +207,7 @@ export const campaignsRouter = router({
       );
     }),
 
-  // ── PAUSE / RESUME (status de produção) ─────────────────────────────────────
+  // ── PAUSE / RESUME (production status) ──────────────────────────────────────
   pause: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -230,7 +230,7 @@ export const campaignsRouter = router({
       );
     }),
 
-  // ── DELETE = ARQUIVAR (soft) ────────────────────────────────────────────────
+  // ── DELETE = ARCHIVE (soft) ─────────────────────────────────────────────────
   archive: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -245,8 +245,8 @@ export const campaignsRouter = router({
       );
     }),
 
-  // ── LINKS (ingestão manual / colagem) ───────────────────────────────────────
-  // Relatório-POR-LINHA (nunca tudo-ou-nada): cada link resolve em 1 dos desfechos.
+  // ── LINKS (manual ingestion / paste) ────────────────────────────────────────
+  // Report-PER-LINE (never all-or-nothing): each link resolves into 1 outcome.
   links: publicProcedure
     .input(
       z.object({
@@ -255,13 +255,13 @@ export const campaignsRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      // C7 — deps resolvidas POR CONTA dentro de acionarColagem: o ShopeeClient
-      // carrega as chaves DA CONTA (estado=ativa → conversão de afiliado real).
-      // NÃO passamos ctx.shopee (fachada só-central da request); deixar acionar
-      // resolver via depsPadraoDaConta.
+      // C7 — deps resolved PER ACCOUNT inside triggerPaste: the ShopeeClient
+      // loads the ACCOUNT's keys (state=active → real affiliate conversion). We do
+      // NOT pass ctx.shopee (central-only facade of the request); let the trigger
+      // resolve via the account's default deps.
       const resultPerLine: Array<{
         link: string;
-        status: "valido" | "invalid" | "store_not_supported" | "resolution_unavailable";
+        status: "valid" | "invalid" | "store_not_supported" | "resolution_unavailable";
         productId?: string;
         firedGroups?: number;
         reason?: string;
@@ -274,7 +274,7 @@ export const campaignsRouter = router({
             link,
             status:
               r.outcome === "resolved"
-                ? "valido"
+                ? "valid"
                 : r.outcome === "link_invalid"
                   ? "invalid"
                   : "resolution_unavailable",
@@ -293,7 +293,7 @@ export const campaignsRouter = router({
       return { resultPerLine };
     }),
 
-  // ── LOG (status por link postado) ───────────────────────────────────────────
+  // ── LOG (status per posted link) ────────────────────────────────────────────
   log: publicProcedure
     .input(z.object({ id: z.string().uuid() }).merge(cursorInput))
     .query(async ({ ctx, input }) => {
@@ -326,15 +326,15 @@ export const campaignsRouter = router({
       };
     }),
 
-  // ── LOTES (batches em execução, p/ reverter) ────────────────────────────────
-  // batch_id = campanha_id por disparo da campanha. Expõe os lotes p/ a UI de
-  // reverter descobrir o que pode ser desfeito. A agregação fina (estado por
-  // lote) é runtime da fila/producer. WIRE-RUNTIME: por ora derivamos do pedido.
+  // ── BATCHES (running batches, for revert) ───────────────────────────────────
+  // batch_id = campaign_id per campaign blast. Exposes the batches so the revert
+  // UI can discover what can be undone. The fine-grained aggregation (state per
+  // batch) is queue/producer runtime. WIRE-RUNTIME: for now we derive from the job.
   batches: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      // batch_id de uma campanha = o próprio id (origem=campanha). Agregamos os
-      // pedidos por estado p/ a UI saber se há o que reverter.
+      // a campaign's batch_id = the id itself (origin=campaign). We aggregate the
+      // jobs by state so the UI knows whether there is anything to revert.
       const aggregate = await withAccount(
         ctx.accountId,
         (tx) =>
@@ -359,16 +359,16 @@ export const campaignsRouter = router({
       };
     }),
 
-  // ── FORÇAR (Idempotency-Key obrigatório; só campanha) ───────────────────────
-  // 03-api §1 Forçar: body { link|link_id, grupos_ids? }. Override por (produto×
-  // grupo), idempotente por idempotency_key. `forcarLink` (acionar.ts) resolve o
-  // link→produto (shopeeDaConta), carrega o snapshot, monta o `post` por grupo e
-  // chama o domínio `forcar` (reserva forçada + auditoria + bloqueio-por-original-
-  // em-voo). O relay deposita os pedidos forçados na fila.
+  // ── FORCE (Idempotency-Key required; campaign only) ─────────────────────────
+  // 03-api §1 Force: body { link|link_id, grupos_ids? }. Override per (product×
+  // group), idempotent per idempotency_key. `forceLink` (trigger.ts) resolves the
+  // link→product (account's Shopee), loads the snapshot, assembles the `post` per
+  // group and calls the domain `force` (forced reservation + audit + block-by-
+  // original-in-flight). The relay deposits the forced jobs into the queue.
   force: externalEffectProcedure
     .input(
       z.object({
-        id: z.string().uuid(), // campanhaId
+        id: z.string().uuid(), // campaignId
         link: z.string().min(1),
         groupIds: z.array(z.string().uuid()).optional(),
       }),
@@ -383,7 +383,7 @@ export const campaignsRouter = router({
         who: "operador",
       });
       if (r.outcome !== "resolved") {
-        // link inválido (não é produto) ou resolução transitória indisponível.
+        // invalid link (not a product) or transient resolution unavailable.
         throw new TRPCError({
           code: r.outcome === "link_invalid" ? "BAD_REQUEST" : "TIMEOUT",
           message:
@@ -400,11 +400,11 @@ export const campaignsRouter = router({
       };
     }),
 
-  // ── REVERTER (por batch_id; Idempotency-Key; idempotente por batch_id) ──────
-  // batch_id = campanha_id. Domínio `reverter` junta cancel (não-despachado) +
-  // revoke (enviado) + revogar-ao-confirmar (em voo). Os hooks vivos (fila.cancelar
-  // + transportePorChip) vêm da orquestração via `runtimeControlesDaConta` — no
-  // all-in-one (api+workers no mesmo processo) FUNCIONA de verdade.
+  // ── REVERT (per batch_id; Idempotency-Key; idempotent per batch_id) ─────────
+  // batch_id = campaign_id. Domain `revert` joins cancel (not-dispatched) +
+  // revoke (sent) + revoke-on-confirm (in flight). The live hooks (queue.cancel +
+  // transportByChip) come from the orchestration via `controlsRuntimeForAccount` —
+  // in all-in-one (api+workers in the same process) it ACTUALLY WORKS.
   revert: externalEffectProcedure
     .input(z.object({ batchId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {

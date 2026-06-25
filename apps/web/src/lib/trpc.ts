@@ -1,14 +1,14 @@
-// Cliente tRPC TIPADO ponta-a-ponta.
+// End-to-end TYPED tRPC client.
 //
-// Importa SÓ o type `AppRouter` de @divulga/api (import type-only — nenhum código
-// do backend entra no bundle). Integra com TanStack Query v5 via o pacote oficial
-// @trpc/tanstack-react-query: `createTRPCContext` expõe `<TRPCProvider>` (montado
-// em main.tsx) e o hook `useTRPC`, que devolve proxies de queryOptions p/ usar
-// com useQuery / useSuspenseQuery / useMutation.
+// Imports ONLY the `AppRouter` type from @divulga/api (type-only import — no
+// backend code enters the bundle). Integrates with TanStack Query v5 via the
+// official @trpc/tanstack-react-query package: `createTRPCContext` exposes
+// `<TRPCProvider>` (mounted in main.tsx) and the `useTRPC` hook, which returns
+// queryOptions proxies to use with useQuery / useSuspenseQuery / useMutation.
 //
-// O backend (apps/api/src/trpc.ts) NÃO usa transformer → sem superjson aqui.
-// httpBatchLink aponta p/ o caminho RELATIVO `/trpc`; o proxy do Vite
-// (vite.config.ts) redireciona p/ http://localhost:3000/trpc, evitando CORS.
+// The backend (apps/api/src/trpc.ts) does NOT use a transformer → no superjson here.
+// httpBatchLink points to the RELATIVE path `/trpc`; the Vite proxy
+// (vite.config.ts) redirects it to http://localhost:3000/trpc, avoiding CORS.
 
 import type { AppRouter } from '@divulga/api'
 import { createTRPCContext } from '@trpc/tanstack-react-query'

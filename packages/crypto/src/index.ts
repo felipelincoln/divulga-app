@@ -1,9 +1,9 @@
-// @divulga/crypto — envelope encryption dos segredos (auth de chip + chaves Shopee).
+// @divulga/crypto — envelope encryption of secrets (chip auth + Shopee keys).
 //
-// AES-256-GCM com `keyId` por blob (rotação transparente: o blob decifra pela
-// chave que o cifrou). KeyProvider abstrai a origem das chaves (env hoje, KMS
-// real depois). BufferJSON-like preserva os Buffers do auth-state do chip.
-// Zero deps externas — só node:crypto.
+// AES-256-GCM with a per-blob `keyId` (transparent rotation: the blob decrypts
+// with the key that encrypted it). KeyProvider abstracts the key origin (env
+// today, real KMS later). BufferJSON-like preserves the Buffers in the chip's
+// auth-state. Zero external deps — only node:crypto.
 
 export const PACKAGE_NAME = "@divulga/crypto";
 

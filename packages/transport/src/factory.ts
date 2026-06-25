@@ -1,11 +1,11 @@
-// FACTORY — constrói o Transport REAL (BaileysTransport). REAL-ONLY.
+// FACTORY — builds the REAL Transport (BaileysTransport). REAL-ONLY.
 //
-// Não há mais seleção por env nem ramificação fake: o produto SEMPRE usa o
-// Baileys real. A factory existe só pra montar a impl a partir das deps (auth,
-// config, lease, echo-guard) — nenhuma camada acima sabe da classe concreta
-// (dependência num sentido só). O `leaseGuard` é o MESMO lease da fila
-// (lease_raia / single-owner por número): o runner amarra a vida do socket ao
-// lease; perdeu → destroy() imediato.
+// There's no more env selection or fake branch: the product ALWAYS uses real
+// Baileys. The factory exists only to assemble the impl from the deps (auth,
+// config, lease, echo-guard) — no layer above knows the concrete class
+// (one-directional dependency). The `leaseGuard` is the SAME lease as the queue
+// (lane_lease / single-owner per number): the runner ties the socket's lifetime
+// to the lease; lost → immediate destroy().
 
 import type {
   TransportConfig,
@@ -17,22 +17,22 @@ import { BaileysTransport } from "./baileys.js";
 import type { EchoGuard } from "./echo-guard.js";
 
 export interface CreateTransportDeps {
-  /** Persistência de auth — cripto+PG ficam FORA do transporte. */
+  /** Auth persistence — crypto+PG live OUTSIDE the transport. */
   authStore: AuthStore;
-  /** jitter_min/max — recebido de fora, nunca inventado. */
+  /** jitter_min/max — received from outside, never invented. */
   config: TransportConfig;
-  /** "ainda sou dono do número?" — mesmo lease da fila. */
+  /** "am I still the owner of the number?" — same lease as the queue. */
   leaseGuard: () => Promise<boolean>;
-  /** O número que despacha. */
+  /** The number that dispatches. */
   chip_id: ChipId;
-  /** Echo-guard durável — `registrar` é chamado no send. */
+  /** Durable echo-guard — `register` is called on send. */
   echoGuard: EchoGuard;
 }
 
-/** Transport com a etiqueta `kind` exposta (sempre "baileys"). */
+/** Transport with the `kind` label exposed (always "baileys"). */
 export type LabeledTransport = BaileysTransport;
 
-/** Constrói o Transport REAL (Baileys). Não há caminho fake. */
+/** Builds the REAL Transport (Baileys). There is no fake path. */
 export function createTransport(
   deps: CreateTransportDeps,
 ): LabeledTransport {

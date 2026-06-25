@@ -1,25 +1,25 @@
-// Token-bucket da CHAVE CENTRAL — ponto único de quota global.
+// CENTRAL-KEY token-bucket — single point of global quota.
 //
-// A chave central é compartilhada: uma conta abusiva ou um pico pode estourar a
-// quota global e cegar TODAS as contas. Defesa (integracao-shopee §Quota):
-//  - Token-bucket GLOBAL na frente das chamadas (limita RPS agregado).
-//  - TETO POR CONTA pra ninguém monopolizar (sub-bucket por conta).
+// The central key is shared: an abusive account or a spike can blow the global
+// quota and blind ALL accounts. Defense (integracao-shopee §Quota):
+//  - GLOBAL token-bucket in front of the calls (limits aggregate RPS).
+//  - PER-ACCOUNT CAP so nobody monopolizes (per-account sub-bucket).
 //
-// O rate-limit real (RPS/quota/dia) não é publicado pela Shopee — só o erro
-// 10030. Os números aqui são CONFIGURÁVEIS e medidos empiricamente.
+// The real rate-limit (RPS/quota/day) is not published by Shopee — only the
+// 10030 error. The numbers here are CONFIGURABLE and measured empirically.
 //
-// EFÊMERO por design (01-data-model §Durável vs efêmero: "token-bucket global da
-// chave central" mora em memória/Redis). Esta impl é em-memória (single-process);
-// em produção troca por Redis mantendo a mesma interface.
+// EPHEMERAL by design (01-data-model §Durável vs efêmero: "token-bucket global da
+// chave central" lives in memory/Redis). This impl is in-memory (single-process);
+// in production swap for Redis keeping the same interface.
 
 export interface TokenBucketConfig {
-  /** Capacidade do balde global (burst máximo). */
+  /** Global bucket capacity (max burst). */
   readonly globalCapacity: number;
-  /** Recarga global em tokens por segundo (RPS agregado sustentado). */
+  /** Global refill in tokens per second (sustained aggregate RPS). */
   readonly globalRefillPerSec: number;
-  /** Teto por conta: capacidade do sub-balde de cada conta. */
+  /** Per-account cap: capacity of each account's sub-bucket. */
   readonly perAccountCapacity: number;
-  /** Recarga por conta em tokens/seg. */
+  /** Per-account refill in tokens/sec. */
   readonly perAccountRefillPerSec: number;
 }
 
@@ -29,11 +29,11 @@ interface Bucket {
 }
 
 /**
- * Token-bucket de duas camadas: um balde global + um sub-balde por conta. Uma
- * chamada só passa se AMBOS tiverem token (o teto por conta impede monopólio
- * mesmo com folga global). Devolve `false` quando degrada → o caller bifurca
- * pela origem (central degrada pra "sem dado de produto"; conta vira falha de
- * chave). Ver integracao-shopee §Quota "bifurca pela origem da chamada".
+ * Two-layer token-bucket: a global bucket + a per-account sub-bucket. A call
+ * only passes if BOTH have a token (the per-account cap prevents monopoly even
+ * with global slack). Returns `false` when it degrades → the caller branches by
+ * origin (central degrades to "no product data"; account becomes a key failure).
+ * See integracao-shopee §Quota "bifurca pela origem da chamada".
  */
 export class TokenBucket {
   private readonly cfg: TokenBucketConfig;
@@ -48,9 +48,9 @@ export class TokenBucket {
   }
 
   /**
-   * Tenta consumir 1 token pra `contaId`. `true` = passa; `false` = sem quota
-   * (caller degrada). NÃO bloqueia — o backoff do 10030 é responsabilidade de
-   * quem chama (ver real-client.ts).
+   * Tries to consume 1 token for `accountId`. `true` = passes; `false` = no quota
+   * (the caller degrades). Does NOT block — the 10030 backoff is the caller's
+   * responsibility (see real-client.ts).
    */
   tryConsume(accountId: string): boolean {
     const t = this.now();
@@ -67,7 +67,7 @@ export class TokenBucket {
     return true;
   }
 
-  /** Tokens globais disponíveis no instante (após recarga). Pra observabilidade. */
+  /** Global tokens available right now (after refill). For observability. */
   globalAvailable(): number {
     this.refill(this.global, this.cfg.globalCapacity, this.cfg.globalRefillPerSec, this.now());
     return this.global.tokens;

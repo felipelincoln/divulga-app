@@ -1,26 +1,26 @@
-// THUMBNAIL — composição da imagem do card (sharp) a partir da imagem segura.
+// THUMBNAIL — composition of the card image (sharp) from the secure image.
 //
-// Porta a lógica do divulgador legado (server/src/wa/thumbnail.ts) para o
-// monorepo, mas SEM criar fetch novo: a imagem-fonte é baixada pelo fetch
-// anti-SSRF que JÁ existe em `rede.ts` (`buscarThumbnailReal` → bytes JPEG
-// re-encodados por trás do guard host+IP+bytes+dimensão). A `imagemSeguraUrl`
-// que chega aqui já é um host validado (cf.shopee.com.br); ainda assim passamos
-// pelo guard — defesa em profundidade, NUNCA um GET cru.
+// Ports the logic from the legacy divulgador (server/src/wa/thumbnail.ts) to the
+// monorepo, but WITHOUT creating a new fetch: the source image is downloaded by
+// the anti-SSRF fetch that ALREADY exists in `network.ts` (`fetchRealThumbnail` →
+// re-encoded JPEG bytes behind the host+IP+bytes+dimension guard). The
+// `secureImageUrl` arriving here is already a validated host (cf.shopee.com.br);
+// even so we go through the guard — defense in depth, NEVER a raw GET.
 //
-// `comporThumbnail` devolve a THUMB final pequena (192px) pronta para o
-// `jpegThumbnail` do card do WhatsApp. O compositing real precisa de rede
-// (download) — os testes puros cobrem só o parse de modo/bg (parsearRefImagem).
+// `composeThumbnail` returns the final small THUMB (192px) ready for the WhatsApp
+// card's `jpegThumbnail`. The real compositing needs network (download) — the
+// pure tests cover only the mode/bg parse (parseImageRef).
 
 import sharp from "sharp";
 
 import { fetchRealThumbnail } from "./network.js";
 
-/** Modo de composição da imagem do card. */
+/** Composition mode of the card image. */
 export type ThumbnailMode = "original" | "landscape";
 
 const LANDSCAPE_SUFFIX = "#paisagem-1200x630;bg=";
 
-/** Ref de imagem já parseada (separada da URL crua). */
+/** Image ref already parsed (separated from the raw URL). */
 export interface ParsedImageRef {
   readonly url: string;
   readonly mode: ThumbnailMode;
@@ -28,10 +28,10 @@ export interface ParsedImageRef {
 }
 
 /**
- * Parseia a `previa.imagem` (montagem grava: URL crua p/ "original", ou
- * `<url>#paisagem-1200x630;bg=#rrggbb` p/ paisagem). PURO — sem rede.
- *  - com o sufixo → mode "paisagem", bg = o que vem depois, url = o que vem antes;
- *  - sem o sufixo → mode "original", bg default "#ffffff", url = o todo.
+ * Parses the `previa.imagem` (assembly writes: raw URL for "original", or
+ * `<url>#paisagem-1200x630;bg=#rrggbb` for landscape). PURE — no network.
+ *  - with the suffix → mode "landscape", bg = what comes after, url = what comes before;
+ *  - without the suffix → mode "original", bg defaults to "#ffffff", url = the whole.
  */
 export function parseImageRef(ref: string): ParsedImageRef {
   const i = ref.indexOf(LANDSCAPE_SUFFIX);
@@ -43,7 +43,7 @@ export function parseImageRef(ref: string): ParsedImageRef {
   return { url, mode: "landscape", bg };
 }
 
-/** #rrggbb → {r,g,b} (default branco se inválido), p/ o background do sharp. */
+/** #rrggbb → {r,g,b} (defaults to white if invalid), for sharp's background. */
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const m = /^#?([0-9a-fA-F]{6})$/.exec((hex || "").trim());
   if (!m) return { r: 255, g: 255, b: 255 };
@@ -51,29 +51,29 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
-/** Resultado da composição do HERO: imagem CHEIA + thumb 192px + dimensões. */
+/** Result of the HERO composition: FULL image + 192px thumb + dimensions. */
 export interface ComposedHero {
-  /** Imagem CHEIA (paisagem 1200×630 ou original ≤1080) — JPEG. É a que sobe. */
+  /** FULL image (landscape 1200×630 or original ≤1080) — JPEG. The one that uploads. */
   readonly image: Buffer;
-  /** Thumb pequena (192px de largura) — JPEG, p/ o `jpegThumbnail` do card. */
+  /** Small thumb (192px wide) — JPEG, for the card's `jpegThumbnail`. */
   readonly thumb: Buffer;
-  /** Largura da imagem cheia (sharp.metadata) — vai no `imageMessage.width`. */
+  /** Width of the full image (sharp.metadata) — goes into `imageMessage.width`. */
   readonly width: number;
-  /** Altura da imagem cheia (sharp.metadata) — vai no `imageMessage.height`. */
+  /** Height of the full image (sharp.metadata) — goes into `imageMessage.height`. */
   readonly height: number;
 }
 
 /**
- * Compõe o HERO do card a partir da imagem segura — replica o `composeHero` do
- * divulgador legado (server/src/wa/thumbnail.ts). Devolve a imagem CHEIA (a que
- * o transporte FAZ UPLOAD p/ disparar o hero GRANDE do WhatsApp), a thumb 192px
- * (preview leve) e as dimensões (sharp.metadata) — ou `null` se o fetch/sharp
- * falhar (o caller segue SEM hero, nunca bloqueia o envio).
+ * Composes the card's HERO from the secure image — replicates `composeHero` from
+ * the legacy divulgador (server/src/wa/thumbnail.ts). Returns the FULL image (the
+ * one the transport UPLOADS to trigger WhatsApp's LARGE hero), the 192px thumb
+ * (light preview) and the dimensions (sharp.metadata) — or `null` if fetch/sharp
+ * fails (the caller proceeds WITHOUT a hero, never blocks the send).
  *
- *  - baixa os bytes pelo fetch anti-SSRF que já existe (rede.ts);
- *  - "original": a imagem nativa normalizada a ≤1080px de largura;
- *  - "paisagem": o produto 1:1 (630×630, contain sobre `bg`) centrado num
- *    canvas 1200×630 da cor `bg` — razão paisagem dispara o hero do WhatsApp.
+ *  - downloads the bytes via the anti-SSRF fetch that already exists (network.ts);
+ *  - "original": the native image normalized to ≤1080px wide;
+ *  - "landscape": the 1:1 product (630×630, contain over `bg`) centered on a
+ *    1200×630 canvas of color `bg` — the landscape ratio triggers WhatsApp's hero.
  */
 export async function composeHero(
   secureImageUrl: string,
@@ -81,7 +81,7 @@ export async function composeHero(
   bg: string,
 ): Promise<ComposedHero | null> {
   try {
-    // REUSE do fetch anti-SSRF (host+IP+bytes+dimensão) — devolve JPEG re-encodado.
+    // REUSE the anti-SSRF fetch (host+IP+bytes+dimension) — returns re-encoded JPEG.
     const secure = await fetchRealThumbnail(secureImageUrl);
     const src = secure.jpeg;
 
@@ -101,16 +101,16 @@ export async function composeHero(
     const meta = await sharp(image).metadata();
     return { image, thumb, width: meta.width ?? 1200, height: meta.height ?? 630 };
   } catch {
-    // fetch/sharp falhou → null: o caller loga e segue SEM hero (nunca bloqueia).
+    // fetch/sharp failed → null: the caller logs and proceeds WITHOUT a hero (never blocks).
     return null;
   }
 }
 
 /**
- * Compõe SÓ a thumbnail pequena (192px) do card a partir da imagem segura.
- * Reusa `comporHero` (mesma composição) e devolve só a `thumb` — mantido p/
- * compat com o caminho legado de `jpegThumbnail` (preview PEQUENO). O caminho
- * principal hoje é o HERO grande (`comporHero` + upload no transporte).
+ * Composes ONLY the small thumbnail (192px) of the card from the secure image.
+ * Reuses `composeHero` (same composition) and returns only the `thumb` — kept for
+ * compat with the legacy `jpegThumbnail` path (SMALL preview). The main path today
+ * is the large HERO (`composeHero` + upload in the transport).
  */
 export async function composeThumbnail(
   secureImageUrl: string,

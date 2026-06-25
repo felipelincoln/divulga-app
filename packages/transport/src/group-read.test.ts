@@ -1,5 +1,5 @@
-// A17 — leituras de grupo do roteador-de-convite. O núcleo é PURO
-// (derivarSouAdmin / classificarErroConvite): testável sem socket Baileys.
+// A17 — group reads of the invite router. The core is PURE
+// (derivarSouAdmin / classificarErroConvite): testable without a Baileys socket.
 
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +9,7 @@ import {
   type AdminParticipant,
 } from "./baileys.js";
 
-// mesmoUsuario fake: compara o "user" antes do @ (ignora sufixo de device).
+// sameUser fake: compares the "user" before the @ (ignores the device suffix).
 const sameUser = (a: string, b: string): boolean =>
   a.split(/[:@]/)[0] === b.split(/[:@]/)[0];
 

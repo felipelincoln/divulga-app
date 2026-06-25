@@ -15,8 +15,8 @@ import { Search } from '@/components/search'
 export function Dashboard() {
   const trpc = useTRPC()
 
-  // Resumo do painel inicial: chips conectados, grupos cobertos ativos e total
-  // de membros — agregados no servidor (start.summary), sob RLS por conta.
+  // Home panel summary: connected chips, active covered groups and total members —
+  // aggregated on the server (start.summary), under per-account RLS.
   const summaryQ = useQuery(trpc.start.summary.queryOptions())
   const r = summaryQ.data
 

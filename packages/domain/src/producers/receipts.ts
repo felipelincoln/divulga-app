@@ -1,15 +1,16 @@
-// PRODUCERS — RECIBOS (onReceipts → recibo_leitura). integracao-zap.md §Receipts.
+// PRODUCERS — RECEIPTS (onReceipts → read_receipt). integracao-zap.md §Receipts.
 //
-// Consumidor PURO/testável do hook `onReceipts` do transporte (fiado per-chip na
-// borda, dentro de iniciarChip). Os recibos são CRUS: voláteis, parciais e só
-// positivos; um participante pode disparar `delivered` e depois `read`. Persistimos
-// um PISO de alcance (não censo) na tabela append-ish `recibo_leitura`.
+// PURE/testable consumer of the transport's `onReceipts` hook (wired per-chip at
+// the edge, inside startChip). Receipts are RAW: volatile, partial and positive-
+// only; a participant may fire `delivered` and then `read`. We persist a FLOOR of
+// reach (not a census) in the append-ish `read_receipt` table.
 //
-// IDEMPOTÊNCIA: UPSERT por (conta × message_id × user_hash). COALESCE preserva o
-// 1º timestamp não-nulo (delivered não some quando chega read depois). O user_jid
-// (LID) é PSEUDONIMIZADO via `deps.hashUser` (HMAC com salt da conta) → guardamos
-// só o `user_hash`, nunca o identificador cru (LGPD). Recibo SEM identidade
-// (caminho agregado, user_jid="") é DESCARTADO — senão vira um balde "" fantasma.
+// IDEMPOTENCY: UPSERT per (account × message_id × user_hash). COALESCE preserves
+// the 1st non-null timestamp (delivered doesn't vanish when read arrives later).
+// The user_jid (LID) is PSEUDONYMIZED via `deps.hashUser` (HMAC with the
+// account's salt) → we keep only the `user_hash`, never the raw identifier (LGPD).
+// A receipt WITHOUT identity (aggregate path, user_jid="") is DISCARDED —
+// otherwise it becomes a phantom "" bucket.
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -18,14 +19,14 @@ import type { ReceiptsEvent } from "@divulga/contracts";
 export interface ReceiptsDeps {
   db: PrismaClient;
   now?: () => Date;
-  /** Pseudonimiza o identificador do participante (HMAC com salt da conta). */
+  /** Pseudonymizes the participant's identifier (HMAC with the account's salt). */
   hashUser: (lid: string) => string;
 }
 
 /**
- * Persiste um lote de recibos crus. Best-effort por design — a borda envolve em
- * try/catch p/ que um recibo nunca derrube o runner. Cada recibo vira um UPSERT
- * idempotente por participante (pseudonimizado).
+ * Persists a batch of raw receipts. Best-effort by design — the edge wraps it in
+ * try/catch so a receipt never takes down the runner. Each receipt becomes an
+ * UPSERT idempotent per participant (pseudonymized).
  */
 export async function persistReceipts(
   deps: ReceiptsDeps,
@@ -38,7 +39,7 @@ export async function persistReceipts(
     accountId,
     async (tx) => {
       for (const r of receipts) {
-        if (!r.user_jid) continue; // sem identidade → não persiste (evita balde "")
+        if (!r.user_jid) continue; // no identity → don't persist (avoids "" bucket)
         const userHash = deps.hashUser(r.user_jid);
         await tx.$executeRaw`
           INSERT INTO read_receipt

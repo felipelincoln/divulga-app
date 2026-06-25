@@ -1,10 +1,10 @@
-// Config de testes do @divulga/shopee.
+// Test config for @divulga/shopee.
 //
-// `repos.integration.test.ts` roda contra o Postgres real (DATABASE_URL) e faz
-// limpeza por afterEach. Serializamos a execução por arquivo (um único fork) p/
-// que qualquer suíte de integração tenha o banco só p/ si — mesma postura do
-// @divulga/domain. Os testes puros (assinatura/anti-ssrf/token-bucket/...) não
-// tocam o banco; serializá-los custa pouco.
+// `repos.integration.test.ts` runs against the real Postgres (DATABASE_URL) and
+// cleans up via afterEach. We serialize execution per file (a single fork) so
+// any integration suite has the database to itself — same stance as
+// @divulga/domain. The pure tests (signing/anti-ssrf/token-bucket/...) don't
+// touch the database; serializing them costs little.
 
 import { defineConfig } from "vitest/config";
 

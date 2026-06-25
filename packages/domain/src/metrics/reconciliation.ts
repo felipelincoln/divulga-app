@@ -1,54 +1,55 @@
-// @divulga/domain — módulo MÉTRICAS: reconciliação de comissão.
+// @divulga/domain — METRICS module: commission reconciliation.
 //
-// Ingere o relatório Shopee (lista de conversions com `conversionId`) e faz
-// UPSERT idempotente por `conversionId` na tabela `comissao`. A reconciliação é
-// a ponte entre @divulga/shopee (que produz `[{conversionId, utmContent,
-// receitaAoVivo, receitaValidada}]`) e a métrica DEFASADA.
+// Ingests the Shopee report (a list of conversions keyed by `conversionId`) and
+// performs an idempotent UPSERT by `conversionId` into the `comissao` table.
+// Reconciliation is the bridge between @divulga/shopee (which produces
+// `[{conversionId, utmContent, receitaAoVivo, receitaValidada}]`) and the LAGGING
+// metric.
 //
-// Fonte de comportamento:
+// Source of behavior:
 //   /Users/felipe/Repos/divulga/integracao-shopee.md §Comissão
 //   /Users/felipe/Repos/divulga/metricas.md §Atribuição
 //   planejamento/01-data-model.md §12 (comissao, comissao_fora_plataforma)
 //
-// Invariantes (do doc):
-//  - IDEMPOTENTE por `conversionId`: o valor ao-vivo é SUBSTITUÍDO (não somado)
-//    quando valida (estimada→confirmada). Sem dupla contagem, sem número que
-//    "anda" sem aviso (metricas.md §Atribuição).
-//  - Atribuição por `(campanhaId, grupoId)` via parse posicional do utmContent
-//    (subId1=campanha, subId2=grupo). IMUTÁVEL após a 1ª atribuição: mudança de
-//    subId reportada entre puxadas é IGNORADA (anomalia logada), não re-atribui
-//    (integracao-shopee §Comissão "par imutável após 1ª atribuição").
-//  - DESAPARECIMENTO/ESTORNO: um conversionId que sumiu da janela re-puxada é
-//    marcado `cancelada` (não soma) — nunca receita fantasma.
-//  - NÃO-ATRIBUÍDO: conversion cujo utmContent não parseia / subId2 sem grupo
-//    conhecido vai pro balde "fora da plataforma / não atribuído", nunca
-//    descartado em silêncio (integracao-shopee §Comissão "balde fora").
+// Invariants (from the doc):
+//  - IDEMPOTENT by `conversionId`: the live value is REPLACED (not summed) when it
+//    validates (estimated→confirmed). No double-counting, no number that "drifts"
+//    without warning (metricas.md §Atribuição).
+//  - Attribution by `(campanhaId, grupoId)` via positional parse of utmContent
+//    (subId1=campaign, subId2=group). IMMUTABLE after the first attribution: a
+//    subId change reported between pulls is IGNORED (anomaly logged), it does not
+//    re-attribute (integracao-shopee §Comissão "par imutável após 1ª atribuição").
+//  - DISAPPEARANCE/REVERSAL: a conversionId that vanished from the re-pulled window
+//    is marked `cancelada` (does not sum) — never phantom revenue.
+//  - UNATTRIBUTED: a conversion whose utmContent does not parse / whose subId2 has
+//    no known group goes to the "off-platform / unattributed" bucket, never
+//    silently discarded (integracao-shopee §Comissão "balde fora").
 
 import type { Prisma, PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
 import { readSubidMap } from "@divulga/shopee";
 
 // ────────────────────────────────────────────────────────────────────────────
-// Entrada: a forma de uma conversion no relatório Shopee
+// Input: the shape of a conversion in the Shopee report
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Uma conversion do relatório Shopee (conversionReport / validatedReport).
- * `utmContent` traz os subIds concatenados por hífen (subId1-subId2-…); o parse
- * posicional recupera `(campanha, grupo)`.
+ * A conversion from the Shopee report (conversionReport / validatedReport).
+ * `utmContent` carries the subIds concatenated by hyphen (subId1-subId2-…); the
+ * positional parse recovers `(campaign, group)`.
  *
- * `receitaValidada` presente ⇒ a Shopee VALIDOU (vira `confirmada`); ausente ⇒
- * ainda é projeção ao-vivo.
+ * `validatedRevenue` present ⇒ Shopee VALIDATED it (becomes `confirmed`); absent ⇒
+ * still a live projection.
  */
 export interface ShopeeConversion {
   readonly conversionId: string;
-  /** subIds concatenados por hífen — `v1-v2-…`. // VALIDAR-E2E o formato exato. */
+  /** subIds concatenated by hyphen — `v1-v2-…`. // VALIDAR-E2E the exact format. */
   readonly utmContent: string;
   readonly liveRevenue: number;
   readonly validatedRevenue?: number | null;
 }
 
-/** Relatório completo de uma puxada, com a janela que o produziu. */
+/** Full report of one pull, with the window that produced it. */
 export interface CommissionReport {
   readonly since: Date;
   readonly until: Date;
@@ -56,34 +57,35 @@ export interface CommissionReport {
 }
 
 export interface ReconciliationResult {
-  /** conversions criadas/atualizadas e atribuídas a um grupo conhecido. */
+  /** conversions created/updated and attributed to a known group. */
   readonly attributed: number;
-  /** conversions cujo utmContent não parseou / subId2 sem grupo → balde "fora". */
+  /** conversions whose utmContent did not parse / subId2 without group → "off" bucket. */
   readonly unattributed: number;
-  /** conversions que SUMIRAM da janela re-puxada → marcadas `cancelada`. */
+  /** conversions that VANISHED from the re-pulled window → marked `cancelada`. */
   readonly cancelled: number;
-  /** anomalias: subId reportado mudou entre puxadas (atribuição IMUTÁVEL). */
+  /** anomalies: reported subId changed between pulls (attribution is IMMUTABLE). */
   readonly attribution_anomalies: number;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Parse posicional do utmContent → (campanha, grupo)
+// Positional parse of utmContent → (campaign, group)
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface SubIdsParsed {
-  /** subId1 = campanha. */
+  /** subId1 = campaign. */
   readonly campaign: string;
-  /** subId2 = grupo. */
+  /** subId2 = group. */
   readonly group: string;
 }
 
 /**
- * Parse POSICIONAL do utmContent: `subId1-subId2-…` → `{campanha, grupo}`.
- * `split('-')` posicional — subId1 na posição 0, subId2 na posição 1. Cada valor
- * é alfanumérico sem hífen (o hífen é o separador), então o split é seguro.
- * Retorna `null` se não há ao menos 2 posições não-vazias (vai pro balde "fora").
+ * POSITIONAL parse of utmContent: `subId1-subId2-…` → `{campaign, group}`.
+ * Positional `split('-')` — subId1 at index 0, subId2 at index 1. Each value is
+ * alphanumeric with no hyphen (the hyphen is the separator), so the split is safe.
+ * Returns `null` if there are fewer than 2 non-empty positions (goes to the "off"
+ * bucket).
  *
- * // VALIDAR-E2E: confirmar o separador/parse posicional contra o relatório real
+ * // VALIDAR-E2E: confirm the separator/positional parse against the real report
  * // (integracao-shopee §Gaps abertos "Formato do utmContent com 2 subIds").
  */
 export function parseUtmContent(utmContent: string): SubIdsParsed | null {
@@ -96,42 +98,41 @@ export function parseUtmContent(utmContent: string): SubIdsParsed | null {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Reconciliação — upsert idempotente por conversionId
+// Reconciliation — idempotent upsert by conversionId
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Reconcilia um relatório Shopee na tabela `comissao` (idempotente por
- * conversionId). Para cada conversion:
+ * Reconciles a Shopee report into the `comissao` table (idempotent by
+ * conversionId). For each conversion:
  *
- *  1. parse posicional do utmContent → `(subId1=campanha, subId2=grupo)`;
- *  2. resolve `subId2 → grupo_id` via `subid_mapa` (@divulga/shopee). O mapa é
- *     append-only: relatórios atrasados (até 90d) sempre resolvem ao grupo
- *     original;
- *  3. UPSERT por conversionId:
- *     - NOVO → insere com a atribuição `(campanha_id, grupo_id)` (imutável);
- *     - EXISTENTE → atualiza SÓ os valores (receita ao-vivo SUBSTITUÍDA, não
- *       somada; receita validada quando presente) e o estado (ao_vivo→validada).
- *       A atribuição `(campanha_id, grupo_id)` NUNCA muda; subId reportado
- *       diferente do gravado é ANOMALIA (conta, não re-atribui).
+ *  1. positional parse of utmContent → `(subId1=campaign, subId2=group)`;
+ *  2. resolve `subId2 → grupo_id` via `subid_mapa` (@divulga/shopee). The map is
+ *     append-only: late reports (up to 90d) always resolve to the original group;
+ *  3. UPSERT by conversionId:
+ *     - NEW → insert with the attribution `(campanha_id, grupo_id)` (immutable);
+ *     - EXISTING → update ONLY the values (live revenue REPLACED, not summed;
+ *       validated revenue when present) and the state (live→validated). The
+ *       attribution `(campanha_id, grupo_id)` NEVER changes; a reported subId that
+ *       differs from the stored one is an ANOMALY (counted, not re-attributed).
  *
- * Conversions cujo utmContent não parseia OU cujo subId2 não está no `subid_mapa`
- * vão pro balde "não-atribuído" (contabilizado no resultado, nunca descartado).
+ * Conversions whose utmContent does not parse OR whose subId2 is not in `subid_mapa`
+ * go to the "unattributed" bucket (counted in the result, never discarded).
  *
- * DESAPARECIMENTO: conversionIds que existiam na janela `[desde, ate)` mas NÃO
- * vieram nesta puxada são marcados `cancelada` (estorno Shopee). `cancelada` não
- * soma em nenhuma agregação.
+ * DISAPPEARANCE: conversionIds that existed in the window `[since, until)` but did
+ * NOT come in this pull are marked `cancelada` (Shopee reversal). `cancelada` does
+ * not sum into any aggregation.
  *
- * `campanhaIdResolver` mapeia o subId1 (namespaced, ex. `wf`+hex) → o
- * `campanha_id` (uuid) interno. Default: identidade (subId1 já é o campanha_id).
- * O `grupo` (subId2) SEMPRE resolve via `subid_mapa` (mapa append-only por conta).
+ * `campaignIdResolver` maps subId1 (namespaced, e.g. `wf`+hex) → the internal
+ * `campanha_id` (uuid). Default: identity (subId1 is already the campanha_id).
+ * The `group` (subId2) ALWAYS resolves via `subid_mapa` (append-only map per account).
  */
 export async function reconcileCommission(
   accountId: string,
   rel: CommissionReport,
   opts: {
-    /** subId1 → campanha_id interno. Default: identidade. */
+    /** subId1 → internal campanha_id. Default: identity. */
     readonly campaignIdResolver?: (subId1: string) => string;
-    /** Hook de log de anomalia (subId mudou entre puxadas). */
+    /** Anomaly-logging hook (subId changed between pulls). */
     readonly onAnomaly?: (info: {
       conversionId: string;
       saved: { campaignId: string; groupId: string };
@@ -154,16 +155,16 @@ export async function reconcileCommission(
 
     const parsed = parseUtmContent(c.utmContent);
     if (!parsed) {
-      // utmContent não parseou → "fora da plataforma / não atribuído".
+      // utmContent did not parse → "off-platform / unattributed".
       unattributed++;
       continue;
     }
 
-    // subId2 (grupo) resolve via subid_mapa append-only (relatórios atrasados
-    // até 90d resolvem ao grupo original).
+    // subId2 (group) resolves via the append-only subid_mapa (late reports up to
+    // 90d resolve to the original group).
     const groupId = await readSubidMap(accountId, parsed.group, client);
     if (!groupId) {
-      // subId2 desconhecido (divulgação fora do app) → balde "não atribuído".
+      // unknown subId2 (blasted outside the app) → "unattributed" bucket.
       unattributed++;
       continue;
     }
@@ -178,8 +179,8 @@ export async function reconcileCommission(
         });
 
         if (existing) {
-          // Atribuição IMUTÁVEL: subId reportado diferente do gravado é anomalia
-          // (loga, NÃO re-atribui o grupo).
+          // Attribution IMMUTABLE: a reported subId differing from the stored one
+          // is an anomaly (log it, do NOT re-attribute the group).
           if (existing.campaignId !== campaignId || existing.groupId !== groupId) {
             anomalies++;
             opts.onAnomaly?.({
@@ -188,9 +189,9 @@ export async function reconcileCommission(
               reported: { campaign: campaignId, group: groupId },
             });
           }
-          // SUBSTITUI valores (não soma); estado avança ao_vivo→validada quando
-          // a receita validada aparece. Re-puxar a MESMA conversion = no-op de
-          // valor (idempotente).
+          // REPLACES values (does not sum); state advances live→validated when the
+          // validated revenue appears. Re-pulling the SAME conversion = a value
+          // no-op (idempotent).
           await tx.commission.update({
             where: { conversionId: c.conversionId },
             data: {
@@ -198,7 +199,7 @@ export async function reconcileCommission(
               validatedRevenue: c.validatedRevenue ?? null,
               state: c.validatedRevenue != null ? "validated" : "live",
               windowAt: rel.until,
-              // campanhaId / grupoId NÃO entram aqui — atribuição imutável.
+              // campanhaId / grupoId do NOT go here — attribution is immutable.
             },
           });
         } else {
@@ -221,9 +222,9 @@ export async function reconcileCommission(
     attributed++;
   }
 
-  // DESAPARECIMENTO/ESTORNO: conversions que existiam na janela mas sumiram desta
-  // puxada → `cancelada` (não soma). Só toca linhas NÃO-canceladas (idempotente:
-  // re-rodar não re-cancela nem ressuscita).
+  // DISAPPEARANCE/REVERSAL: conversions that existed in the window but vanished
+  // from this pull → `cancelada` (does not sum). Only touches NON-cancelled rows
+  // (idempotent: re-running neither re-cancels nor resurrects).
   const cancelled = await withAccount(
     accountId,
     async (tx) => {
@@ -257,19 +258,20 @@ export async function reconcileCommission(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Comissão fora da plataforma (balde manual / reconciliação com o total)
+// Off-platform commission (manual bucket / reconciliation against the total)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Registra/atualiza o balde "fora da plataforma" de uma janela: o total do
- * `validatedReport` da conta vs. o que foi atribuído a campanhas nossas. Deixa
- * explícito "X de Y veio de campanhas nossas, o resto é divulgação sua fora do
- * app" — evita a percepção de "comissão escondida" (integracao-shopee §Comissão
+ * Records/updates the "off-platform" bucket of a window: the account's
+ * `validatedReport` total vs. what was attributed to our campaigns. Makes
+ * explicit "X of Y came from our campaigns, the rest is your blasting outside the
+ * app" — avoids the perception of "hidden commission" (integracao-shopee §Comissão
  * "Conversões fora da plataforma").
  *
- * `atribuidoNossas` é calculado das comissões atribuídas (validadas) na janela;
- * `restoFora = totalValidatedReport − atribuidoNossas` (piso 0). Idempotente por
- * `(conta, janela)`: re-registrar a mesma janela SUBSTITUI (não soma).
+ * `attributedOurs` is computed from the attributed (validated) commissions in the
+ * window; `restOutside = totalValidatedReport − attributedOurs` (floor 0).
+ * Idempotent by `(account, window)`: re-recording the same window REPLACES (does
+ * not sum).
  */
 export async function registerOffPlatformCommission(
   accountId: string,
@@ -288,10 +290,10 @@ export async function registerOffPlatformCommission(
         },
         _sum: { validatedRevenue: true },
       });
-      const atribuido = Number(agg._sum.validatedRevenue ?? 0);
-      const restOutside = Math.max(0, totalValidatedReport - atribuido);
+      const attributed = Number(agg._sum.validatedRevenue ?? 0);
+      const restOutside = Math.max(0, totalValidatedReport - attributed);
 
-      // Idempotente por (conta, janela): localiza a linha da janela e substitui.
+      // Idempotent by (account, window): find the window's row and replace it.
       const existing = await tx.offPlatformCommission.findFirst({
         where: { accountId, windowStart: window.since, windowEnd: window.until },
         select: { id: true },
@@ -301,7 +303,7 @@ export async function registerOffPlatformCommission(
           where: { id: existing.id },
           data: {
             totalValidatedReport,
-            attributedOurs: atribuido,
+            attributedOurs: attributed,
             restOutside,
           },
         });
@@ -312,16 +314,16 @@ export async function registerOffPlatformCommission(
             windowStart: window.since,
             windowEnd: window.until,
             totalValidatedReport,
-            attributedOurs: atribuido,
+            attributedOurs: attributed,
             restOutside,
           },
         });
       }
-      return { attributed_ours: atribuido, rest_outside: restOutside };
+      return { attributed_ours: attributed, rest_outside: restOutside };
     },
     client,
   );
 }
 
-/** Re-export do tipo Prisma p/ chamadores que passem `client`. */
+/** Re-export of the Prisma type for callers that pass `client`. */
 export type { Prisma };

@@ -1,34 +1,34 @@
-// @divulga/domain — regras de negócio: campanha + chips sobre fila/transporte,
-// 2 rotas de envio (campanha / disparo rápido), piso de cadência por chip.
-// Stub: casos de uso reais chegam na fase de domínio.
+// @divulga/domain — business rules: campaign + chips over queue/transport,
+// 2 send routes (campaign / quick blast), per-chip cadence floor.
+// Stub: the real use cases arrive in the domain phase.
 
 export const PACKAGE_NAME = "@divulga/domain";
 
-// Módulo CHIPS — consumo / despacho atômico / cadência / reaper / atribuição / sessão.
+// CHIPS module — consumption / atomic dispatch / cadence / reaper / attribution / session.
 export * from "./chips/index.js";
 
-// Módulo MONTAGEM — render hermética/determinística do post (template + cupom +
-// variáveis + prévia) → Post de @divulga/contracts.
+// ASSEMBLY module — hermetic/deterministic render of the post (template + coupon +
+// variables + preview) → Post from @divulga/contracts.
 export * from "./assembly/index.js";
 
-// Módulo PRODUCERS — a ponte producer→fila: campanha (pipeline+reação), disparo
-// rápido, relay outbox→fila, ingestão. SÓ ESCREVE (resolve/reserva/monta/grava).
+// PRODUCERS module — the producer→queue bridge: campaign (pipeline+reaction), quick
+// blast, outbox→queue relay, ingestion. WRITE-ONLY (resolve/reserve/assemble/persist).
 export * from "./producers/index.js";
 
-// Módulo CONTROLES — Forçar (ignora cooldown, forcado_seq) + Reverter (cancel por
-// batch_id + revoke + revogar-ao-confirmar), idempotentes.
+// CONTROLS module — Force (ignores cooldown, forcado_seq) + Revert (cancel by
+// batch_id + revoke + revoke-on-confirm), idempotent.
 export * from "./controls/index.js";
 
-// Módulo MÉTRICAS — agregações read-only rotuladas por confiabilidade (clique firme,
-// comissão defasada por conversionId, recibo piso) + funil + captação.
+// METRICS module — read-only aggregations labeled by reliability (firm click,
+// lagging commission by conversionId, floor receipt) + funnel + capture.
 export * from "./metrics/index.js";
 
-// Módulo ROTEADOR — convite: links ilimitados (subconjunto de grupos), melhor-grupo
-// com reserva otimista + invite_cache.
+// ROUTER module — invite: unlimited links (subset of groups), best-group with
+// optimistic reservation + invite_cache.
 export * from "./router/index.js";
 
-// Módulo NOTIFICAÇÕES — in-app: 12 tipos, coalescência por dedup_key, auto-resolução
-// por estado oposto, list/unread + porta NotificacoesPort + hook p/ a borda SSE.
+// NOTIFICATIONS module — in-app: 12 types, coalescence by dedup_key, auto-resolution
+// by opposite state, list/unread + NotificacoesPort port + hook for the SSE edge.
 export * from "./notifications/index.js";
 
-// (redirect fica em subpath export @divulga/domain/redirect — usado pelo apps/redirector)
+// (redirect lives in the subpath export @divulga/domain/redirect — used by apps/redirector)

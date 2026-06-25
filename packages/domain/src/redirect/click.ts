@@ -1,16 +1,16 @@
-// REDIRECT — handlers de clique (lógica PURA, sem servidor nem Prisma).
+// REDIRECT — click handlers (PURE logic, no server, no Prisma).
 //
-// Dois caminhos, ambos APPEND-ONLY (cada tap = 1 evento; nunca dedup/update —
-// o evento é um sinal cru pras métricas, que agregam depois):
+// Two paths, both APPEND-ONLY (each tap = 1 event; never dedup/update — the event
+// is a raw signal for metrics, which aggregate later):
 //
-//   /r/:slug                       → clique de PRODUTO  → 302 pro link real
-//   /c/:convite_link/:origem       → clique de CAPTAÇÃO → 302 pro convite do grupo
+//   /r/:slug                       → PRODUCT click    → 302 to the real link
+//   /c/:convite_link/:origem       → ACQUISITION click → 302 to the group invite
 //
-// Ordem do clique de produto: resolve wrapper pelo SLUG (inexistente → 404) →
-// grava evento → 302. O slug é um token curto aleatório (inadivinhável): ele
-// É a chave anti-forja — sem wrapper p/ o slug, é 404 (não há mais HMAC no
-// caminho). O evento é gravado ANTES do 302 e independe do redirect dar certo
-// (engajamento é o sinal; o destino é só UX).
+// Product-click order: resolve wrapper by SLUG (nonexistent → 404) → record event
+// → 302. The slug is a short random token (unguessable): it IS the anti-forgery
+// key — no wrapper for the slug means 404 (there's no more HMAC in the path). The
+// event is recorded BEFORE the 302 and is independent of the redirect succeeding
+// (engagement is the signal; the destination is just UX).
 
 import {
   type ClickPort,
@@ -26,25 +26,25 @@ export interface ProductClickDeps {
 }
 
 export interface ProductClickParams {
-  /** Slug curto da rota /r/:slug (= id do wrapper). Chave inadivinhável. */
+  /** Short slug of the /r/:slug route (= wrapper id). Unguessable key. */
   slug: string;
   uaHash?: string | null;
   ipHash?: string | null;
 }
 
 /**
- * Handler do clique de PRODUTO. Resolve o wrapper pelo SLUG, grava o
- * clique_evento (append-only) e devolve o 302 pro link real. A atribuição do
- * clique usa o par (batch_id, grupo_id) do PRÓPRIO wrapper resolvido.
+ * PRODUCT click handler. Resolves the wrapper by SLUG, records the clique_evento
+ * (append-only) and returns the 302 to the real link. Click attribution uses the
+ * (batch_id, grupo_id) pair from the resolved wrapper ITSELF.
  *
- * 404 (nao_encontrado) quando: slug sem wrapper (slug inadivinhável = anti-forja).
+ * 404 (not_found) when: slug with no wrapper (unguessable slug = anti-forgery).
  */
 export async function registerProductClick(
   deps: ProductClickDeps,
   params: ProductClickParams,
 ): Promise<Result> {
   const wrapper = await deps.wrappers.resolve(params.slug);
-  // Sem wrapper p/ o slug → 404. O slug é inadivinhável: não existir = forja/lixo.
+  // No wrapper for the slug → 404. The slug is unguessable: not existing = forgery/junk.
   if (!wrapper) return { type: "not_found" };
 
   const ts = (deps.now ?? (() => new Date()))();
@@ -62,25 +62,25 @@ export async function registerProductClick(
 
 export interface InviteClickDeps {
   invites: InvitePort;
-  /** URL da página de espera quando não há grupo elegível (default da conta). */
+  /** Wait-page URL when there's no eligible group (account default). */
   waitPage: string;
   now?: () => Date;
 }
 
 export interface InviteClickParams {
   inviteLinkId: string;
-  /** rótulo opaco de origem capturado da URL; repassado às métricas sem interpretar. */
+  /** opaque source label captured from the URL; passed to metrics uninterpreted. */
   source?: string | null;
 }
 
 /**
- * Handler do clique de CONVITE/captação. Resolve o link, escolhe o convite do
- * melhor grupo elegível (grupo_invite_cache), grava o convite_clique_evento
- * (append-only) e 302 pro convite do WhatsApp.
+ * INVITE/acquisition click handler. Resolves the link, picks the invite of the
+ * best eligible group (grupo_invite_cache), records the convite_clique_evento
+ * (append-only) and 302s to the WhatsApp invite.
  *
- * Sem grupo elegível → grava o evento com `sem_grupo_elegivel=true` e manda o
- * clicante pra página de espera (nada se perde calado — roteador-de-convite §3).
- * Link inexistente → 404.
+ * No eligible group → records the event with `sem_grupo_elegivel=true` and sends
+ * the clicker to the wait page (nothing is silently lost — roteador-de-convite §3).
+ * Nonexistent link → 404.
  */
 export async function registerInviteClick(
   deps: InviteClickDeps,
@@ -90,12 +90,12 @@ export async function registerInviteClick(
   if (!link) return { type: "not_found" };
 
   const ts = (deps.now ?? (() => new Date()))();
-  const convite = await deps.invites.chooseInvite(params.inviteLinkId);
+  const invite = await deps.invites.chooseInvite(params.inviteLinkId);
 
-  // origem do caminho sobrescreve a label default do link, quando presente.
+  // the path's source overrides the link's default label, when present.
   const sourceLabel = params.source ?? link.sourceLabel ?? null;
 
-  if (!convite) {
+  if (!invite) {
     await deps.invites.saveCapture({
       accountId: link.accountId,
       inviteLinkId: link.inviteLinkId,
@@ -112,14 +112,14 @@ export async function registerInviteClick(
     inviteLinkId: link.inviteLinkId,
     sourceLabel,
     ts,
-    routedToGroupId: convite.groupId,
+    routedToGroupId: invite.groupId,
     noEligibleGroup: false,
   });
 
-  return { type: "redirect", location: inviteUrl(convite.inviteCode) };
+  return { type: "redirect", location: inviteUrl(invite.inviteCode) };
 }
 
-/** Monta a URL pública do convite do WhatsApp a partir do invite code. */
+/** Builds the public WhatsApp invite URL from the invite code. */
 export function inviteUrl(inviteCode: string): string {
   return `https://chat.whatsapp.com/${inviteCode}`;
 }

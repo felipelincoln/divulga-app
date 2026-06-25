@@ -1,4 +1,4 @@
-// messageId determinístico — caminho feliz + estabilidade (sem DB). DESIGN §3.
+// deterministic messageId — happy path + stability (no DB). DESIGN §3.
 
 import { describe, expect, it } from "vitest";
 

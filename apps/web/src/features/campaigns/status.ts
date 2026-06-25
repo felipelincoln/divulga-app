@@ -1,7 +1,7 @@
-// Mapeamentos de rótulo/cor (PT-BR) p/ os estados que a UI de campanha exibe.
-// Centralizado aqui p/ a lista, o detalhe, o log e os lotes compartilharem.
+// Label/color mappings (PT-BR) for the states the campaign UI displays.
+// Centralized here so the list, the detail, the log and the batches can share.
 
-// CampanhaStatus (status de produção): rascunho | ativa | pausada | arquivada.
+// CampaignStatus (production status): draft | active | paused | archived.
 export const campaignStatusInfo: Record<string, { label: string; dot: string }> = {
   active: { label: 'Ativa', dot: 'bg-green-500' },
   paused: { label: 'Pausada', dot: 'bg-amber-500' },
@@ -9,9 +9,9 @@ export const campaignStatusInfo: Record<string, { label: string; dot: string }> 
   archived: { label: 'Arquivada', dot: 'bg-muted-foreground' },
 }
 
-// Status por link postado (campanha.log → CampanhaLinkStatus.status). Os desfechos
-// vêm do domínio (entregue / aguardando_cobertura / em_cooldown / ...). Mapeamos
-// os conhecidos; qualquer outro cai no fallback neutro (DotBadge).
+// Status per posted link (campaigns.log → CampaignLinkStatus.status). The outcomes
+// come from the domain (delivered / awaiting_coverage / in_cooldown / ...). We map
+// the known ones; any other falls into the neutral fallback (DotBadge).
 export const linkStatusInfo: Record<string, { label: string; dot: string }> = {
   delivered: { label: 'Entregue', dot: 'bg-green-500' },
   awaiting_coverage: { label: 'Aguardando cobertura', dot: 'bg-sky-500' },
@@ -23,7 +23,7 @@ export const linkStatusInfo: Record<string, { label: string; dot: string }> = {
   revoked: { label: 'Revogado', dot: 'bg-muted-foreground' },
 }
 
-// Estado dos pedidos agregados por lote (campanha.lotes → porEstado).
+// State of the jobs aggregated per batch (campaigns.batches → perState).
 export const jobStateInfo: Record<string, { label: string; dot: string }> = {
   pending: { label: 'Pendente', dot: 'bg-amber-500' },
   delivered: { label: 'Entregue', dot: 'bg-green-500' },
@@ -32,7 +32,7 @@ export const jobStateInfo: Record<string, { label: string; dot: string }> = {
   revoked: { label: 'Revogado', dot: 'bg-red-500' },
 }
 
-// Desfecho de cada linha colada (campanha.links → resultadoPorLinha[].status).
+// Outcome of each pasted line (campaigns.links → resultPerLine[].status).
 export const pasteStatusInfo: Record<
   string,
   { label: string; dot: string }

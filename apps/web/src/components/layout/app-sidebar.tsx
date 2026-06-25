@@ -15,7 +15,7 @@ import { TeamSwitcher } from './team-switcher'
 export function AppSidebar() {
   const { collapsible } = useLayout()
   return (
-    // Sidebar FIXA em variant="inset" (a troca foi removida da UI).
+    // Sidebar FIXED to variant="inset" (the toggle was removed from the UI).
     <Sidebar collapsible={collapsible} variant='inset'>
       <SidebarHeader>
         <TeamSwitcher teams={sidebarData.teams} />

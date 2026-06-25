@@ -1,38 +1,38 @@
-// RAMPA DE AQUECIMENTO — curva pura do limite efetivo durante o warmup.
+// WARMUP RAMP — pure curve of the effective limit during warmup.
 //
-// Um chip recém-pareado não dispara o limite cheio de cara (anti-ban): sobe em
-// degraus ao longo de ~7 dias até o `limiteAlvo` (= chip.limiteDiario). A LÓGICA
-// de agendar/persistir vive no scheduler do worker (iniciarRampaAquecimento);
-// aqui só a MATEMÁTICA da curva — pura e testável, sem I/O.
+// A freshly-paired chip doesn't fire the full limit right away (anti-ban): it ramps
+// in steps over ~7 days up to the `targetLimit` (= chip.dailyLimit). The scheduling/
+// persistence LOGIC lives in the worker's scheduler (startWarmupRamp); here only the
+// curve MATH — pure and testable, no I/O.
 
-/** Dias do warmup até atingir o limite alvo. */
+/** Warmup days until reaching the target limit. */
 export const RAMP_DAYS = 7;
 
 /**
- * Limite efetivo no dia `diasDecorridos` da rampa (0 = primeiro dia).
+ * Effective limit on day `daysElapsed` of the ramp (0 = first day).
  *
- * Curva linear em degraus diários: o dia 0 já parte de uma fração do alvo
- * (1/DIAS_RAMPA, nunca 0 — um chip aquecendo ainda envia algo) e cresce até o
- * alvo no dia DIAS_RAMPA. A partir daí (e p/ entradas negativas, defensivo)
- * devolve o alvo cheio.
+ * Linear curve in daily steps: day 0 already starts from a fraction of the target
+ * (1/RAMP_DAYS, never 0 — a warming chip still sends something) and grows to the
+ * target on day RAMP_DAYS. From there on (and for negative inputs, defensively) it
+ * returns the full target.
  *
- *   dia 0 → ceil(alvo*1/7), dia 1 → ceil(alvo*2/7), … , dia ≥7 → alvo.
+ *   day 0 → ceil(target*1/7), day 1 → ceil(target*2/7), … , day ≥7 → target.
  *
- * Sempre ≥1 (com alvo>0) e nunca acima do alvo.
+ * Always ≥1 (with target>0) and never above the target.
  */
 export function warmupCurve(daysElapsed: number, targetLimit: number): number {
   if (targetLimit <= 0) return 0;
   if (daysElapsed >= RAMP_DAYS) return targetLimit;
   const day = Math.max(0, Math.floor(daysElapsed));
-  const fraction = (day + 1) / RAMP_DAYS; // dia 0 → 1/7, … , dia 6 → 7/7.
+  const fraction = (day + 1) / RAMP_DAYS; // day 0 → 1/7, … , day 6 → 7/7.
   const limit = Math.ceil(targetLimit * fraction);
   return Math.min(targetLimit, Math.max(1, limit));
 }
 
 /**
- * Dias INTEIROS decorridos entre `inicio` e `agora` no fuso da conta. Usa as
- * datas-civis (não o delta de ms) p/ que a virada conte por dia-calendário no
- * fuso — alinhado ao `saldo_diario.dia`. Negativo (relógio recuado) → 0.
+ * WHOLE days elapsed between `start` and `now` in the account timezone. Uses the
+ * civil dates (not the ms delta) so the rollover counts per calendar-day in the
+ * timezone — aligned with `saldo_diario.dia`. Negative (clock rolled back) → 0.
  */
 export function daysElapsed(start: Date, now: Date, tz: string): number {
   const ymd = (d: Date): string =>

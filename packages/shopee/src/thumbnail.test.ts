@@ -1,4 +1,4 @@
-// Parse PURO do ref de imagem (modo/bg) — o compositing real precisa de rede.
+// PURE parse of the image ref (mode/bg) — real compositing needs the network.
 
 import { describe, expect, it } from "vitest";
 

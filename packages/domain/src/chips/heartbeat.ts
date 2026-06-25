@@ -1,10 +1,11 @@
-// HEARTBEAT do lease de raia. DESIGN §1 (heartbeat separado).
+// Lane lease HEARTBEAT. DESIGN §1 (separate heartbeat).
 //
-// O piso de cadência pode deixar o chip SEM puxar por minutos; o lease de raia
-// expiraria e outro chip roubaria a raia. Este heartbeat roda em PARALELO ao loop
-// e renova o lease das raias detidas a cada lease_raia_ttl_ms/3. Se renovar
-// devolve false (perdi o lease — failover já ocorreu), o runner LARGA essa raia
-// (não a serve até readquirir). TTL ≥ 3–4× o piso p/ o piso não derrubar a posse.
+// The cadence floor can leave the chip WITHOUT pulling for minutes; the lane lease
+// would expire and another chip would steal the lane. This heartbeat runs in
+// PARALLEL to the loop and renews the lease of the held lanes every
+// lane_lease_ttl_ms/3. If renew returns false (lost the lease — failover already
+// happened), the runner DROPS that lane (doesn't serve it until reacquired). TTL ≥
+// 3–4× the floor so the floor doesn't knock out the holding.
 
 import type { ChipId, AccountId, Queue, GroupId } from "@divulga/queue";
 
@@ -13,9 +14,9 @@ export interface HeartbeatDeps {
   accountId: string;
   chipId: ChipId;
   laneLeaseTtlMs: number;
-  /** Raias detidas + epoch atual (atualizado ao adquirir/renovar). */
+  /** Held lanes + current epoch (updated on acquire/renew). */
   heldLanes: () => Array<{ group: GroupId; epoch: number }>;
-  /** Callback: o chip perdeu o lease desta raia — largar. */
+  /** Callback: the chip lost this lane's lease — drop it. */
   onLoseLane: (group: GroupId) => void;
   schedule?: (ms: number, fn: () => void) => void;
 }

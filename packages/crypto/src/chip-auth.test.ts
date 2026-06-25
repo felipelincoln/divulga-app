@@ -12,7 +12,7 @@ import {
 
 const keys = new StaticKeyProvider(new Map([["k1", randomBytes(KEY_BYTES)]]), "k1");
 
-/** Auth-state estilo Baileys: `{creds, keys}` cheio de Buffers aninhados. */
+/** Baileys-style auth-state: `{creds, keys}` full of nested Buffers. */
 function fakeAuthState(): ChipAuthState {
   return {
     creds: {

@@ -1,16 +1,16 @@
-// PRODUCERS — borda do CLICK-TRACKING: liga a WrapperPort do pipeline ao
-// redirect_wrapper no Prisma (get-or-create idempotente por campanha×grupo).
+// PRODUCERS — CLICK-TRACKING edge: binds the pipeline's WrapperPort to the
+// redirect_wrapper in Prisma (idempotent get-or-create per campaign×group).
 //
-// O pipeline (linkDoGrupo) chama `deps.wrapper({contaId, batchId, grupoId,
-// destino})` p/ trocar o link REAL do produto pela URL curta `/r/:slug` (UM
-// segmento = o id/slug curto do wrapper). Aqui materializamos essa porta sobre
-// `obterOuCriarWrapper` (lógica pura do módulo redirect) + um WrapperStore Prisma.
+// The pipeline (groupLink) calls `deps.wrapper({accountId, batchId, groupId,
+// destination})` to swap the product's REAL link for the short `/r/:slug` URL (a
+// SINGLE segment = the wrapper's short id/slug). Here we materialize that port over
+// `getOrCreateWrapper` (pure logic of the redirect module) + a Prisma WrapperStore.
 //
-// O store roda DENTRO de withConta(contaId) — a RLS exige `app.account_id` no
-// INSERT (o redirect_wrapper tem policy por conta). buscar/inserir compartilham
-// a mesma tx p/ que o get-or-create seja atômico; o INSERT usa ON CONFLICT
-// (batch_id, grupo_id) DO NOTHING e relê o existente (idempotente sob corrida e
-// sob replay — o link já postado é estável).
+// The store runs INSIDE withAccount(accountId) — RLS requires `app.account_id` on
+// the INSERT (redirect_wrapper has a per-account policy). find/insert share the
+// same tx so the get-or-create is atomic; the INSERT uses ON CONFLICT
+// (batch_id, group_id) DO NOTHING and re-reads the existing one (idempotent under
+// race and under replay — the already-posted link is stable).
 
 import {
   getOrCreateWrapper,
@@ -23,13 +23,13 @@ import type { WrapperPort } from "./types.js";
 
 export interface WrapperPortDeps {
   db: PrismaClient;
-  /** Base pública do redirector (ex. https://r.divulga.app). Sem barra final. */
+  /** Public base of the redirector (e.g. https://r.divulga.app). No trailing slash. */
   baseUrl: string;
-  /** Gera o slug curto (PK = identificador público na rota). Default = base62 9-11ch. */
+  /** Generates the short slug (PK = public identifier on the route). Default = base62 9-11ch. */
   generateSlug?: () => string;
 }
 
-/** Store Prisma do redirect_wrapper, escopado a uma conta (sob RLS withConta). */
+/** Prisma store for redirect_wrapper, scoped to one account (under RLS withAccount). */
 function prismaWrapperStore(
   db: PrismaClient,
   accountId: string,
@@ -61,9 +61,9 @@ function prismaWrapperStore(
       return (w as WrapperRow | null) ?? null;
     },
     async insert(row) {
-      // ON CONFLICT (batch_id, grupo_id, produto_canonico_id) DO NOTHING →
-      // mantém o destino já postado; relemos o vencedor (corrida) p/ devolver o
-      // row canônico.
+      // ON CONFLICT (batch_id, group_id, canonical_product_id) DO NOTHING →
+      // keeps the already-posted destination; we re-read the winner (race) to return
+      // the canonical row.
       return withAccount(
         accountId,
         async (tx) => {
@@ -106,9 +106,9 @@ function prismaWrapperStore(
 }
 
 /**
- * Materializa a `WrapperPort` injetada no pipeline. Devolve a URL `/r/` curta
- * pra um (campanha×grupo), criando o redirect_wrapper na 1ª vez (destino = link
- * real do produto) e reusando-o depois.
+ * Materializes the `WrapperPort` injected into the pipeline. Returns the short
+ * `/r/` URL for a (campaign×group), creating the redirect_wrapper the first time
+ * (destination = real product link) and reusing it afterwards.
  */
 export function createWrapperPort(deps: WrapperPortDeps): WrapperPort {
   const generateSlug = deps.generateSlug ?? generateShortSlug;

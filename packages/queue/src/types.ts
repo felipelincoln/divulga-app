@@ -1,12 +1,12 @@
-// Tipos públicos de @divulga/queue — a API do substrato FILA.
+// Public types of @divulga/queue — the API of the QUEUE substrate.
 //
-// A fila é PASSIVA e PUXADA: guarda / entrega-uma-vez / consumo-exclusivo-por-raia.
-// NÃO empurra. NÃO conhece chip/produto/campanha (o `post` viaja opaco dentro do
-// Pedido). Só oferece os primitivos: depositar / cancelar / reservarProximo /
-// ack / nack + ciclo de lease de raia + tick de gating + roteamento de feedback.
+// The queue is PASSIVE and PULL-based: stores / delivers-once / exclusive-consumption-per-lane.
+// It does NOT push. It does NOT know about chip/product/campaign (the `post` travels opaque
+// inside the Job). It only offers the primitives: deposit / cancel / reserveNext /
+// ack / nack + lane lease cycle + gating tick + feedback routing.
 //
-// Todos os tipos de domínio (Pedido, Cancelamento, ChipAck/ChipNack,
-// FeedbackTerminal, ids branded) vêm de @divulga/contracts — a fonte única.
+// All domain types (Job, Cancellation, ChipAck/ChipNack,
+// TerminalFeedback, branded ids) come from @divulga/contracts — the single source.
 
 import type {
   TerminalFeedback,
@@ -15,27 +15,27 @@ import type {
 } from "@divulga/contracts";
 import type { Prisma } from "@divulga/db";
 
-// NOTA SOBRE BRANDS: @divulga/contracts expõe DOIS sabores de id branded — os
-// tipos manuais exportados (IdPedido = string & {__brand}) e os Zod-inferidos
-// que os OBJETOS realmente carregam (string & BRAND<...>, vindos dos schemas).
-// Os objetos que fluem pela fila (Pedido, ChipAck, Cancelamento,
-// FeedbackTerminal) usam o sabor ZOD. Para um único sabor consistente em toda a
-// fila — e p/ que Reserva.id_pedido case com Pedido.id_pedido sem casts —
-// derivamos os ids dos campos desses objetos (sem importar zod direto).
+// NOTE ON BRANDS: @divulga/contracts exposes TWO flavors of branded id — the
+// exported manual types (JobId = string & {__brand}) and the Zod-inferred ones
+// that the OBJECTS actually carry (string & BRAND<...>, coming from the schemas).
+// The objects that flow through the queue (Job, ChipAck, Cancellation,
+// TerminalFeedback) use the ZOD flavor. For a single consistent flavor across the
+// whole queue — and so that Reservation.job_id matches Job.job_id without casts —
+// we derive the ids from the fields of those objects (without importing zod directly).
 export type JobId = Job["job_id"];
 export type AccountId = Job["account_id"];
 export type GroupId = Job["group_id"];
 export type ChipId = DispatchRecord["chip_id"];
 
 // ───────────────────────────────────────────────────────────────────────────
-// depositar
+// deposit
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Resultado do depósito idempotente + tombstone-aware:
- *  - depositado : pedido novo gravado (nasce elegivel ou aguardando_janela).
- *  - duplicado  : já existia (replay at-least-once do relay → no-op).
- *  - tombstoned : id já terminalizou/cancelou — NÃO ressuscita (replay = no-op).
+ * Result of the idempotent + tombstone-aware deposit:
+ *  - deposited  : new job written (born eligible or awaiting-window).
+ *  - duplicate  : already existed (at-least-once replay from the relay → no-op).
+ *  - tombstoned : id already terminalized/cancelled — does NOT resurrect (replay = no-op).
  */
 export type DepositResult =
   | { result: "deposited"; job_id: JobId }
@@ -43,15 +43,15 @@ export type DepositResult =
   | { result: "tombstoned"; job_id: JobId };
 
 // ───────────────────────────────────────────────────────────────────────────
-// cancelar
+// cancel
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Resultado do cancelamento compare-and-set:
- *  - cancelados : ids que estavam `pendente` (visíveis, fora de lease) e viraram
- *                 terminal nao_entregue + tombstone.
- *  - ignorados  : ids que NÃO casaram o WHERE (em_lease / já terminal) — a
- *                 decisão fica com o consumidor (ack/nack).
+ * Result of the compare-and-set cancellation:
+ *  - cancelled : ids that were `pending` (visible, outside a lease) and became
+ *                terminal not_delivered + tombstone.
+ *  - ignored   : ids that did NOT match the WHERE (in_lease / already terminal) —
+ *                the decision is left to the consumer (ack/nack).
  */
 export interface CancelResult {
   cancelled: JobId[];
@@ -59,36 +59,38 @@ export interface CancelResult {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// reservarProximo (o primitivo PUXAR)
+// reserveNext (the PULL primitive)
 // ───────────────────────────────────────────────────────────────────────────
 
 export interface ReservationReq {
   account_id: AccountId;
-  /** Quem está puxando (o consumidor). Detém o lease das raias que serve. */
+  /** Who is pulling (the consumer). Holds the lease on the lanes it serves. */
   owner: ChipId;
-  /** Grupos que o chip cobre AGORA (membership × atribuição). */
+  /** Groups the chip covers RIGHT NOW (membership × assignment). */
   lanes: GroupId[];
-  /** Visibility-timeout deste pull (lease do pedido). */
+  /** Visibility timeout of this pull (the job lease). */
   lease_ttl_ms: number;
   /**
-   * Se true (default), o pull tenta adquirir o lease das raias que o owner
-   * ainda não detém. Se false, só serve raias cujo lease já é deste owner.
+   * If true (default), the pull tries to acquire the lease on lanes the owner
+   * does not yet hold. If false, it only serves lanes whose lease already
+   * belongs to this owner.
    */
   acquire_lease?: boolean;
-  /** TTL do lease de raia ao adquiri-lo (default = lease_ttl_ms). */
+  /** TTL of the lane lease when acquiring it (default = lease_ttl_ms). */
   lane_lease_ttl_ms?: number;
   /**
-   * Hook transacional rodado DENTRO da TX de reserva, APÓS marcar o pedido
-   * `em_lease` e ANTES do commit. Recebe o `tx` Prisma e a `Reserva` montada.
-   * O que ele gravar commita ATOMICAMENTE com a reserva (mesma transação
-   * Postgres) — é o seam que funde reserva + despacho (débito de saldo + INSERT
-   * despacho) e fecha o bug-door de double-send/double-count.
+   * Transactional hook run INSIDE the reservation TX, AFTER marking the job
+   * `in_lease` and BEFORE the commit. Receives the Prisma `tx` and the assembled
+   * `Reservation`. Whatever it writes commits ATOMICALLY with the reservation
+   * (same Postgres transaction) — it is the seam that fuses reservation +
+   * dispatch (balance debit + dispatch INSERT) and closes the double-send/
+   * double-count bug-door.
    *
-   *  - Lançar uma exceção aborta a TX inteira → a reserva NÃO acontece e o erro
-   *    propaga ao chamador.
-   *  - Devolver `{ abortar: true }` faz um rollback LIMPO (sem erro): o pull não
-   *    reserva nada, `reservarProximo` retorna `null` e a raia segue intacta
-   *    (ex.: saldo zerou na corrida).
+   *  - Throwing an exception aborts the entire TX → the reservation does NOT
+   *    happen and the error propagates to the caller.
+   *  - Returning `{ abort: true }` performs a CLEAN rollback (no error): the pull
+   *    reserves nothing, `reserveNext` returns `null` and the lane stays intact
+   *    (e.g. balance hit zero in the race).
    */
   onReserve?: (
     tx: Prisma.TransactionClient,
@@ -97,28 +99,28 @@ export interface ReservationReq {
 }
 
 export interface Reservation {
-  /** Envelope completo (post opaco incluso). */
+  /** Full envelope (opaque post included). */
   job: Job;
   job_id: JobId;
-  /** A raia de onde o pedido saiu. */
+  /** The lane the job came from. */
   group_id: GroupId;
-  /** Token do lease deste pedido (p/ ack/nack — anti-ABA via epoch do pedido). */
+  /** Lease token of this job (for ack/nack — anti-ABA via the job epoch). */
   lease_id: string;
   lease_expires_at: Date;
   /**
-   * Raias cujo lease ESTE owner detém após o pull (grupo + epoch do lease_raia
-   * adquirido/renovado nesta reserva). O consumidor usa isto p/ alimentar o
-   * heartbeat de lease de raia (renovarLeaseRaia exige o epoch exato) — SEM isto
-   * o heartbeat fica inerte e a raia expira com o socket vivo (split-brain sob o
-   * piso de cadência). Inclui a `grupo_id` deste pedido e quaisquer outras raias
-   * detidas. Vazio só em filas que não fazem lease de raia.
+   * Lanes whose lease THIS owner holds after the pull (group + epoch of the
+   * lane lease acquired/renewed in this reservation). The consumer uses this to
+   * feed the lane-lease heartbeat (renewLaneLease requires the exact epoch) —
+   * WITHOUT it the heartbeat goes inert and the lane expires with the socket
+   * alive (split-brain under the cadence floor). Includes this job's `group_id`
+   * and any other held lanes. Empty only in queues that do no lane leasing.
    */
   held_lanes: ReadonlyArray<{ group: GroupId; epoch: number }>;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// lease de raia (consumo exclusivo) — MESMO lease que dá single-owner ao socket
-// do transporte. Verdade durável em `lease_raia` (Postgres), não lock Redis.
+// lane lease (exclusive consumption) — the SAME lease that gives single-owner to
+// the transport socket. Durable truth in `lane_lease` (Postgres), not a Redis lock.
 // ───────────────────────────────────────────────────────────────────────────
 
 export interface LaneLease {
@@ -130,27 +132,27 @@ export interface LaneLease {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// feedback (fila → producer)
+// feedback (queue → producer)
 // ───────────────────────────────────────────────────────────────────────────
 
 export type Unsubscribe = () => void;
 export type TerminalListener = (f: TerminalFeedback) => void;
 
 // ───────────────────────────────────────────────────────────────────────────
-// A superfície pública
+// The public surface
 // ───────────────────────────────────────────────────────────────────────────
 
 export interface Queue {
-  // depósito / cancelamento (producer → fila)
+  // deposit / cancellation (producer → queue)
   deposit(envelope: Job): Promise<DepositResult>;
   cancel(account_id: AccountId, target: import("@divulga/contracts").Cancellation): Promise<CancelResult>;
 
-  // consumo (chips → fila)
+  // consumption (chips → queue)
   reserveNext(req: ReservationReq): Promise<Reservation | null>;
   ack(account_id: AccountId, ack: import("@divulga/contracts").ChipAck): Promise<void>;
   nack(account_id: AccountId, nack: import("@divulga/contracts").ChipNack): Promise<void>;
 
-  // ciclo do lease de raia (heartbeat / epoch / reaper)
+  // lane lease cycle (heartbeat / epoch / reaper)
   acquireLaneLease(
     account_id: AccountId,
     group_id: GroupId,
@@ -171,13 +173,13 @@ export interface Queue {
     epoch: number,
   ): Promise<void>;
 
-  // manutenção (workers internos)
+  // maintenance (internal workers)
   reapStaleLeases(account_id: AccountId): Promise<GroupId[]>;
-  /** Reapresenta pedidos cujo lease de pedido expirou (volta a elegivel). */
+  /** Re-presents jobs whose job lease expired (back to eligible). */
   reapStaleJobs(account_id: AccountId): Promise<JobId[]>;
-  /** Promove aguardando_janela → elegivel respeitando espaçamento por rate_key. */
+  /** Promotes awaiting-window → eligible respecting per-rate_key spacing. */
   tickGating(account_id: AccountId): Promise<JobId[]>;
 
-  // feedback (fila → producer)
+  // feedback (queue → producer)
   onTerminal(cb: TerminalListener): Unsubscribe;
 }

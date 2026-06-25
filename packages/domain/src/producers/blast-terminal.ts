@@ -1,22 +1,22 @@
-// PRODUCERS — FECHAMENTO TERMINAL do DISPARO RÁPIDO (agregação por batch_id).
+// PRODUCERS — TERMINAL CLOSE of the QUICK BLAST (aggregation by batch_id).
 //
-// Lógica PURA/testável que o handler de runtime (apps/workers iniciarFeedbackDisparo)
-// invoca a cada FeedbackTerminal de origem=disparo_rapido. Irmão de
-// `contabilizarTerminalCampanha`: o disparo NÃO tem cooldown/reação no grupo de
-// entrada (status mora na web — disparo-rapido.md §Status), então o fechamento é
-// só a agregação do `disparo.statusAgregado` (enviando → concluido/parcial/falhou).
+// PURE/testable logic that the runtime handler (apps/workers startBlastFeedback)
+// invokes on each TerminalFeedback with origin=quick_blast. Sibling of
+// `countCampaignTerminal`: the blast has NO cooldown/reaction in the entry group
+// (status lives on the web — disparo-rapido.md §Status), so the close is only the
+// aggregation of `blast.aggregateStatus` (sending → completed/partial/failed).
 //
-// QUÓRUM honesto: o lote só fecha quando TODOS os pedidos do batch atingem
-// terminal (estado != pendente). Um grupo descoberto (pendente indefinido)
-// mantém `enviando` até cobertura ou cancelamento — não fura o quórum (igual à
-// campanha). A regra de agregação espelha disparo-rapido.md:
-//   ✅ concluido — todos entregues · ⚠️ parcial — alguns sim, outros não ·
-//   ❌ falhou — nenhum recebeu.
+// Honest QUORUM: the batch only closes when ALL jobs of the batch reach terminal
+// (state != pending). An undiscovered group (indefinitely pending) keeps `sending`
+// until coverage or cancellation — it does not break the quorum (same as the
+// campaign). The aggregation rule mirrors disparo-rapido.md:
+//   ✅ completed — all delivered · ⚠️ partial — some yes, others no ·
+//   ❌ failed — none received.
 //
-// SEM CORRIDA / IDEMPOTENTE: N terminais concorrentes recomputam o agregado a
-// partir do estado VIVO dos pedidos (fonte da verdade), e o UPDATE só sai de
-// `enviando` UMA vez (guarda CAS `status_agregado='enviando'`). Replay do mesmo
-// terminal é no-op (já fechado → 0 linhas).
+// RACE-FREE / IDEMPOTENT: N concurrent terminals recompute the aggregate from the
+// LIVE state of the jobs (source of truth), and the UPDATE leaves `sending` only
+// ONCE (CAS guard `aggregate_status='sending'`). Replay of the same terminal is a
+// no-op (already closed → 0 rows).
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -26,7 +26,7 @@ export interface BlastTerminalDeps {
   now?: () => Date;
 }
 
-/** Status agregado do disparo (espelha enum DisparoStatus). */
+/** Aggregate status of the blast (mirrors the BlastStatus enum). */
 export type BlastAggregateStatus = "completed" | "partial" | "failed";
 
 interface AggregateRow {
@@ -36,27 +36,27 @@ interface AggregateRow {
 }
 
 /**
- * Decide o status agregado a partir das contagens. PURA (testável sem DB).
- * `null` = ainda em andamento (há pendentes → não fecha; quórum incompleto).
+ * Decides the aggregate status from the counts. PURE (testable without DB).
+ * `null` = still in progress (there are pending → no close; quorum incomplete).
  */
 export function decideBlastStatus(c: {
   total: number;
   pending: number;
   delivered: number;
 }): BlastAggregateStatus | null {
-  if (c.total === 0) return null; // sem pedidos: nada a fechar.
-  if (c.pending > 0) return null; // quórum incompleto → continua `enviando`.
-  if (c.delivered === 0) return "failed"; // nenhum recebeu.
-  if (c.delivered === c.total) return "completed"; // todos entregues.
-  return "partial"; // alguns sim, outros não.
+  if (c.total === 0) return null; // no jobs: nothing to close.
+  if (c.pending > 0) return null; // quorum incomplete → stays `sending`.
+  if (c.delivered === 0) return "failed"; // none received.
+  if (c.delivered === c.total) return "completed"; // all delivered.
+  return "partial"; // some yes, others no.
 }
 
 /**
- * Contabiliza um terminal de disparo rápido: recomputa o agregado dos pedidos do
- * batch e FECHA `statusAgregado` (monotônico) quando o quórum está completo.
- * Idempotente: enquanto há pendentes não fecha; CAS em `enviando` garante que
- * apenas UM terminal — o último — efetiva a transição. Devolve o status fixado
- * agora (p/ a borda publicar) ou `null` se ainda em andamento / já fechado.
+ * Counts a quick-blast terminal: recomputes the aggregate of the batch's jobs and
+ * CLOSES `aggregateStatus` (monotonic) when the quorum is complete. Idempotent:
+ * while there are pending it doesn't close; CAS on `sending` ensures that only ONE
+ * terminal — the last — effects the transition. Returns the status fixed now (for
+ * the edge to publish) or `null` if still in progress / already closed.
  */
 export async function countBlastTerminal(
   deps: BlastTerminalDeps,
@@ -67,12 +67,12 @@ export async function countBlastTerminal(
   return withAccount(
     args.accountId,
     async (tx) => {
-      // Contagem VIVA dos pedidos do batch (batch_id = disparo_id).
+      // LIVE count of the batch's jobs (batch_id = blast_id).
       const [row] = await tx.$queryRaw<AggregateRow[]>`
         SELECT
           COUNT(*)                                            AS total,
-          COUNT(*) FILTER (WHERE state = 'pending')         AS pendentes,
-          COUNT(*) FILTER (WHERE state = 'delivered')         AS entregues
+          COUNT(*) FILTER (WHERE state = 'pending')         AS pending,
+          COUNT(*) FILTER (WHERE state = 'delivered')         AS delivered
         FROM job
         WHERE account_id = ${args.accountId} AND batch_id = ${args.blastId}
       `;
@@ -83,9 +83,9 @@ export async function countBlastTerminal(
         pending: Number(row.pending),
         delivered: Number(row.delivered),
       });
-      if (!status) return null; // ainda em andamento.
+      if (!status) return null; // still in progress.
 
-      // CAS monotônico: só sai de `enviando` UMA vez.
+      // Monotonic CAS: leaves `sending` only ONCE.
       const upd = await tx.$executeRaw`
         UPDATE blast
         SET aggregate_status = ${status}::"BlastStatus",
@@ -93,7 +93,7 @@ export async function countBlastTerminal(
         WHERE blast_id = ${args.blastId}
           AND aggregate_status = 'sending'
       `;
-      return upd > 0 ? status : null; // 0 = já fechado (idempotente).
+      return upd > 0 ? status : null; // 0 = already closed (idempotent).
     },
     deps.db,
   );

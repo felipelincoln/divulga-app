@@ -1,23 +1,24 @@
-// NOTIFICAÇÕES — PORTA (port) estreita p/ os emissores espalhados pelo domínio.
+// NOTIFICATIONS — narrow PORT for the emitters scattered across the domain.
 //
-// Os módulos JÁ PRONTOS (chips/sessao, reaper, controles/reverter, producers,
-// shopee) precisam EMITIR/RESOLVER notificações como EFEITO COLATERAL, sem se
-// acoplar à máquina pesada de `emitir()` (que carrega db + RLS + SQL cru). Em vez
-// de injetar `NotificacoesDeps` em cada um, injetamos esta porta MÍNIMA, já ligada
-// à conta — uma fachada que a borda (apps/api / runner) preenche com um adaptador
-// sobre `emitir`/`resolver`.
+// The ALREADY-BUILT modules (chips/sessao, reaper, controles/reverter, producers,
+// shopee) need to EMIT/RESOLVE notifications as a SIDE EFFECT, without coupling to
+// the heavy machinery of `emit()` (which pulls in db + RLS + raw SQL). Instead of
+// injecting `NotificationsDeps` into each one, we inject this MINIMAL port, already
+// bound to the account — a facade that the edge (apps/api / runner) fills with an
+// adapter over `emit`/`resolve`.
 //
-// CONTRATO ADITIVO: todo emissor recebe a porta como dep OPCIONAL e, na ausência,
-// usa `NOTIF_NOOP` (não faz nada). Assim os testes atuais — que não passam a porta
-// — seguem verdes; o emissor só dispara quando a borda o fia. A fase de integração
-// liga `NotificacoesPort` ao módulo real (ver index do módulo).
+// ADDITIVE CONTRACT: every emitter receives the port as an OPTIONAL dep and, in
+// its absence, uses `NOTIF_NOOP` (does nothing). This keeps the current tests —
+// which don't pass the port — green; the emitter only fires when the edge wires
+// it. The integration phase wires `NotificationsPort` to the real module (see the
+// module's index).
 
 import type { NotificationType, NotificationSeverity } from "@divulga/db";
 
-/** Entrada de emissão já SEM contaId (a porta é criada ligada à conta). */
+/** Emission input already WITHOUT accountId (the port is created bound to the account). */
 export interface NotifyInput {
   type: NotificationType;
-  /** Referência da entidade-alvo (chipId/grupoId/credencial/conta/lote...). */
+  /** Reference to the target entity (chipId/groupId/credential/account/batch...). */
   entityRef: string;
   severity?: NotificationSeverity;
   title?: string;
@@ -26,7 +27,7 @@ export interface NotifyInput {
   payload?: Record<string, unknown>;
 }
 
-/** Entrada de auto-resolução (estado oposto) já SEM contaId. */
+/** Auto-resolution input (opposite state) already WITHOUT accountId. */
 export interface ResolveNotificationInput {
   type: NotificationType;
   entityRef: string;
@@ -34,16 +35,16 @@ export interface ResolveNotificationInput {
 }
 
 /**
- * Porta estreita injetada nos emissores. Best-effort: a implementação real (na
- * borda) NÃO deve propagar throw p/ não derrubar o fluxo de negócio — emitir uma
- * notificação é efeito colateral, nunca parte do caminho crítico.
+ * Narrow port injected into the emitters. Best-effort: the real implementation
+ * (at the edge) must NOT propagate throws, so as not to bring down the business
+ * flow — emitting a notification is a side effect, never part of the critical path.
  */
 export interface NotificationsPort {
   emit(e: NotifyInput): Promise<void>;
   resolve(e: ResolveNotificationInput): Promise<void>;
 }
 
-/** Porta nula: o default de todo emissor. Não faz nada (sem borda fiada). */
+/** Null port: the default for every emitter. Does nothing (no edge wired). */
 export const NOTIF_NOOP: NotificationsPort = {
   async emit() {
     /* no-op */

@@ -1,11 +1,11 @@
-// Fábrica REAL-ONLY do ShopeeClient a partir do ambiente.
+// REAL-ONLY ShopeeClient factory from the environment.
 //
-// O produto NUNCA usa fake: este é o ÚNICO ponto de construção do cliente Shopee
-// em runtime (api/workers). Lê a chave CENTRAL (só-leitura) do ambiente e pluga
-// o I/O de rede REAL (fetch nativo + node:dns) nos limites injetáveis do
-// `criarRealShopeeClient`. As chaves DA CONTA (que geram link de afiliado) são
-// opcionais e injetadas por chamada quando a conta as cadastra — aqui montamos a
-// fachada central que sempre existe.
+// The product NEVER uses a fake: this is the ONLY construction point of the
+// Shopee client at runtime (api/workers). Reads the CENTRAL key (read-only) from
+// the environment and plugs the REAL network I/O (native fetch + node:dns) into
+// the injectable boundaries of `createRealShopeeClient`. The ACCOUNT keys (which
+// generate the affiliate link) are optional and injected per call when the
+// account registers them — here we assemble the central facade that always exists.
 
 import { createRealShopeeClient } from "./real-client.js";
 import type { RealClientDeps } from "./real-client.js";
@@ -19,7 +19,7 @@ import {
   secureShortlinkResolver,
 } from "./network.js";
 
-/** Lê a chave CENTRAL (só-leitura) do ambiente. Lança se ausente — real-only. */
+/** Reads the CENTRAL key (read-only) from the environment. Throws if absent — real-only. */
 export function centralKeyFromEnv(env: NodeJS.ProcessEnv = process.env): CentralKey {
   const appId = env.SHOPEE_CENTRAL_APP_ID;
   const appSecret = env.SHOPEE_CENTRAL_APP_SECRET;
@@ -31,7 +31,7 @@ export function centralKeyFromEnv(env: NodeJS.ProcessEnv = process.env): Central
   return { appId, appSecret };
 }
 
-/** Token-bucket default da chave central (teto global + por conta). */
+/** Default central-key token-bucket (global + per-account cap). */
 export function defaultCentralTokenBucket(): TokenBucket {
   return new TokenBucket({
     globalCapacity: 20,
@@ -42,18 +42,18 @@ export function defaultCentralTokenBucket(): TokenBucket {
 }
 
 export interface CreateShopeeFromEnvOpts {
-  /** Chaves DA CONTA (habilita conversão de afiliado) — opcional. */
+  /** ACCOUNT keys (enables affiliate conversion) — optional. */
   accountKeys?: AccountKeys;
   accountKeysState?: RealClientDeps["accountKeysState"];
-  /** Permite injetar env/token-bucket em teste; default = process.env + padrão. */
+  /** Allows injecting env/token-bucket in tests; default = process.env + default. */
   env?: NodeJS.ProcessEnv;
   tokenBucket?: TokenBucket;
 }
 
 /**
- * Constrói o ShopeeClient REAL a partir do ambiente. SEMPRE real — não há
- * caminho fake. A central (só-leitura) vem do env; o I/O de rede é o real
- * (transporteFetch + node:dns + anti-SSRF).
+ * Builds the REAL ShopeeClient from the environment. ALWAYS real — there is no
+ * fake path. The central (read-only) comes from the env; the network I/O is the
+ * real one (transportFetch + node:dns + anti-SSRF).
  */
 export function createShopeeFromEnv(opts: CreateShopeeFromEnvOpts = {}): ShopeeClient {
   const env = opts.env ?? process.env;

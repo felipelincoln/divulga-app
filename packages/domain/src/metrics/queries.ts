@@ -1,19 +1,19 @@
-// @divulga/domain — módulo MÉTRICAS: consultas (read-only / agregações).
+// @divulga/domain — METRICS module: queries (read-only / aggregations).
 //
-// LÊ os sinais públicos e monta os números, cada um ROTULADO pela confiabilidade
-// da fonte + janela explícita + `nao_atribuido`. NÃO escreve nada, NÃO decide
-// nada do fluxo (metricas.md §Garantias "Só lê contratos públicos").
+// READS the public signals and assembles the numbers, each one LABELED by source
+// reliability + an explicit window + `nao_atribuido`. Writes NOTHING, decides
+// NOTHING in the flow (metricas.md §Garantias "Só lê contratos públicos").
 //
-// Fontes e rótulos (metricas.md §O que é):
-//   - clique_evento (tipo=produto)        → FIRME    (tempo real)
-//   - comissao (estado≠cancelada)         → DEFASADA (validação ~D+1)
-//   - recibo_leitura (LID distinto)       → PISO     (parcial, nunca taxa)
-//   - pedido (estado=entregue) = entregas → base do funil, vem do PRODUCER
-//   - convite_clique_evento               → captação (FIRME, distinto do produto)
+// Sources and labels (metricas.md §O que é):
+//   - clique_evento (tipo=produto)        → FIRM    (real time)
+//   - comissao (estado≠cancelada)         → LAGGED  (validation ~D+1)
+//   - recibo_leitura (distinct LID)       → FLOOR   (partial, never a rate)
+//   - pedido (estado=entregue) = deliveries → funnel base, comes from the PRODUCER
+//   - convite_clique_evento               → acquisition (FIRM, distinct from product)
 //
-// Atribuição (metricas.md §Atribuição):
-//   - clique casa por (batch_id, grupo_id); órfão (sem envio) = "não atribuído".
-//   - recibo casa por messageId→envio (aqui: messageId do despacho).
+// Attribution (metricas.md §Atribuição):
+//   - a click matches by (batch_id, grupo_id); orphan (no send) = "unattributed".
+//   - a receipt matches by messageId→send (here: the dispatch's messageId).
 
 import type { PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
@@ -47,9 +47,9 @@ function window(since: Date, until: Date): Window {
 }
 
 /**
- * Cliques de produto atribuídos vs. órfãos. Um clique casa por `(batch_id,
- * grupo_id)`; é ATRIBUÍDO se existe ao menos 1 pedido (envio) com aquele
- * `(batch_id, grupo_id)`. Sem envio correspondente = ÓRFÃO → "não atribuído"
+ * Attributed vs. orphan product clicks. A click matches by `(batch_id,
+ * grupo_id)`; it's ATTRIBUTED if there is at least 1 job (send) with that
+ * `(batch_id, grupo_id)`. No matching send = ORPHAN → "unattributed"
  * (metricas.md §Atribuição "Órfão ... contabilizado, nunca descartado calado").
  */
 async function countClicks(
@@ -72,8 +72,8 @@ async function countClicks(
         select: { batchId: true, groupId: true },
       });
 
-      // Conjunto de pares (batch,grupo) que TÊM envio — o pedido é o registro do
-      // producer que carrega batch_id×grupo (a base "entregas" do funil também).
+      // Set of (batch,group) pairs that HAVE a send — the job is the producer's
+      // record carrying batch_id×group (also the funnel's "deliveries" base).
       const jobs = await tx.job.findMany({
         where: {
           accountId,
@@ -104,15 +104,15 @@ async function countClicks(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 1) VISÃO GERAL
+// 1) OVERVIEW
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * KPIs de topo. Cada KPI rotulado pela sua fonte:
- *  - cliques            → FIRME
- *  - comissão estim/conf→ DEFASADA
- *  - leitores distintos → PISO
- * `nao_atribuido` = cliques órfãos (sem envio), contabilizado à parte.
+ * Top-level KPIs. Each KPI labeled by its source:
+ *  - clicks             → FIRM
+ *  - commission est/conf→ LAGGED
+ *  - distinct readers   → FLOOR
+ * `nao_atribuido` = orphan clicks (no send), counted separately.
  */
 export async function overview(accountId: string, args: Args): Promise<Overview> {
   const client = args.client ?? prismaSingleton;
@@ -123,19 +123,19 @@ export async function overview(accountId: string, args: Args): Promise<Overview>
   return withAccount(
     accountId,
     async (tx) => {
-      // Comissão DEFASADA: estimada = soma ao-vivo de não-canceladas; confirmada
-      // = soma validada. cancelada NÃO soma (estorno).
+      // LAGGED commission: estimated = live sum of non-cancelled; confirmed
+      // = validated sum. cancelled does NOT add (refund).
       const comAgg = await tx.commission.aggregate({
         where: { accountId, state: { not: "cancelled" }, windowAt: { gte: args.since, lte: args.until } },
         _sum: { liveRevenue: true, validatedRevenue: true },
       });
 
-      // Entregas = pedidos terminados em `entregue` (producer conhece batch×grupo).
+      // Deliveries = jobs ended in `delivered` (producer knows batch×group).
       const deliveries = await tx.job.count({
         where: { accountId, state: "delivered", depositedAt: { gte: args.since, lt: args.until } },
       });
 
-      // Leitores distintos PISO: pseudônimos distintos (cota inferior, nunca taxa).
+      // FLOOR distinct readers: distinct pseudonyms (lower bound, never a rate).
       const lids = await tx.readReceipt.findMany({
         where: { accountId, createdAt: { gte: args.since, lt: args.until } },
         select: { userHash: true },
@@ -165,7 +165,7 @@ export async function overview(accountId: string, args: Args): Promise<Overview>
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 2) POR CAMPANHA
+// 2) BY CAMPAIGN
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function byCampaign(accountId: string, args: Args): Promise<ReportByCampaign> {
@@ -176,22 +176,22 @@ export async function byCampaign(accountId: string, args: Args): Promise<ReportB
   return withAccount(
     accountId,
     async (tx) => {
-      // cliques por campanha (batch_id) — só os ATRIBUÍDOS (têm envio).
+      // clicks per campaign (batch_id) — only the ATTRIBUTED ones (have a send).
       const clicksByCampaign = new Map<string, number>();
       for (const [key, n] of cli.byKey) {
         const batch = key.split("::")[0]!;
         clicksByCampaign.set(batch, (clicksByCampaign.get(batch) ?? 0) + n);
       }
 
-      // entregas por campanha (batch_id) = pedidos entregues.
-      const entregasRows = await tx.job.groupBy({
+      // deliveries per campaign (batch_id) = delivered jobs.
+      const deliveryRows = await tx.job.groupBy({
         by: ["batchId"],
         where: { accountId, state: "delivered", depositedAt: { gte: args.since, lt: args.until } },
         _count: { _all: true },
       });
-      const deliveriesByCampaign = new Map(entregasRows.map((r) => [r.batchId, r._count._all]));
+      const deliveriesByCampaign = new Map(deliveryRows.map((r) => [r.batchId, r._count._all]));
 
-      // comissão por campanha (estado≠cancelada).
+      // commission per campaign (state≠cancelled).
       const commissions = await tx.commission.findMany({
         where: { accountId, state: { not: "cancelled" }, windowAt: { gte: args.since, lte: args.until } },
         select: { campaignId: true, liveRevenue: true, validatedRevenue: true },
@@ -240,7 +240,7 @@ export async function byCampaign(accountId: string, args: Args): Promise<ReportB
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 3) POR GRUPO (de uma campanha) — detecção de grupo morto pelo clique
+// 3) BY GROUP (of a campaign) — dead-group detection via the click
 // ────────────────────────────────────────────────────────────────────────────
 
 export async function byGroup(
@@ -261,7 +261,7 @@ export async function byGroup(
         clicksByGroup.set(group, (clicksByGroup.get(group) ?? 0) + n);
       }
 
-      const entregasRows = await tx.job.groupBy({
+      const deliveryRows = await tx.job.groupBy({
         by: ["groupId"],
         where: {
           accountId,
@@ -271,7 +271,7 @@ export async function byGroup(
         },
         _count: { _all: true },
       });
-      const deliveriesByGroup = new Map(entregasRows.map((r) => [r.groupId, r._count._all]));
+      const deliveriesByGroup = new Map(deliveryRows.map((r) => [r.groupId, r._count._all]));
 
       const commissions = await tx.commission.findMany({
         where: {
@@ -311,8 +311,8 @@ export async function byGroup(
           estimated_commission: com?.estimated ?? 0,
           confirmed_commission: com?.confirmed ?? 0,
           deliveries,
-          // GRUPO MORTO: entregou mas não houve clique (detecção pelo clique,
-          // tempo real, antes de qualquer venda).
+          // DEAD GROUP: delivered but no click (detection via the click,
+          // real time, before any sale).
           dead_group: deliveries > 0 && clicks === 0,
         };
       });
@@ -332,13 +332,13 @@ export async function byGroup(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 4) FUNIL (envio → clique → conversão)
+// 4) FUNNEL (send → click → conversion)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Funil de uma campanha: envio (entregas, producer) → clique (FIRME) → conversão
- * (DEFASADA). `sem_afiliado` = conta sem chaves Shopee ativas → funil PARA no
- * clique (o zero na comissão é ausência de afiliado, não venda perdida).
+ * Funnel of a campaign: send (deliveries, producer) → click (FIRM) → conversion
+ * (LAGGED). `no_affiliate` = account with no active Shopee keys → funnel STOPS at
+ * the click (the zero commission is absence of an affiliate, not a lost sale).
  */
 export async function funnel(
   accountId: string,
@@ -372,8 +372,8 @@ export async function funnel(
         _count: { _all: true },
       });
 
-      // Conta SEM chaves ativas → sem afiliado → funil para no clique. Chaves
-      // "ativa" = único estado que gera afiliado/comissão.
+      // Account with NO active keys → no affiliate → funnel stops at the click.
+      // "active" key = the only state that yields an affiliate/commission.
       const activeKey = await tx.accountShopeeKey.count({
         where: { accountId, state: "active" },
       });
@@ -394,13 +394,13 @@ export async function funnel(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 5) LEITORES (recibo de leitura = PISO)
+// 5) READERS (read receipt = FLOOR)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Leitores distintos + ranking de engajados por LID pseudônimo. PISO sempre:
- * "≥N leram", NUNCA taxa/%/censo. Quando `campanhaId` é dado, casa o recibo por
- * messageId→envio (despacho daquela campanha).
+ * Distinct readers + ranking of engaged by pseudonymous LID. FLOOR always:
+ * "≥N read", NEVER a rate/%/census. When `campaignId` is given, the receipt
+ * matches by messageId→send (dispatch of that campaign).
  */
 export async function readers(
   accountId: string,
@@ -412,9 +412,9 @@ export async function readers(
   return withAccount(
     accountId,
     async (tx) => {
-      // Filtro por campanha: recibo casa por messageId→envio (NUNCA LID→envio).
-      // O despacho é o mapa id_pedido↔messageId↔batch_id; pega os messageIds da
-      // campanha e filtra os recibos por eles.
+      // Filter by campaign: receipt matches by messageId→send (NEVER LID→send).
+      // The dispatch is the job_id↔messageId↔batch_id map; take the campaign's
+      // messageIds and filter the receipts by them.
       let messageIds: string[] | undefined;
       if (args.campaignId) {
         const dispatches = await tx.dispatch.findMany({
@@ -466,13 +466,13 @@ export async function readers(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 6) CAPTAÇÃO (clique de convite = roteador, distinto do clique de produto)
+// 6) ACQUISITION (invite click = router, distinct from the product click)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Cliques de convite por link/origem (novos membros entrando), distintos do
- * clique de produto. Expõe "clique sem grupo elegível" como sinal de capacidade
- * esgotada. FIRME (do redirector de convite, tempo real).
+ * Invite clicks per link/source (new members coming in), distinct from the
+ * product click. Exposes "click with no eligible group" as a signal of exhausted
+ * capacity. FIRM (from the invite redirector, real time).
  */
 export async function acquisition(accountId: string, args: Args): Promise<CaptureReport> {
   const client = args.client ?? prismaSingleton;

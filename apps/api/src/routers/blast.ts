@@ -1,23 +1,23 @@
-// @divulga/api — router DISPARO RÁPIDO (producer 2; web, msg crua).
+// @divulga/api — QUICK BLAST router (producer 2; web, raw msg).
 //
-// 03-api-contratos §2. Segue EXATAMENTE o PADRÃO de campanhas.ts:
-//   create   → efeitoExternoProcedure (Idempotency-Key = disparo_id). Valida
-//              { mensagem (não-vazia ou mídia), gruposIds (≥1), midia? }; delega a
-//              acionarDisparoRapido. DisparoInvalidoError → BAD_REQUEST (422-like).
-//   list     → histórico paginado { items, nextCursor } (keyset).
-//   get      → status agregado { estado, progresso:{n,m}, porGrupo[] }.
-//   reverter → mesmo contrato de campanhas.reverter (batch_id = disparo_id).
-//   REALTIME → SSE /stream/disparos/:id já existe na fundação (sse.ts).
+// 03-api-contratos §2. Follows EXACTLY the PATTERN of campanhas.ts:
+//   create   → externalEffectProcedure (Idempotency-Key = blast_id). Validates
+//              { message (non-empty or media), groupIds (≥1), media? }; delegates to
+//              triggerQuickBlast. InvalidBlastError → BAD_REQUEST (422-like).
+//   list     → paginated history { items, nextCursor } (keyset).
+//   get      → aggregated status { state, progress:{n,m}, byGroup[] }.
+//   revert   → same contract as campaigns.revert (batch_id = blast_id).
+//   REALTIME → SSE /stream/disparos/:id already exists in the foundation (sse.ts).
 //
-// REGRAS GERAIS (espelhadas dos contratos):
-//  - conta_id NUNCA vem do input — sai de ctx.contaId (single-workspace).
-//  - toda query de domínio roda sob withConta (RLS por conta).
-//  - listas paginadas → { items, nextCursor } (keyset).
+// GENERAL RULES (mirrored from the contracts):
+//  - account_id NEVER comes from the input — it comes from ctx.accountId (single-workspace).
+//  - every domain query runs under withAccount (per-account RLS).
+//  - paginated lists → { items, nextCursor } (keyset).
 //
-// disparo_id = idempotency-key (gerada NO CLIENTE antes do 1º POST). A
-// idempotência REAL (dedup do efeito) é garantida no domínio (dispararRapido é
-// no-op no replay); aqui a borda só impõe a presença da chave (efeitoExterno) e
-// a usa como disparoId.
+// blast_id = idempotency-key (generated ON THE CLIENT before the 1st POST). REAL
+// idempotency (effect dedup) is guaranteed in the domain (blastQuick is a no-op on
+// replay); here the edge only enforces the key's presence (externalEffect) and
+// uses it as the blastId.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -51,7 +51,7 @@ const createBlastInput = z
     groupIds: z.array(z.string().uuid()).min(1),
     media: mediaInput.optional(),
   })
-  // espelha a validação do domínio (mensagem não-vazia OU mídia) já na borda.
+  // mirrors the domain validation (non-empty message OR media) at the edge.
   .refine((d) => d.message.trim().length > 0 || d.media !== undefined, {
     message: "mensagem vazia e sem mídia",
     path: ["mensagem"],
@@ -59,13 +59,13 @@ const createBlastInput = z
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** PedidoEstado → status por-grupo do contrato (03-api §2). */
+/** JobState → contract's per-group status (03-api §2). */
 function statusPerGroup(
   state: "pending" | "cancelled" | "delivered" | "not_delivered",
 ): "delivered" | "not_delivered" | "awaiting_coverage" {
   if (state === "delivered") return "delivered";
   if (state === "not_delivered" || state === "cancelled") return "not_delivered";
-  // pendente → grupo ainda em espera = não-entregável-ainda (disparo-rapido.md).
+  // pending → group still waiting = not-yet-deliverable (disparo-rapido.md).
   return "awaiting_coverage";
 }
 
@@ -74,9 +74,9 @@ function statusPerGroup(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const blastRouter = router({
-  // ── CREATE (disparo rápido; Idempotency-Key = disparo_id) ───────────────────
-  // 202 { disparoId, totalGrupos, aceitos }. Validação no submit: msg não-vazia
-  // (ou mídia) + ≥1 grupo; DisparoInvalidoError → BAD_REQUEST (nenhum pedido nasce).
+  // ── CREATE (quick blast; Idempotency-Key = blast_id) ────────────────────────
+  // 202 { blastId, totalGroups, accepted }. Validation on submit: non-empty msg
+  // (or media) + ≥1 group; InvalidBlastError → BAD_REQUEST (no job is born).
   create: externalEffectProcedure
     .input(createBlastInput)
     .mutation(async ({ ctx, input }) => {
@@ -105,7 +105,7 @@ export const blastRouter = router({
       }
     }),
 
-  // ── LIST (histórico paginado) ───────────────────────────────────────────────
+  // ── LIST (paginated history) ────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
@@ -138,9 +138,9 @@ export const blastRouter = router({
       };
     }),
 
-  // ── GET (status agregado: enviando N/M + por_grupo) ─────────────────────────
-  // 03-api §2: { disparoId, mensagem, estado, progresso:{n,m}, porGrupo[] }.
-  // n = pedidos terminais (entregue|nao_entregue|cancelado); m = total de grupos.
+  // ── GET (aggregated status: sending N/M + byGroup) ──────────────────────────
+  // 03-api §2: { blastId, message, state, progress:{n,m}, byGroup[] }.
+  // n = terminal jobs (delivered|not_delivered|cancelled); m = total groups.
   get: publicProcedure
     .input(z.object({ blastId: z.string() }))
     .query(async ({ ctx, input }) => {
@@ -155,7 +155,7 @@ export const blastRouter = router({
       if (!d)
         throw new TRPCError({ code: "NOT_FOUND", message: "disparo não encontrado" });
 
-      // batch_id = disparo_id: os pedidos carregam o status por grupo.
+      // batch_id = blast_id: the jobs carry the per-group status.
       const jobs = await withAccount(
         ctx.accountId,
         (tx) =>
@@ -183,14 +183,14 @@ export const blastRouter = router({
       };
     }),
 
-  // ── REVERTER (batch_id = disparo_id; Idempotency-Key; idempotente p/ batch) ──
-  // Mesmo contrato de campanhas.reverter. Forçar NÃO se aplica ao disparo rápido.
-  // Hooks vivos (fila.cancelar + transportePorChip) vêm da orquestração via
-  // `runtimeControlesDaConta` (all-in-one): cancela pendentes E revoga enviados.
+  // ── REVERT (batch_id = blast_id; Idempotency-Key; idempotent per batch) ──────
+  // Same contract as campaigns.revert. Force does NOT apply to the quick blast.
+  // Live hooks (queue.cancel + transportByChip) come from the orchestration via
+  // `runtimeControlesDaConta` (all-in-one): cancels pending AND revokes sent.
   revert: externalEffectProcedure
     .input(z.object({ blastId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      // batch_id = disparo_id.
+      // batch_id = blast_id.
       const r = await revertDomain(revertDeps(ctx), ctx.accountId, input.blastId);
       return r;
     }),

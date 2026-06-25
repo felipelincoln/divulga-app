@@ -1,13 +1,13 @@
-// DESPACHO — o passo ATÔMICO e idempotente do envio. DESIGN §2 / §4.
+// DISPATCH — the ATOMIC, idempotent send step. DESIGN §2 / §4.
 //
-// Fecha o bug-door #1 (double-send/double-count): o DÉBITO de saldo e o REGISTRO
-// de despacho commitam na MESMA transação que segura o pedido FOR UPDATE e o marca
-// `em_lease` — via o seam `aoReservar` da fila. Failover só move pedidos
-// NÃO-despachados; um pedido despachado fica PRESO ao seu número (só ele retenta).
+// Closes bug-door #1 (double-send/double-count): the balance DEBIT and the dispatch
+// RECORD commit in the SAME transaction that holds the job FOR UPDATE and marks it
+// `on_lease` — via the queue's `aoReservar` seam. Failover only moves NON-dispatched
+// jobs; a dispatched job is PINNED to its number (only it retries).
 //
-// Fecha o bug-door #2 (duplicata no grupo): messageId = f(id_pedido) determinístico
-// (a retentativa do mesmo número reusa o mesmo messageId → WhatsApp deduplica) e
-// `send_chamado` é marcado ANTES de tocar o transporte (barreira pré/pós-envio).
+// Closes bug-door #2 (duplicate in the group): messageId = f(job_id) deterministic
+// (the same number's retry reuses the same messageId → WhatsApp dedupes) and
+// `send_called` is marked BEFORE touching the transport (pre/post-send barrier).
 
 import type { Prisma, PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -15,7 +15,7 @@ import type { ChipId, JobId, Reservation } from "@divulga/queue";
 
 import { deriveMessageId } from "./message-id.js";
 
-/** Registro de despacho já gravado (lido por id_pedido). */
+/** Dispatch record already written (read by job_id). */
 export interface DispatchRow {
   jobId: string;
   chipId: string;
@@ -29,8 +29,8 @@ export interface DispatchStoreDeps {
 }
 
 /**
- * Loja do estado de despacho do domínio chips. Compõe o passo atômico (dentro da
- * TX da reserva) e os passos curtos pós-reserva (send_chamado / ack / estorno).
+ * Store for the chips domain's dispatch state. Composes the atomic step (inside the
+ * reservation TX) and the short post-reservation steps (send_called / ack / revert).
  */
 export class DispatchStore {
   private readonly db: PrismaClient;
@@ -40,12 +40,12 @@ export class DispatchStore {
   }
 
   /**
-   * Passo ATÔMICO de despacho — roda DENTRO da TX da reserva (callback aoReservar).
-   * Ordem: (a) débito condicional do saldo (UPDATE consumido<limite), (b) INSERT
-   * despacho idempotente por id_pedido (ON CONFLICT DO NOTHING).
+   * ATOMIC dispatch step — runs INSIDE the reservation TX (aoReservar callback).
+   * Order: (a) conditional balance debit (UPDATE consumed<limit), (b) idempotent
+   * dispatch INSERT keyed by job_id (ON CONFLICT DO NOTHING).
    *
-   * Devolve `{abortar:true}` SE o saldo zerou na corrida (0 linhas no débito) →
-   * a fila faz rollback limpo e a raia segue intacta (chip lotado).
+   * Returns `{abort:true}` IF the balance hit zero in the race (0 rows on the debit)
+   * → the queue does a clean rollback and the lane stays intact (chip full).
    */
   async dispatchInTx(
     tx: Prisma.TransactionClient,
@@ -56,16 +56,16 @@ export class DispatchStore {
   ): Promise<{ abort?: boolean }> {
     const messageId = deriveMessageId(reservation.job_id);
 
-    // (a) DÉBITO atômico e condicional: só debita se ainda há saldo. NUNCA estoura.
+    // (a) Atomic conditional DEBIT: only debits if there's still balance. NEVER overflows.
     const deb = await tx.$executeRaw`
       UPDATE daily_balance
       SET consumed = consumed + 1, updated_at = ${now}
       WHERE chip_id = ${chipId} AND day = ${day}::date
         AND consumed < effective_limit
     `;
-    if (deb === 0) return { abort: true }; // lotou na corrida → rollback limpo
+    if (deb === 0) return { abort: true }; // filled up in the race → clean rollback
 
-    // (b) REGISTRO de despacho — idempotente pelo id_pedido. send_chamado/ack=false.
+    // (b) Dispatch RECORD — idempotent by job_id. send_called/ack=false.
     await tx.$executeRaw`
       INSERT INTO dispatch
         (job_id, account_id, chip_id, message_id, batch_id,
@@ -78,7 +78,7 @@ export class DispatchStore {
     return {};
   }
 
-  /** Lê o registro de despacho de um pedido (null se ainda não-despachado). */
+  /** Reads the dispatch record of a job (null if not yet dispatched). */
   async readDispatch(
     accountId: string,
     jobId: JobId,
@@ -103,8 +103,8 @@ export class DispatchStore {
   }
 
   /**
-   * BARREIRA pré/pós-envio: marca send_chamado=true em commit curto e isolado.
-   * Só DEPOIS deste commit o transporte é tocado. Queda após isto ⇒ despacho_incerto.
+   * Pre/post-send BARRIER: marks send_called=true in a short, isolated commit.
+   * Only AFTER this commit is the transport touched. A crash after this ⇒ dispatch_uncertain.
    */
   async markSendCalled(accountId: string, jobId: JobId, now: Date): Promise<void> {
     await withAccount(
@@ -118,9 +118,9 @@ export class DispatchStore {
   }
 
   /**
-   * Reverte send_chamado=false — usado no caso NotConnected SÍNCRONO (o wire
-   * comprovadamente não foi tocado). Preserva o invariante "send_chamado ⇒ wire
-   * possivelmente tocado": se o número morrer agora, o reaper reabre failover.
+   * Reverts send_called=false — used in the SYNCHRONOUS NotConnected case (the wire
+   * provably wasn't touched). Preserves the invariant "send_called ⇒ wire possibly
+   * touched": if the number dies now, the reaper reopens failover.
    */
   async revertSendCalled(accountId: string, jobId: JobId, now: Date): Promise<void> {
     await withAccount(
@@ -133,7 +133,7 @@ export class DispatchStore {
     );
   }
 
-  /** Marca ack_recebido=true após o SendAck (antes de fechar o pedido na fila). */
+  /** Marks ack_received=true after the SendAck (before closing the job in the queue). */
   async markAckReceived(accountId: string, jobId: JobId, now: Date): Promise<void> {
     await withAccount(
       accountId,

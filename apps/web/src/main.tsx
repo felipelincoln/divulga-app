@@ -52,7 +52,7 @@ const queryClient = new QueryClient({
     onError: (error) => {
       if (error instanceof AxiosError) {
         if (error.response?.status === 401) {
-          // Sem autenticação: o app abre direto no shell. Apenas avisa.
+          // No auth: the app opens straight into the shell. Just warn.
           toast.error('Session expired!')
         }
         if (error.response?.status === 500) {

@@ -1,19 +1,22 @@
-// PRODUCERS §1 — PIPELINE de 1 link (compartilhado: ingestão ↔ colagem).
+// PRODUCERS §1 — single-link PIPELINE (shared: ingestion ↔ paste).
 //
-// Núcleo reutilizado por ambas as fontes (CampanhaFonte.grupo_entrada e
-// .colagem). Ordem das operações:
+// Core reused by both sources (CampaignSource.entry_group and .paste). Order of
+// operations:
 //
-//   A. RESOLVER (rede; cache-first, fora de TX) — 3 desfechos da Shopee.
-//   B. DEDUP por PRODUTO CANÔNICO — emerge das reservas por (produto×grupo×ciclo).
-//   C. SELECIONAR grupos-alvo elegíveis (já filtrados no snapshot).
-//   D. Por grupo, numa ÚNICA TX withConta: RESERVA → MONTA → PEDIDO+OUTBOX.
+//   A. RESOLVE (network; cache-first, outside TX) — Shopee's 3 outcomes.
+//   B. DEDUP by CANONICAL PRODUCT — emerges from the reservations per
+//      (product×group×cycle).
+//   C. SELECT eligible target groups (already filtered in the snapshot).
+//   D. Per group, in a SINGLE withAccount TX: RESERVE → ASSEMBLE → JOB+OUTBOX.
 //
-// Invariantes:
-//  - reserva + gravação do pedido na MESMA TX ⇒ nunca reserva-fantasma nem
-//    pedido-sem-reserva; se a montagem lança, o rollback inclui a reserva.
-//  - id_pedido determinístico ⇒ replay/double-click são no-op (a fila faz upsert
-//    idempotente + tombstone-check; aqui a outbox usa skipDuplicates).
-//  - o pedido NÃO vai à fila aqui — só à outbox; o RELAY (§4) o deposita.
+// Invariants:
+//  - reservation + job write in the SAME TX ⇒ never a phantom reservation nor a
+//    job-without-reservation; if assembly throws, the rollback includes the
+//    reservation.
+//  - deterministic job_id ⇒ replay/double-click are no-ops (the queue does an
+//    idempotent upsert + tombstone-check; here the outbox uses skipDuplicates).
+//  - the job does NOT go to the queue here — only to the outbox; the RELAY (§4)
+//    deposits it.
 
 import { Prisma } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -27,12 +30,12 @@ import {
   registerSubidCampaignMap,
   ShopeeError,
 } from "@divulga/shopee";
-import type { CanonicalProduct as ShopeeProduto } from "@divulga/shopee";
+import type { CanonicalProduct as ShopeeProduct } from "@divulga/shopee";
 import type { Job } from "@divulga/contracts";
 
 import { NOTIF_NOOP } from "../notifications/port.js";
 import { buildPost } from "../assembly/assemble.js";
-import type { CanonicalProduct as MontagemProduto } from "../assembly/types.js";
+import type { CanonicalProduct as AssemblyProduct } from "../assembly/types.js";
 import { cooldownCycle, campaignJobId } from "./ids.js";
 import type {
   PipelineDeps,
@@ -40,13 +43,13 @@ import type {
   ProcessLinkResult,
 } from "./types.js";
 
-/** subId Shopee aceita só alfanum, ≤50 — derivamos um namespace seguro do id. */
+/** Shopee subId accepts only alphanumerics, ≤50 — derive a safe namespace from the id. */
 function safeSubId(id: string): string {
   return id.replace(/[^A-Za-z0-9]/g, "").slice(0, 50) || "x";
 }
 
-/** Traduz o produto canônico da Shopee p/ o produto da montagem (pura). */
-function toAssembly(prod: ShopeeProduto): MontagemProduto {
+/** Translates Shopee's canonical product into the assembly product (pure). */
+function toAssembly(prod: ShopeeProduct): AssemblyProduct {
   return {
     shopId: prod.shopId,
     itemId: prod.itemId,
@@ -58,20 +61,20 @@ function toAssembly(prod: ShopeeProduto): MontagemProduto {
 }
 
 /**
- * Resolve o link (cache-first) e devolve o produto canônico + id, ou um desfecho
- * de borda. Roda FORA de qualquer TX de grupo (faz rede).
+ * Resolves the link (cache-first) and returns the canonical product + id, or an
+ * edge outcome. Runs OUTSIDE any group TX (does network).
  */
 async function resolve(
   deps: PipelineDeps,
   accountId: string,
   rawLink: string,
 ): Promise<
-  | { ok: true; canonicalProductId: string; product: ShopeeProduto }
+  | { ok: true; canonicalProductId: string; product: ShopeeProduct }
   | { ok: false; outcome: "link_invalid" | "transient_error" }
 > {
   const now = (deps.now ?? (() => new Date()))();
 
-  // A.1 — cache HIT recente?
+  // A.1 — recent cache HIT?
   const cache = await readResolution(accountId, rawLink, deps.db);
   if (cache) {
     if (cache.outcome === "invalid_definitive") {
@@ -80,19 +83,20 @@ async function resolve(
     if (cache.outcome === "transient_failure") {
       return { ok: false, outcome: "transient_error" };
     }
-    // resolvido: precisamos do produto p/ montar. Mesmo com HIT, re-resolvemos
-    // p/ o snapshot do produto (barato no fake; no real o produto_canonico já
-    // tem o dado). Aqui resolvemos via central — o cache cobre a decisão.
+    // resolved: we need the product to assemble. Even on a HIT we re-resolve for
+    // the product snapshot (cheap in the fake; in real the canonical product
+    // already holds the data). Here we resolve via central — the cache covers
+    // the decision.
   }
 
-  // A.2 — miss/resolvido: resolve via chave central (3 desfechos).
-  const desf = await deps.shopee.central.resolve(rawLink, accountId);
+  // A.2 — miss/resolved: resolve via the central key (3 outcomes).
+  const outcome = await deps.shopee.central.resolve(rawLink, accountId);
 
-  if (desf.type === "invalid_definitive") {
+  if (outcome.type === "invalid_definitive") {
     await saveResolution(accountId, rawLink, { outcome: "invalid_definitive" }, deps.db);
     return { ok: false, outcome: "link_invalid" };
   }
-  if (desf.type === "transient_failure") {
+  if (outcome.type === "transient_failure") {
     await saveResolution(
       accountId,
       rawLink,
@@ -106,23 +110,24 @@ async function resolve(
     return { ok: false, outcome: "transient_error" };
   }
 
-  // resolvido → get-or-create do produto canônico (cross-conta, sem RLS).
-  const { id: canonicalProductId } = await getOrCreateCanonicalProduct(desf.product, deps.db);
+  // resolved → get-or-create the canonical product (cross-account, no RLS).
+  const { id: canonicalProductId } = await getOrCreateCanonicalProduct(outcome.product, deps.db);
   await saveResolution(
     accountId,
     rawLink,
     { outcome: "resolved", canonicalProductId },
     deps.db,
   );
-  return { ok: true, canonicalProductId, product: desf.product };
+  return { ok: true, canonicalProductId, product: outcome.product };
 }
 
 /**
- * CLICK-TRACKING: embrulha o link REAL (genérico/afiliado) no redirect_wrapper
- * e devolve a URL curta `/r/:batch/:grupo/:token` — é ela que vai no post (o
- * redirector 302 pro real e conta o clique). Get-or-create idempotente por
- * (campanha×grupo). Sem `deps.wrapper` (default), devolve o link cru inalterado
- * (degradação graciosa). batch_id = campanha_id (metricas.md §atribuição).
+ * CLICK-TRACKING: wraps the REAL link (generic/affiliate) in the redirect_wrapper
+ * and returns the short URL `/r/:batch/:grupo/:token` — that's what goes in the
+ * post (the redirector 302s to the real link and counts the click). Idempotent
+ * get-or-create per (campaign×group). Without `deps.wrapper` (default), returns
+ * the raw link unchanged (graceful degradation). batch_id = campaign_id
+ * (metricas.md §atribuição).
  */
 async function wrapForTracking(
   deps: PipelineDeps,
@@ -136,24 +141,24 @@ async function wrapForTracking(
     accountId: e.accountId,
     batchId: e.campaign.campaignId,
     groupId,
-    // chave POR PRODUTO: cada produto da campanha tem seu wrapper (destino/slug).
+    // PER-PRODUCT key: each product in the campaign has its own wrapper (destination/slug).
     canonicalProductId,
     destination: realLink,
   });
 }
 
 /**
- * Gera o link do post para um grupo: afiliado (se a campanha converte E há
- * chaves da conta) ou genérico reconstruído do par canônico (NUNCA o originUrl
- * colado). O link real é então EMBRULHADO no redirect_wrapper p/ click-tracking
- * (a URL `/r/` é o que vai no post). Faz rede no MISS — roda ANTES da TX do
- * grupo (o cache + o get-or-create do wrapper cobrem o replay).
+ * Generates the post link for a group: affiliate (if the campaign converts AND
+ * there are account keys) or generic rebuilt from the canonical pair (NEVER the
+ * pasted originUrl). The real link is then WRAPPED in the redirect_wrapper for
+ * click-tracking (the `/r/` URL is what goes in the post). Does network on a MISS
+ * — runs BEFORE the group TX (the cache + the wrapper get-or-create cover replay).
  */
 async function groupLink(
   deps: PipelineDeps,
   e: ProcessLinkInput,
   canonicalProductId: string,
-  product: ShopeeProduto,
+  product: ShopeeProduct,
   groupId: string,
 ): Promise<string> {
   const generic = rebuildProductLink({ shopId: product.shopId, itemId: product.itemId });
@@ -161,17 +166,18 @@ async function groupLink(
     return wrapForTracking(deps, e, canonicalProductId, groupId, generic);
   }
   try {
-    // subId2 = a MESMA derivação que vai no link (subIdSeguro do grupoId). O
-    // relatório Shopee devolve este subId2 no utmContent; a reconciliação faz
-    // lerSubidMapa(contaId, subId2) p/ recuperar o grupo. Sem registrar o mapa,
-    // TODA comissão de campanha própria cai em "não atribuído". Registramos
-    // ANTES de gerar o link (append-only/idempotente; ON CONFLICT DO NOTHING).
+    // subId2 = the SAME derivation that goes in the link (safeSubId of groupId).
+    // The Shopee report returns this subId2 in utmContent; reconciliation calls
+    // readSubidMap(accountId, subId2) to recover the group. Without registering
+    // the map, ALL own-campaign commission falls into "unattributed". We register
+    // BEFORE generating the link (append-only/idempotent; ON CONFLICT DO NOTHING).
     const subId2Group = safeSubId(groupId);
     const subId1Campaign = safeSubId(e.campaign.campaignId);
     await registerSubidMap(e.accountId, subId2Group, groupId, deps.db);
-    // subId1 = subIdSeguro(campanha_id) é namespaced/lossy → grava o mapa inverso
-    // subId1→campanha_id (append-only) p/ a reconciliação resolver a campanha do
-    // relatório Shopee. Sem isto a comissão atribuiria pelo subId cru. (C9)
+    // subId1 = safeSubId(campaign_id) is namespaced/lossy → write the inverse map
+    // subId1→campaign_id (append-only) so reconciliation can resolve the campaign
+    // from the Shopee report. Without this, commission would attribute by the raw
+    // subId. (C9)
     await registerSubidCampaignMap(e.accountId, subId1Campaign, e.campaign.campaignId, deps.db);
     const { shortLink } = await getOrCreateAffiliateLink(
       {
@@ -189,9 +195,10 @@ async function groupLink(
     );
     return wrapForTracking(deps, e, canonicalProductId, groupId, shortLink);
   } catch (err) {
-    // CHAVES DA CONTA falharam EM OPERAÇÃO (era ativa) → avisa o usuário e pausa a
-    // campanha (nunca cai pra genérico em silêncio). Efeito colateral aditivo: a
-    // notificação é best-effort e o throw original PROPAGA inalterado (rollback).
+    // ACCOUNT KEYS failed IN OPERATION (they were active) → warn the user and
+    // pause the campaign (never silently fall back to generic). Additive side
+    // effect: the notification is best-effort and the original throw PROPAGATES
+    // unchanged (rollback).
     if (err instanceof ShopeeError && err.kind === "invalid_keys") {
       await (deps.notif ?? NOTIF_NOOP).emit({
         type: "shopee_keys_failed",
@@ -202,7 +209,7 @@ async function groupLink(
   }
 }
 
-/** Um post já montado p/ um grupo (sem reserva/pedido gravados). */
+/** A post already assembled for a group (no reservation/job written yet). */
 export interface PreparedPost {
   groupId: string;
   post: Job["post"];
@@ -221,14 +228,16 @@ export type PrepareResult =
     };
 
 /**
- * PREPARA (sem gravar) os posts de um link p/ um subconjunto de grupos — reusa o
- * MESMO resolve + geração de link (afiliado/genérico + wrapper de tracking) +
- * montagem do `processarLink`, mas NÃO toca reserva/pedido/outbox. É o pré-passo
- * que CONTROLES §1 (Forçar) precisa: resolver o link→produto e montar o `post`
- * antes de delegar ao domínio `forcar` (que cuida da reserva forçada + auditoria).
+ * PREPARES (without writing) a link's posts for a subset of groups — reuses the
+ * SAME resolve + link generation (affiliate/generic + tracking wrapper) +
+ * assembly as `processLink`, but does NOT touch reservation/job/outbox. It's the
+ * pre-step that CONTROLS §1 (Force) needs: resolve link→product and assemble the
+ * `post` before delegating to the domain `force` (which handles the forced
+ * reservation + audit).
  *
- * `gruposIds`, quando dado, restringe aos grupos pedidos QUE TAMBÉM são alvo
- * elegíveis da campanha (interseção com o snapshot); ausente = todos os alvos.
+ * `groupIds`, when given, restricts to the requested groups THAT ARE ALSO
+ * eligible campaign targets (intersection with the snapshot); absent = all
+ * targets.
  */
 export async function prepareCampaignPosts(
   deps: PipelineDeps,
@@ -269,9 +278,9 @@ export async function prepareCampaignPosts(
 }
 
 /**
- * §1 — processa 1 link: resolve, dedup por produto canônico (via reservas),
- * fan-out por grupo (reserva→monta→pedido+outbox). Idêntico p/ ingestão e
- * colagem.
+ * §1 — processes 1 link: resolve, dedup by canonical product (via reservations),
+ * fan-out per group (reserve→assemble→job+outbox). Identical for ingestion and
+ * paste.
  */
 export async function processLink(
   deps: PipelineDeps,
@@ -286,13 +295,13 @@ export async function processLink(
     alreadyProcessed: false,
   };
 
-  // Etapa A — resolver.
+  // Step A — resolve.
   const res = await resolve(deps, e.accountId, e.rawLink);
   if (!res.ok) {
-    // NOTIFICAÇÃO (efeito colateral aditivo): falha transitória da Shopee = o link
-    // não resolveu agora → "resolução indisponível" (entidade=campanha; reenfileire
-    // manual). Coalesce na janela do catálogo. `link_invalido` é desfecho normal de
-    // borda (link ruim do usuário) e NÃO notifica.
+    // NOTIFICATION (additive side effect): a Shopee transient failure = the link
+    // didn't resolve now → "resolution unavailable" (entity=campaign; re-enqueue
+    // manually). Coalesces within the catalog window. `link_invalid` is a normal
+    // edge outcome (bad user link) and does NOT notify.
     if (res.outcome === "transient_error") {
       await (deps.notif ?? NOTIF_NOOP).emit({
         type: "resolution_unavailable",
@@ -303,17 +312,18 @@ export async function processLink(
   }
   const { canonicalProductId, product } = res;
 
-  // Etapa C — grupos-alvo (já filtrados no snapshot).
+  // Step C — target groups (already filtered in the snapshot).
   const groups = e.campaign.groups;
   if (groups.length === 0) {
-    // resolvido mas sem cobertura → reação ❌ "sem cobertura".
-    // NOTIF: `grupo_descoberto` NÃO é fiado aqui. O gate do catálogo exige um
-    // PEDIDO já `aguardando_cobertura` no grupo, que só nasce quando a campanha
-    // tem grupo-alvo mas a fila não acha chip curado — transição que vive no
-    // substrato @divulga/queue (aguardando_cobertura), não no pipeline (que aqui
-    // nem chega a gravar pedido por não ter grupo). Fiar na borda da fila que
-    // marca `aguardando_cobertura`, chamando emitir({tipo:'grupo_descoberto',
-    // entidadeRef: grupoId}) — o próprio emitir() reconfere o gate. Deferido.
+    // resolved but no coverage → ❌ "no coverage" reaction.
+    // NOTIF: `group_uncovered` is NOT wired here. The catalog gate requires a JOB
+    // already `awaiting_coverage` in the group, which only arises when the
+    // campaign has a target group but the queue finds no curated chip — a
+    // transition that lives in the @divulga/queue substrate (awaiting_coverage),
+    // not in the pipeline (which here never even writes a job since there's no
+    // group). Wire it on the queue edge that marks `awaiting_coverage`, calling
+    // emit({type:'group_uncovered', entityRef: groupId}) — emit() itself
+    // re-checks the gate. Deferred.
     return { ...empty, outcome: "resolved", canonicalProductId, expectedGroups: 0 };
   }
 
@@ -322,7 +332,7 @@ export async function processLink(
   let firedGroups = 0;
   let groupsInCooldown = 0;
 
-  // Etapa D — por grupo: reserva → monta → pedido+outbox (uma TX por grupo).
+  // Step D — per group: reserve → assemble → job+outbox (one TX per group).
   for (const groupId of groups) {
     const jobId = campaignJobId({
       accountId: e.accountId,
@@ -331,18 +341,19 @@ export async function processLink(
       cycle,
     });
 
-    // Link gerado FORA da TX (faz rede; idempotente por cache).
+    // Link generated OUTSIDE the TX (does network; idempotent via cache).
     const link = await groupLink(deps, e, canonicalProductId, product, groupId);
 
     const fired = await withAccount(
       e.accountId,
       async (tx) => {
-        // (1) RESERVA ATÔMICA — INSERT ... ON CONFLICT DO UPDATE quando `liberada`.
-        // Reserva `tentativa`/`definitiva` no ciclo → DO NOTHING (dedup natural: o
-        // produto já está em voo ou já entregou neste ciclo). Reserva `liberada`
-        // (terminal não-entregue do ciclo anterior) é VAGA LIVRE → re-arma p/ a
-        // re-tentativa no mesmo ciclo (sem isto `liberada` seria beco sem saída).
-        // O WHERE no DO UPDATE devolve 1 só quando de fato re-armou.
+        // (1) ATOMIC RESERVATION — INSERT ... ON CONFLICT DO UPDATE when `released`.
+        // An `attempt`/`definitive` reservation in the cycle → DO NOTHING (natural
+        // dedup: the product is already in flight or already delivered this cycle).
+        // A `released` reservation (non-delivered terminal of the previous cycle)
+        // is a FREE SLOT → re-arm for the retry in the same cycle (without this,
+        // `released` would be a dead end). The WHERE in DO UPDATE returns 1 only
+        // when it actually re-armed.
         const reserved = await tx.$executeRaw`
           INSERT INTO reservation_cooldown
             (account_id, canonical_product_id, group_id, cooldown_cycle, forced_seq,
@@ -358,10 +369,10 @@ export async function processLink(
           WHERE reservation_cooldown.state = 'released'::"CooldownReservationState"
         `;
         if (reserved === 0) {
-          return false; // já reservado (tentativa/definitiva) neste ciclo → PULA.
+          return false; // already reserved (attempt/definitive) this cycle → SKIP.
         }
 
-        // (2) MONTA — função pura (zero I/O). Lança → rollback (reserva incluída).
+        // (2) ASSEMBLE — pure function (zero I/O). Throws → rollback (reservation included).
         const { post, templateVersion } = buildPost({
           jobId,
           product: toAssembly(product),
@@ -373,14 +384,14 @@ export async function processLink(
           mode: e.campaign.previewMode === "media" ? "media" : "card",
         });
 
-        // (3) PEDIDO + OUTBOX na MESMA TX.
+        // (3) JOB + OUTBOX in the SAME TX.
         const envelope: Job = {
           job_id: jobId,
           account_id: e.accountId as Job["account_id"],
           group_id: groupId as Job["group_id"],
           source: { type: "campaign", campaign_id: e.campaign.campaignId as never },
           batch_id: e.campaign.campaignId as Job["batch_id"],
-          rate_key: groupId as string as Job["rate_key"], // campanha: rate_key = grupo
+          rate_key: groupId as string as Job["rate_key"], // campaign: rate_key = group
           post,
           template_version: templateVersion,
           ...(e.campaign.policy
@@ -430,16 +441,16 @@ export async function processLink(
 }
 
 /**
- * Linha do pedido (createMany) a partir do envelope.
+ * Job row (createMany) from the envelope.
  *
- * GATING INICIAL: o `pedido` é gravado AQUI (FK da outbox exige que ele exista
- * antes), então o relay `depositar` o vê como `duplicado` e NÃO re-aplica gating.
- * Por isso o sub_estado inicial é semeado aqui, espelhando `gatingInicial` da
- * fila:
- *  - SEM politica_disparo (disparo rápido) → nasce `elegivel` (passagem-livre).
- *  - COM politica → nasce `aguardando_janela` com disponivel_em = agora; o
- *    `tickGating` da fila promove a `elegivel` respeitando janela/dias/intervalo
- *    por rate_key (a posse do gating fino fica na fila).
+ * INITIAL GATING: the `job` is written HERE (the outbox FK requires it to exist
+ * first), so the relay `deposit` sees it as a `duplicate` and does NOT re-apply
+ * gating. That's why the initial sub_state is seeded here, mirroring the queue's
+ * `initialGating`:
+ *  - WITHOUT blast_policy (quick blast) → born `eligible` (free pass).
+ *  - WITH policy → born `awaiting_window` with available_at = now; the queue's
+ *    `tickGating` promotes it to `eligible`, respecting window/days/interval per
+ *    rate_key (ownership of fine-grained gating stays in the queue).
  */
 export function jobRow(envelope: Job, now: Date): Prisma.JobCreateManyInput {
   const freePass = !envelope.blast_policy;

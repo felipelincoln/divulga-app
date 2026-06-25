@@ -1,15 +1,15 @@
-// @divulga/api — SERVER (Fastify + plugin tRPC + rotas SSE).
+// @divulga/api — SERVER (Fastify + tRPC plugin + SSE routes).
 //
-// `createServer()` monta o app COMPLETO mas NÃO sobe a porta — é importável por
-// testes (smoke) e pelo runner. `index.ts` chama `.listen()` só quando executado
-// direto.
+// `createServer()` assembles the COMPLETE app but does NOT bind the port — it's
+// importable by tests (smoke) and the runner. `index.ts` calls `.listen()` only
+// when executed directly.
 //
-// Montagem:
-//  - fastifyTRPCPlugin sob /trpc, com createContext por-request (injeta
-//    {req,res} → ctx.contaId/idempotencyKey/deps).
-//  - registrarSse: as 4 rotas SSE (notificações JÁ FUNCIONAL via hub; chips/
-//    disparos WIRE-RUNTIME via sseBus).
-//  - errorHandler: mapeia erros não-tRPC p/ o envelope { error:{code,message} }.
+// Assembly:
+//  - fastifyTRPCPlugin under /trpc, with a per-request createContext (injects
+//    {req,res} → ctx.accountId/idempotencyKey/deps).
+//  - registerSse: the 4 SSE routes (notifications ALREADY FUNCTIONAL via hub;
+//    chips/blasts WIRE-RUNTIME via sseBus).
+//  - errorHandler: maps non-tRPC errors to the envelope { error:{code,message} }.
 
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
@@ -26,11 +26,12 @@ import {
 } from "./context.js";
 import { registerSse, type SseBus } from "./sse.js";
 
-// BigInt → string na serialização JSON. O adapter Fastify-tRPC usa JSON.stringify
-// nativo (sem superjson transformer) e BigInt LANÇA "Do not know how to serialize
-// a BigInt". Sem isto, qualquer row com coluna BigInt (Cupom.shopIdRestricao,
-// ProdutoCanonico.shopId/itemId) retornada CRUA derruba o endpoint inteiro com
-// 500. O front já aceita esses campos como string. Registro idempotente e global.
+// BigInt → string in JSON serialization. The Fastify-tRPC adapter uses native
+// JSON.stringify (no superjson transformer) and BigInt THROWS "Do not know how to
+// serialize a BigInt". Without this, any row with a BigInt column
+// (Coupon.shopIdRestriction, CanonicalProduct.shopId/itemId) returned RAW takes
+// down the whole endpoint with a 500. The front already accepts these fields as
+// strings. Idempotent, global registration.
 if (!("toJSON" in BigInt.prototype)) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (BigInt.prototype as any).toJSON = function (this: bigint): string {
@@ -39,19 +40,19 @@ if (!("toJSON" in BigInt.prototype)) {
 }
 
 export interface CreateServerOpts {
-  /** Override das deps de domínio (smoke test injeta fakes). */
+  /** Override for the domain deps (the smoke test injects fakes). */
   deps?: Partial<DomainDeps>;
-  /** Barramento SSE (default: o do processo). */
+  /** SSE bus (default: the process's own). */
   bus?: SseBus;
-  /** Logger do Fastify (default: off em teste). */
+  /** Fastify logger (default: off in test). */
   logger?: boolean;
-  /** conta_id padrão (default: CONTA_PADRAO). */
+  /** default account_id (default: DEFAULT_ACCOUNT). */
   accountId?: string;
 }
 
 /**
- * Monta o Fastify com tRPC + SSE, SEM subir a porta. Devolve a instância pronta
- * p/ `.listen()` (index.ts) ou `.inject()` / caller (testes).
+ * Assembles Fastify with tRPC + SSE, WITHOUT binding the port. Returns the
+ * instance ready for `.listen()` (index.ts) or `.inject()` / caller (tests).
  */
 export async function createServer(opts: CreateServerOpts = {}): Promise<FastifyInstance> {
   const deps = createDomainDeps(opts.deps);
@@ -59,11 +60,11 @@ export async function createServer(opts: CreateServerOpts = {}): Promise<Fastify
 
   const app = Fastify({
     logger: opts.logger ?? false,
-    // body de mutations tRPC pode crescer (colagem de muitos links).
+    // tRPC mutation bodies can grow (pasting many links).
     bodyLimit: 5 * 1024 * 1024,
   });
 
-  // Plugin tRPC sob /trpc. O adapter cria o ctx por-request com {req,res}.
+  // tRPC plugin under /trpc. The adapter builds the per-request ctx with {req,res}.
   await app.register(fastifyTRPCPlugin, {
     prefix: "/trpc",
     trpcOptions: {
@@ -71,21 +72,21 @@ export async function createServer(opts: CreateServerOpts = {}): Promise<Fastify
       createContext: ({ req, res }: CreateFastifyContextOptions) =>
         createContext({ req, res }),
       onError({ path, error }: { path?: string; error: Error }) {
-        // log mínimo; o errorFormatter já estrutura o payload p/ o cliente.
+        // minimal log; the errorFormatter already structures the payload for the client.
         app.log.error({ path, err: error }, "trpc error");
       },
     },
   });
 
-  // Rotas SSE (realtime).
+  // SSE routes (realtime).
   registerSse(app, { bus: opts.bus });
 
-  // Healthcheck simples (liveness do processo).
+  // Simple healthcheck (process liveness).
   app.get("/health", () => ({ ok: true }));
 
   return app;
 }
 
-/** Exposto p/ os testes montarem um caller sem HTTP. */
+/** Exposed so tests can build a caller without HTTP. */
 export { appRouter };
 export type { AppRouter } from "./app.js";

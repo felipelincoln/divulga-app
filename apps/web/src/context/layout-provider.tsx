@@ -3,9 +3,9 @@ import { createContext, useContext } from 'react'
 export type Collapsible = 'offcanvas' | 'icon' | 'none'
 type Variant = 'inset' | 'sidebar' | 'floating'
 
-// Valores FIXOS (a troca foi removida da UI):
+// FIXED values (the toggle was removed from the UI):
 // - Sidebar = inset
-// - Layout  = Default (sidebar expandida; collapsible padrão 'icon')
+// - Layout  = Default (expanded sidebar; default collapsible 'icon')
 const FIXED_VARIANT: Variant = 'inset'
 const FIXED_COLLAPSIBLE: Collapsible = 'icon'
 

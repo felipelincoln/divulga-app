@@ -1,4 +1,4 @@
-// MONTAGEM §4–§5 — orquestrador montarPost (Post, prévia, degradado, determinismo).
+// ASSEMBLY §4–§5 — buildPost orchestrator (Post, preview, degraded, determinism).
 
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +11,7 @@ import {
   type CanonicalProduct,
 } from "./types.js";
 
-const PRODUTO: CanonicalProduct = {
+const PRODUCT: CanonicalProduct = {
   shopId: 100n,
   itemId: 200n,
   name: "Fone Bluetooth",
@@ -20,15 +20,15 @@ const PRODUTO: CanonicalProduct = {
   degraded: false,
 };
 
-const TPL_DE_POR =
+const TPL_FROM_TO =
   "$saudacao\n*$nome_produto*\n{{cupom}}De: ~$preco~\nPor: *$preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}Por: *$preco*{{/cupom}}\n$link_produto";
 
-function entrada(over: Partial<AssemblyInput> = {}): AssemblyInput {
+function makeInput(over: Partial<AssemblyInput> = {}): AssemblyInput {
   return {
     jobId: "ped-1",
-    product: PRODUTO,
+    product: PRODUCT,
     link: "https://x.short/abc",
-    template: { body: TPL_DE_POR, version: 3 },
+    template: { body: TPL_FROM_TO, version: 3 },
     variables: [{ slug: "saudacao", values: ["Oi!"] }],
     coupon: null,
     preview: PREVIEW_DEFAULT,
@@ -40,7 +40,7 @@ function entrada(over: Partial<AssemblyInput> = {}): AssemblyInput {
 describe("De/Por com cupom e tachado", () => {
   it("COM cupom: De ~R$99~ / Por *R$66* 🎟️ CODE", () => {
     const { post, templateVersion } = buildPost(
-      entrada({
+      makeInput({
         coupon: {
           type: "fixed_reais",
           value: 33,
@@ -63,7 +63,7 @@ describe("De/Por com cupom e tachado", () => {
   });
 
   it("SEM cupom: bloco cupom some, mostra só Por: *R$99*", () => {
-    const { post } = buildPost(entrada({ coupon: null }));
+    const { post } = buildPost(makeInput({ coupon: null }));
     expect(post.text).toContain("Por: *R$ 99,00*");
     expect(post.text).not.toContain("De:");
     expect(post.text).not.toContain("🎟️");
@@ -71,7 +71,7 @@ describe("De/Por com cupom e tachado", () => {
 
   it("cupom inaplicável (vencido) degrada gracioso: cai no ramo {{^cupom}}", () => {
     const { post } = buildPost(
-      entrada({
+      makeInput({
         coupon: {
           type: "fixed_reais",
           value: 10,
@@ -93,7 +93,7 @@ describe("De/Por com cupom e tachado", () => {
 
 describe("prévia do card conforme controles", () => {
   it("default (título on/descrição on/original): título=nome, descrição=preço, imagem original", () => {
-    const { post } = buildPost(entrada());
+    const { post } = buildPost(makeInput());
     expect(post.type).toBe("card");
     expect(post.preview?.title).toBe("Fone Bluetooth");
     expect(post.preview?.description).toBe("R$ 99,00");
@@ -102,7 +102,7 @@ describe("prévia do card conforme controles", () => {
 
   it("título off / descrição off: prévia omite ambos", () => {
     const { post } = buildPost(
-      entrada({ preview: { ...PREVIEW_DEFAULT, title: false, description: false } }),
+      makeInput({ preview: { ...PREVIEW_DEFAULT, title: false, description: false } }),
     );
     expect(post.preview?.title).toBeUndefined();
     expect(post.preview?.description).toBeUndefined();
@@ -111,7 +111,7 @@ describe("prévia do card conforme controles", () => {
 
   it("paisagem: imagem vira quadro 1200×630 com cor de fundo", () => {
     const { post } = buildPost(
-      entrada({ preview: { ...PREVIEW_DEFAULT, image: "landscape", backgroundColor: "#000000" } }),
+      makeInput({ preview: { ...PREVIEW_DEFAULT, image: "landscape", backgroundColor: "#000000" } }),
     );
     expect(post.preview?.image).toContain("paisagem-1200x630");
     expect(post.preview?.image).toContain("bg=#000000");
@@ -119,7 +119,7 @@ describe("prévia do card conforme controles", () => {
 
   it("descrição usa o preço COM cupom quando há cupom", () => {
     const { post } = buildPost(
-      entrada({
+      makeInput({
         coupon: {
           type: "fixed_reais",
           value: 33,
@@ -137,14 +137,14 @@ describe("prévia do card conforme controles", () => {
   });
 
   it("sem imagem do produto → sem card (previa ausente)", () => {
-    const { post } = buildPost(entrada({ product: { ...PRODUTO, safeImage: null } }));
+    const { post } = buildPost(makeInput({ product: { ...PRODUCT, safeImage: null } }));
     expect(post.preview).toBeUndefined();
   });
 });
 
 describe("modo mídia", () => {
   it("modo midia: tipo=midia, imagem real como mídia com caption", () => {
-    const { post } = buildPost(entrada({ mode: "media" }));
+    const { post } = buildPost(makeInput({ mode: "media" }));
     expect(post.type).toBe("media");
     expect(post.media?.ref).toBe("img://fone");
     expect(post.media?.type).toBe("imagem");
@@ -154,29 +154,29 @@ describe("modo mídia", () => {
 
 describe("ramo degradado — recusa montar", () => {
   it("link vazio → ProdutoInvalidoError (não renderiza link vazio)", () => {
-    expect(() => buildPost(entrada({ link: "" }))).toThrow(InvalidProductError);
-    expect(() => buildPost(entrada({ link: "   " }))).toThrow(InvalidProductError);
+    expect(() => buildPost(makeInput({ link: "" }))).toThrow(InvalidProductError);
+    expect(() => buildPost(makeInput({ link: "   " }))).toThrow(InvalidProductError);
   });
 
   it("template mal-formado → TemplateMalFormadoError", () => {
-    expect(() => buildPost(entrada({ template: { body: "{{cupom}}x", version: 1 } }))).toThrow(
+    expect(() => buildPost(makeInput({ template: { body: "{{cupom}}x", version: 1 } }))).toThrow(
       MalformedTemplateError,
     );
   });
 
   it("produto degradado NÃO é recusado — monta (card genérico)", () => {
     const { post } = buildPost(
-      entrada({ product: { ...PRODUTO, degraded: true, name: null, price: null } }),
+      makeInput({ product: { ...PRODUCT, degraded: true, name: null, price: null } }),
     );
     expect(post.text).toContain("https://x.short/abc");
-    // sem preço → bloco {{^cupom}} mostra "Por: *$preco*" com preço vazio
+    // no price → the {{^cupom}} block shows "Por: *$preco*" with an empty price
     expect(post.text).toContain("Por: **");
   });
 });
 
 describe("determinismo por id_pedido", () => {
   it("mesmo id_pedido ⇒ MESMO Post (texto idêntico)", () => {
-    const e = entrada({
+    const e = makeInput({
       variables: [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }],
     });
     const a = buildPost(e);
@@ -186,11 +186,11 @@ describe("determinismo por id_pedido", () => {
 
   it("ids diferentes podem variar a saudação sorteada", () => {
     const vars = [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }];
-    const textos = new Set<string>();
+    const texts = new Set<string>();
     for (let i = 0; i < 50; i++) {
-      const { post } = buildPost(entrada({ jobId: `ped-${i}`, variables: vars }));
-      textos.add(post.text.split("\n")[0]!); // 1ª linha = $saudacao
+      const { post } = buildPost(makeInput({ jobId: `ped-${i}`, variables: vars }));
+      texts.add(post.text.split("\n")[0]!); // 1st line = $saudacao
     }
-    expect(textos.size).toBeGreaterThan(1);
+    expect(texts.size).toBeGreaterThan(1);
   });
 });

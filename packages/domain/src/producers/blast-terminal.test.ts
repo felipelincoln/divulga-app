@@ -1,5 +1,5 @@
-// A4 — agregação do status do disparo rápido. PURO (sem DB): exercita só a regra
-// de decisão `decidirStatusDisparo` (espelho de disparo-rapido.md §Status).
+// A4 — quick-blast status aggregation. PURE (no DB): exercises only the decision
+// rule `decideBlastStatus` (mirror of disparo-rapido.md §Status).
 
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +11,7 @@ describe("decidirStatusDisparo", () => {
   });
 
   it("quórum incompleto (há pendentes) → null: continua `enviando`", () => {
-    // 2 de 3 terminaram, 1 ainda pendente (ex.: grupo descoberto) → NÃO fecha.
+    // 2 of 3 finished, 1 still pending (e.g. discovered group) → does NOT close.
     expect(decideBlastStatus({ total: 3, pending: 1, delivered: 2 })).toBeNull();
   });
 
@@ -20,7 +20,7 @@ describe("decidirStatusDisparo", () => {
   });
 
   it("ninguém recebeu → falhou (❌)", () => {
-    // todos terminais, 0 entregues (todos nao_entregue/cancelado).
+    // all terminal, 0 delivered (all not_delivered/cancelled).
     expect(decideBlastStatus({ total: 3, pending: 0, delivered: 0 })).toBe("failed");
   });
 

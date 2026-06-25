@@ -38,8 +38,8 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// Estados do ConviteLink (EstadoCiclo): ativo | desabilitado | arquivado. A
-// lista nunca traz "arquivado" (filtrado no router), mas mapeamos p/ robustez.
+// InviteLink states (LifecycleState): active | disabled | archived. The list
+// never includes "archived" (filtered in the router), but we map it for robustness.
 const stateInfo: Record<string, { label: string; dot: string }> = {
   active: { label: 'Ativo', dot: 'bg-green-500' },
   disabled: { label: 'Desabilitado', dot: 'bg-muted-foreground' },
@@ -56,7 +56,7 @@ function StateBadge({ state }: { state: string }) {
   )
 }
 
-// Botão "copiar URL" — copia a urlPublica que já vem em cada item da lista.
+// "copy URL" button — copies the publicUrl that already comes in each list item.
 function CopyUrlButton({ url }: { url: string }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -70,7 +70,7 @@ function CopyUrlButton({ url }: { url: string }) {
           setCopied(true)
           setTimeout(() => setCopied(false), 1500)
         } catch {
-          // clipboard indisponível — sem-op silencioso.
+          // clipboard unavailable — silent no-op.
         }
       }}
     >
@@ -84,7 +84,7 @@ function CopyUrlButton({ url }: { url: string }) {
   )
 }
 
-function NovoLinkDialog() {
+function NewLinkDialog() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
@@ -93,8 +93,8 @@ function NovoLinkDialog() {
   const [slug, setSlug] = useState('')
   const [groupIds, setGroupIds] = useState<string[]>([])
 
-  // Multiselect de grupos que o link atende (trpc.groups.list). Lista os
-  // grupos da conta; o label é `subject` (snapshot do discovery).
+  // Multiselect of groups the link serves (trpc.groups.list). Lists the account's
+  // groups; the label is `subject` (discovery snapshot).
   const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
   const groups = groupsQuery.data?.items ?? []
 
@@ -112,9 +112,9 @@ function NovoLinkDialog() {
     })
   )
 
-  const slugValido = /^[a-z0-9][a-z0-9-]*$/.test(slug)
+  const slugValid = /^[a-z0-9][a-z0-9-]*$/.test(slug)
   const canSave =
-    name.trim().length > 0 && slug.length > 0 && slugValido && !create.isPending
+    name.trim().length > 0 && slug.length > 0 && slugValid && !create.isPending
 
   function toggleGroup(id: string, checked: boolean) {
     setGroupIds((prev) =>
@@ -158,7 +158,7 @@ function NovoLinkDialog() {
               onChange={(e) => setSlug(e.target.value.toLowerCase())}
               placeholder='instagram-bio'
             />
-            {slug.length > 0 && !slugValido ? (
+            {slug.length > 0 && !slugValid ? (
               <p className='text-xs text-destructive'>
                 Use minúsculas, dígitos e hífens (sem hífen inicial).
               </p>
@@ -237,7 +237,7 @@ function NovoLinkDialog() {
   )
 }
 
-// Botão enable/disable — alterna o estado do link via invites.enable/disable.
+// enable/disable button — toggles the link state via invites.enable/disable.
 function ToggleStateButton({ id, state }: { id: string; state: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -275,9 +275,9 @@ function ToggleStateButton({ id, state }: { id: string; state: string }) {
 }
 
 export function Invites() {
-  // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
-  // trpc.invites.list → { items, nextCursor }. Cada item traz publicUrl,
-  // groupsCount e clicksTotal (ver router invites.ts).
+  // ── tRPC + TanStack Query (v5) PATTERN ─────────────────────────────────────
+  // trpc.invites.list → { items, nextCursor }. Each item carries publicUrl,
+  // groupsCount and clicksTotal (see router invites.ts).
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
     trpc.invites.list.queryOptions({})
@@ -295,11 +295,11 @@ export function Invites() {
       <Main>
         <div className='mb-4 flex items-center justify-between space-y-2'>
           <h1 className='text-2xl font-bold tracking-tight'>Convites</h1>
-          <NovoLinkDialog />
+          <NewLinkDialog />
         </div>
 
         {isError ? (
-          // ── ERRO ────────────────────────────────────────────────────────────
+          // ── ERROR ───────────────────────────────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
@@ -348,7 +348,7 @@ export function Invites() {
                     </TableRow>
                   ))
                 ) : items.length === 0 ? (
-                  // ── EMPTY (CTA "Novo link") ────────────────────────────────
+                  // ── EMPTY (CTA "New link") ─────────────────────────────────
                   <TableRow>
                     <TableCell colSpan={6} className='py-16'>
                       <div className='flex flex-col items-center justify-center gap-3 text-center'>
@@ -362,12 +362,12 @@ export function Invites() {
                             entradas.
                           </p>
                         </div>
-                        <NovoLinkDialog />
+                        <NewLinkDialog />
                       </div>
                     </TableCell>
                   </TableRow>
                 ) : (
-                  // ── DADOS REAIS ────────────────────────────────────────────
+                  // ── REAL DATA ──────────────────────────────────────────────
                   items.map((c) => (
                     <TableRow key={c.id}>
                       <TableCell>

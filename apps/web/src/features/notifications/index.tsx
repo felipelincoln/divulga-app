@@ -17,8 +17,8 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// Severidade real do backend (NotificationSeverity): info | warning | error.
-// dot = cor do indicador; label = rótulo PT-BR; variant = estilo do Badge.
+// Real backend severity (NotificationSeverity): info | warning | error.
+// dot = indicator color; label = PT-BR label; variant = Badge style.
 const severityInfo: Record<
   string,
   { label: string; dot: string; variant: 'secondary' | 'destructive' }
@@ -42,7 +42,7 @@ function SeverityBadge({ severity }: { severity: string }) {
   )
 }
 
-// "quando" relativo curto em PT-BR a partir de createdAt (ISO/Date do backend).
+// Short relative "when" in PT-BR from createdAt (ISO/Date from the backend).
 function when(createdAt: string | Date): string {
   const d = createdAt instanceof Date ? createdAt : new Date(createdAt)
   const diffMs = Date.now() - d.getTime()
@@ -51,16 +51,16 @@ function when(createdAt: string | Date): string {
   if (min < 60) return `há ${min} min`
   const h = Math.floor(min / 60)
   if (h < 24) return `há ${h} h`
-  const dias = Math.floor(h / 24)
-  if (dias < 7) return `há ${dias} d`
+  const days = Math.floor(h / 24)
+  if (days < 7) return `há ${days} d`
   return d.toLocaleDateString('pt-BR')
 }
 
 export function Notifications() {
-  // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
-  // Lista paginada por cursor (criadoEm desc), filtrável por `lida`. Aqui trazemos
-  // TODAS (sem filtro) e marcamos as não-lidas com destaque. Ações: read (uma) e
-  // readAll (todas) → invalidam list + unreadCount p/ refletir no sino do header.
+  // ── tRPC + TanStack Query (v5) PATTERN ─────────────────────────────────────
+  // Cursor-paginated list (createdAt desc), filterable by `read`. Here we bring
+  // ALL (no filter) and highlight the unread ones. Actions: read (one) and readAll
+  // (all) → invalidate list + unreadCount to reflect in the header bell.
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
@@ -70,7 +70,7 @@ export function Notifications() {
   const items = data?.items ?? []
 
   const invalidate = () => {
-    // Invalida a lista e o contador do sino (header) após mutações.
+    // Invalidate the list and the bell counter (header) after mutations.
     queryClient.invalidateQueries({
       queryKey: trpc.notifications.list.queryKey(),
     })
@@ -110,7 +110,7 @@ export function Notifications() {
         </div>
 
         {isError ? (
-          // ── ERRO ────────────────────────────────────────────────────────────
+          // ── ERROR ───────────────────────────────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
@@ -168,7 +168,7 @@ export function Notifications() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  // ── DADOS REAIS ────────────────────────────────────────────
+                  // ── REAL DATA ──────────────────────────────────────────────
                   items.map((n) => (
                     <TableRow
                       key={n.id}

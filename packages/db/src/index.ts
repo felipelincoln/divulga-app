@@ -1,6 +1,6 @@
-// @divulga/db — entrypoint público.
-// Reexporta o PrismaClient gerado, o singleton `prisma`, o helper de RLS
-// `withConta` e a constante `CONTA_PADRAO`.
+// @divulga/db — public entrypoint.
+// Re-exports the generated PrismaClient, the `prisma` singleton, the RLS helper
+// `withAccount` and the `DEFAULT_ACCOUNT` constant.
 
 export * from "./client.js";
 

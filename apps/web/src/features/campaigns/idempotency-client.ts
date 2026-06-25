@@ -1,10 +1,10 @@
-// Cliente tRPC EFÊMERO com Idempotency-Key fixado no header.
+// EPHEMERAL tRPC client with the Idempotency-Key fixed in the header.
 //
-// As ações de CONTROLE da campanha (forcar / reverter) são efeitoExternoProcedure:
-// o servidor EXIGE o header `Idempotency-Key`. O trpcClient global (src/lib/trpc.ts)
-// não injeta esse header — então, igual ao disparo rápido, criamos um cliente por
-// ação com a chave fixada. A idempotência real (dedup do efeito) é garantida no
-// domínio do servidor: re-disparar a MESMA chave é seguro (no-op).
+// The campaign CONTROL actions (force / revert) are externalEffectProcedure: the
+// server REQUIRES the `Idempotency-Key` header. The global trpcClient
+// (src/lib/trpc.ts) does not inject that header — so, like the quick blast, we
+// create a per-action client with the key fixed. The real idempotency (effect
+// dedup) is guaranteed in the server domain: re-firing the SAME key is safe (no-op).
 import type { AppRouter } from '@divulga/api'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 

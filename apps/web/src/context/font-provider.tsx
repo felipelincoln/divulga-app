@@ -3,8 +3,8 @@ import { fonts } from '@/config/fonts'
 
 type Font = (typeof fonts)[number]
 
-// Fonte FIXA: Inter. A escolha de fonte foi removida da UI; o provider apenas
-// aplica a classe `font-inter` ao <html> (e expõe um valor estático).
+// FIXED font: Inter. Font selection was removed from the UI; the provider just
+// applies the `font-inter` class to <html> (and exposes a static value).
 const FIXED_FONT: Font = 'inter'
 
 type FontContextType = {

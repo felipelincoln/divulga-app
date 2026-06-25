@@ -1,4 +1,4 @@
-// MONTAGEM §3 — sorteio determinístico de variáveis por id_pedido.
+// ASSEMBLY §3 — deterministic draw of variables by id_pedido.
 
 import { describe, expect, it } from "vitest";
 
@@ -15,12 +15,12 @@ describe("sortearValor — determinismo", () => {
   });
 
   it("ids diferentes distribuem (não colapsa num só valor)", () => {
-    const escolhidos = new Set<string>();
+    const chosen = new Set<string>();
     for (let i = 0; i < 200; i++) {
-      escolhidos.add(drawValue("saudacao", values, `pedido-${i}`));
+      chosen.add(drawValue("saudacao", values, `pedido-${i}`));
     }
-    // com 200 ids e 4 valores, deve cobrir os 4.
-    expect(escolhidos.size).toBe(4);
+    // with 200 ids and 4 values, it should cover all 4.
+    expect(chosen.size).toBe(4);
   });
 
   it("sempre escolhe um valor da lista", () => {
@@ -30,14 +30,14 @@ describe("sortearValor — determinismo", () => {
   });
 
   it("slug entra no hash: variáveis distintas não correlacionam o índice", () => {
-    // não devem ser SEMPRE iguais p/ o mesmo pedido.
-    let diferiu = false;
+    // they must not be ALWAYS equal for the same job.
+    let differed = false;
     for (let i = 0; i < 50; i++) {
       const a = drawValue("saudacao", values, `p-${i}`);
       const b = drawValue("chamada", values, `p-${i}`);
-      if (a !== b) diferiu = true;
+      if (a !== b) differed = true;
     }
-    expect(diferiu).toBe(true);
+    expect(differed).toBe(true);
   });
 
   it("lista vazia ⇒ vazio (nunca falha)", () => {

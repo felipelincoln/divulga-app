@@ -1,4 +1,4 @@
-// subId (alfanum, sem `-`/`_`, ≤50) + parse/reconstrução de URL canônica.
+// subId (alphanum, no `-`/`_`, ≤50) + canonical URL parse/reconstruction.
 
 import { describe, expect, it } from "vitest";
 
@@ -53,7 +53,7 @@ describe("bodyGenerateShortLink", () => {
   it("usa subIds posicionais [campanha, grupo] e o originUrl limpo, INLINE", () => {
     const body = bodyGenerateShortLink("https://shopee.com.br/product/1/2", { campaign: "camp", group: "grp" });
     const parsed = JSON.parse(body);
-    // inline (sem `variables`) — a Shopee BR rejeita `$input:GenerateShortLinkInput!`.
+    // inline (no `variables`) — Shopee BR rejects `$input:GenerateShortLinkInput!`.
     expect(parsed.variables).toBeUndefined();
     expect(parsed.query).toContain('originUrl:"https://shopee.com.br/product/1/2"');
     expect(parsed.query).toContain('subIds:["camp","grp"]');

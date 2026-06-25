@@ -1,17 +1,18 @@
-// @divulga/crypto — PSEUDONIMIZAÇÃO de identificadores p/ métricas.
+// @divulga/crypto — PSEUDONYMIZATION of identifiers for metrics.
 //
-// Transforma um identificador de pessoa (LID/JID do WhatsApp) num pseudônimo
-// determinístico e IRREVERSÍVEL, p/ deduplicar membros (join/left/read) sem
-// persistir PII crua (LGPD). Não é cifra (não há "decifrar") — é hash com chave.
+// Turns a person's identifier (WhatsApp LID/JID) into a deterministic and
+// IRREVERSIBLE pseudonym, to deduplicate members (join/left/read) without
+// persisting raw PII (LGPD). It's not a cipher (there's no "decrypt") — it's a
+// keyed hash.
 
 import { createHmac } from "node:crypto";
 
 /**
- * HMAC-SHA256(salt, valor) → 32 hex chars. O `salt` é SECRETO e POR CONTA:
- *  - secreto ⇒ não dá pra reverter por força bruta (o espaço de LIDs é pequeno);
- *  - por conta ⇒ a MESMA pessoa não é linkável entre contas diferentes.
- * 128 bits (32 hex) bastam p/ COUNT(DISTINCT) sem colisão prática.
- * Determinístico: o mesmo (salt, valor) sempre dá o mesmo hash → dedup funciona.
+ * HMAC-SHA256(salt, value) → 32 hex chars. The `salt` is SECRET and PER ACCOUNT:
+ *  - secret ⇒ can't be brute-force reversed (the LID space is small);
+ *  - per account ⇒ the SAME person isn't linkable across different accounts.
+ * 128 bits (32 hex) suffice for COUNT(DISTINCT) without a practical collision.
+ * Deterministic: the same (salt, value) always yields the same hash → dedup works.
  */
 export function hashPseudonym(salt: string, value: string): string {
   return createHmac("sha256", salt).update(value, "utf8").digest("hex").slice(0, 32);

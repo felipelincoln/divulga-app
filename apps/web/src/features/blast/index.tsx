@@ -25,11 +25,11 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// blast.create é uma efeitoExternoProcedure: o servidor EXIGE o header
-// `Idempotency-Key` (= disparo_id) — gerado NO CLIENTE antes do 1º POST. O
-// trpcClient global (src/lib/trpc.ts) não injeta esse header, então criamos
-// aqui um cliente efêmero por disparo com a chave fixada no httpBatchLink. A
-// idempotência real (dedup do efeito) é garantida no domínio do servidor.
+// blast.create is an externalEffectProcedure: the server REQUIRES the
+// `Idempotency-Key` header (= blast_id) — generated ON THE CLIENT before the 1st
+// POST. The global trpcClient (src/lib/trpc.ts) doesn't inject this header, so
+// here we create an ephemeral per-blast client with the key fixed in the
+// httpBatchLink. Real idempotency (effect dedup) is guaranteed in the server domain.
 function createClientWithKey(idempotencyKey: string) {
   return createTRPCClient<AppRouter>({
     links: [
@@ -41,7 +41,7 @@ function createClientWithKey(idempotencyKey: string) {
   })
 }
 
-// estado agregado do disparo → rótulo PT-BR + cor da bolinha de status.
+// aggregated blast state → PT-BR label + status-dot color.
 const stateInfo: Record<string, { label: string; dot: string }> = {
   sending: { label: 'Enviando', dot: 'bg-amber-500' },
   completed: { label: 'Concluído', dot: 'bg-green-500' },
@@ -59,8 +59,8 @@ function StateBadge({ state }: { state: string }) {
   )
 }
 
-// Célula N/M: busca o status agregado por disparo (trpc.blast.get) e mostra
-// o progresso { n, m }. Loading discreto via "—".
+// N/M cell: fetches the aggregated per-blast status (trpc.blast.get) and shows
+// the progress { n, m }. Discreet loading via "—".
 function ProgressCell({ blastId }: { blastId: string }) {
   const trpc = useTRPC()
   const { data, isLoading } = useQuery(
@@ -83,7 +83,7 @@ export function QuickBlast() {
   const [message, setMessage] = useState('')
   const [selected, setSelected] = useState<string[]>([])
 
-  // ── Grupos (multiselect) — visão global reconciliada (groups.list) ──────────
+  // ── Groups (multiselect) — reconciled global view (groups.list) ─────────────
   const {
     data: groupsData,
     isLoading: groupsLoading,
@@ -92,7 +92,7 @@ export function QuickBlast() {
   } = useQuery(trpc.groups.list.queryOptions({}))
   const groups = groupsData?.items ?? []
 
-  // ── Histórico recente (blast.list → { items, nextCursor }) ──────────────────
+  // ── Recent history (blast.list → { items, nextCursor }) ─────────────────────
   const {
     data: histData,
     isLoading: histLoading,
@@ -101,7 +101,7 @@ export function QuickBlast() {
   } = useQuery(trpc.blast.list.queryOptions({}))
   const history = histData?.items ?? []
 
-  // ── Disparar agora — gera disparo_id (= Idempotency-Key) no cliente ─────────
+  // ── Blast now — generates blast_id (= Idempotency-Key) on the client ────────
   const blast = useMutation({
     mutationFn: async (vars: { message: string; groupIds: string[] }) => {
       const blastId = crypto.randomUUID()
@@ -237,7 +237,7 @@ export function QuickBlast() {
           </CardContent>
         </Card>
 
-        {/* ===== Histórico recente ===== */}
+        {/* ===== Recent history ===== */}
         <div className='mt-8 mb-3 flex items-center gap-2'>
           <History className='size-4 text-muted-foreground' />
           <h2 className='text-lg font-semibold tracking-tight'>

@@ -1,40 +1,40 @@
-// Envelope encryption AES-256-GCM (só node:crypto, zero deps externas).
+// AES-256-GCM envelope encryption (node:crypto only, zero external deps).
 //
-// O segredo (auth de chip, chaves Shopee) é cifrado em repouso. Cada blob
-// carrega o `keyId` da chave que o cifrou — assim a rotação de chave decifra
-// um blob antigo pela chave guardada no próprio blob, sem perder o secret.
+// The secret (chip auth, Shopee keys) is encrypted at rest. Each blob carries the
+// `keyId` of the key that encrypted it — so key rotation decrypts an old blob with
+// the key stored in the blob itself, without losing the secret.
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { KeyProvider } from "./key-provider.js";
 
-/** Tamanho do IV (nonce) do GCM em bytes. 96 bits é o recomendado p/ AES-GCM. */
+/** Size of the GCM IV (nonce) in bytes. 96 bits is the recommended value for AES-GCM. */
 export const IV_BYTES = 12;
-/** Tamanho do authTag do GCM em bytes (128 bits). */
+/** Size of the GCM authTag in bytes (128 bits). */
 export const AUTH_TAG_BYTES = 16;
-/** Tamanho da chave AES-256 em bytes. */
+/** Size of the AES-256 key in bytes. */
 export const KEY_BYTES = 32;
 
 const ALGORITHM = "aes-256-gcm";
 
 /**
- * Blob cifrado pronto p/ persistir. Todos os campos binários ficam em base64
- * pra trafegar/gravar como texto (coluna `text`/`jsonb` no Postgres).
+ * Encrypted blob ready to persist. All binary fields are base64 so they can travel
+ * / be stored as text (a `text`/`jsonb` column in Postgres).
  */
 export interface EncryptedBlob {
-  /** Texto cifrado, base64. */
+  /** Ciphertext, base64. */
   ciphertext: string;
-  /** Nonce do GCM, base64. */
+  /** GCM nonce, base64. */
   iv: string;
-  /** Tag de autenticação do GCM, base64. */
+  /** GCM authentication tag, base64. */
   authTag: string;
-  /** Id da chave que cifrou este blob (p/ rotação). */
+  /** Id of the key that encrypted this blob (for rotation). */
   keyId: string;
 }
 
 /**
- * Cifra `plaintext` com AES-256-GCM. Se `keyId` for omitido, usa a chave
- * corrente do provider (a alvo de novas escritas). O `keyId` resolvido é
- * guardado no blob pra decifrar depois mesmo após rotação.
+ * Encrypts `plaintext` with AES-256-GCM. If `keyId` is omitted, uses the provider's
+ * current key (the target of new writes). The resolved `keyId` is stored in the
+ * blob to decrypt later, even after rotation.
  */
 export function encrypt(
   plaintext: Buffer | string,
@@ -60,10 +60,10 @@ export function encrypt(
 }
 
 /**
- * Decifra um `EncryptedBlob`. Resolve a chave pelo `keyId` gravado no blob
- * (rotação transparente). Lança se a chave for desconhecida, se a chave for
- * a errada, ou se o ciphertext/iv/tag tiverem sido adulterados (o GCM falha
- * a verificação do authTag em `final()`).
+ * Decrypts an `EncryptedBlob`. Resolves the key by the `keyId` written in the blob
+ * (transparent rotation). Throws if the key is unknown, if the key is the wrong
+ * one, or if the ciphertext/iv/tag have been tampered with (GCM fails the authTag
+ * verification in `final()`).
  */
 export function decrypt(blob: EncryptedBlob, keys: KeyProvider): Buffer {
   const key = keys.getKey(blob.keyId);
@@ -84,7 +84,7 @@ export function decrypt(blob: EncryptedBlob, keys: KeyProvider): Buffer {
 
   const decipher = createDecipheriv(ALGORITHM, key, iv);
   decipher.setAuthTag(authTag);
-  // `final()` lança se o authTag não bate (chave errada ou dado adulterado).
+  // `final()` throws if the authTag doesn't match (wrong key or tampered data).
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 

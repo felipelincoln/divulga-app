@@ -1,16 +1,17 @@
-// NOTIFICAÇÕES — ponto de extensão (hook) p/ a borda SSE/Realtime.
+// NOTIFICATIONS — extension point (hook) for the SSE/Realtime edge.
 //
-// A borda (apps/api, fase front) registra um callback que recebe CADA evento de
-// notificação (criada / coalescida / resolvida / marcada-lida). Isso é só o ponto
-// de extensão — NÃO há servidor aqui. A borda SSE assina via `onNotificacao` e
-// repassa pro cliente; o teste assina pra observar emissões sem tocar transporte.
+// The edge (apps/api, front phase) registers a callback that receives EVERY
+// notification event (created / coalesced / resolved / marked-read). This is just
+// the extension point — there is NO server here. The SSE edge subscribes via
+// `onNotificacao` and relays to the client; the test subscribes to observe
+// emissions without touching transport.
 //
-// Desacoplado de qualquer infra: um EventEmitter mínimo, síncrono, sem deps. A
-// emissão é best-effort (callback que lança não derruba o `emitir`).
+// Decoupled from any infra: a minimal, synchronous EventEmitter, no deps. Emission
+// is best-effort (a callback that throws does not bring down `emitir`).
 
 import type { NotificationSeverity, NotificationType } from "@divulga/db";
 
-/** Por que a notificação está sendo anunciada. */
+/** Why the notification is being announced. */
 export type NotificationEventKind = "created" | "coalesced" | "resolved" | "lida";
 
 export interface NotificationEvent {
@@ -19,23 +20,23 @@ export interface NotificationEvent {
   accountId: string;
   type: NotificationType;
   severity: NotificationSeverity;
-  /** contador atual (1 na criação, ++ a cada coalescência). */
+  /** current counter (1 at creation, ++ on each coalescence). */
   counter: number;
-  /** referência da entidade-alvo (deep-link), se houver. */
+  /** reference to the target entity (deep-link), if any. */
   entityRef?: string;
 }
 
 export type NotificationCallback = (e: NotificationEvent) => void;
 
 /**
- * Hub de assinatura mínimo. Uma instância default exportada (`hub`) é usada pelo
- * módulo; testes/bordas podem criar a sua via `new NotificacaoHub()` e passar nas
- * deps p/ isolamento.
+ * Minimal subscription hub. A default exported instance (`hub`) is used by the
+ * module; tests/edges can create their own via `new NotificacaoHub()` and pass it
+ * in the deps for isolation.
  */
 export class NotificationHub {
   private readonly subs = new Set<NotificationCallback>();
 
-  /** Assina; devolve a função de cancelamento. */
+  /** Subscribes; returns the unsubscribe function. */
   onNotification(cb: NotificationCallback): () => void {
     this.subs.add(cb);
     return () => {
@@ -43,27 +44,27 @@ export class NotificationHub {
     };
   }
 
-  /** Anuncia um evento a todos os assinantes. Best-effort (não propaga throw). */
+  /** Announces an event to all subscribers. Best-effort (does not propagate throws). */
   emit(e: NotificationEvent): void {
     for (const cb of this.subs) {
       try {
         cb(e);
       } catch {
-        // assinante quebrado não derruba a emissão dos demais.
+        // a broken subscriber does not bring down the emission to the others.
       }
     }
   }
 
-  /** Remove todos os assinantes (útil em teardown de teste). */
+  /** Removes all subscribers (useful in test teardown). */
   cleanup(): void {
     this.subs.clear();
   }
 }
 
-/** Hub default do processo. */
+/** Default hub of the process. */
 export const hub = new NotificationHub();
 
-/** Açúcar de topo: assina no hub default. */
+/** Top-level sugar: subscribes to the default hub. */
 export function onNotification(cb: NotificationCallback): () => void {
   return hub.onNotification(cb);
 }

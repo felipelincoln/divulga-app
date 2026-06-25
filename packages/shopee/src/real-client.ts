@@ -1,19 +1,19 @@
-// Cliente REAL da Shopee Affiliate API.
+// REAL Shopee Affiliate API client.
 //
-// O que é REAL aqui (e testável sem rede):
-//  - A assinatura SHA256(AppId+Timestamp+Payload+Secret) das requisições (real).
-//  - A estrutura GraphQL dos payloads (productOfferV2 / generateShortLink).
-//  - A SEPARAÇÃO física central(só-leitura) vs conta(gera link): a central NÃO
-//    tem método de gerar link e injeta SEMPRE o material da chave CENTRAL; só o
-//    cliente da conta injeta o material das chaves DA CONTA e chama
+// What is REAL here (and testable without the network):
+//  - The SHA256(AppId+Timestamp+Payload+Secret) request signature (real).
+//  - The GraphQL structure of the payloads (productOfferV2 / generateShortLink).
+//  - The physical SEPARATION central(read-only) vs account(generates link): the
+//    central has NO link-generation method and ALWAYS injects the CENTRAL key
+//    material; only the account client injects the ACCOUNT key material and calls
 //    generateShortLink.
-//  - O token-bucket na frente das chamadas da chave central (teto global + conta).
-//  - A classificação nos 3 desfechos + o backoff do 10030.
+//  - The token-bucket in front of the central-key calls (global + per-account cap).
+//  - The classification into the 3 outcomes + the 10030 backoff.
 //
-// O que é // VALIDAR-E2E: o transporte HTTP de fato (o `Transporte` é INJETADO).
-// Em produção, o transporte usa fetch/undici contra ENDPOINT_BR. Aqui ele é uma
-// interface, então os testes exercitam assinatura+classificação sem rede, e a
-// chamada de rede real é um detalhe trocável marcado abaixo.
+// What is // VALIDAR-E2E: the actual HTTP transport (the `Transport` is INJECTED).
+// In production the transport uses fetch/undici against ENDPOINT_BR. Here it is an
+// interface, so the tests exercise signing+classification without the network, and
+// the real network call is a swappable detail flagged below.
 
 import { fetchSecureThumbnail } from "./anti-ssrf.js";
 import type { SecureThumbnail, DnsResolver, Fetcher } from "./anti-ssrf.js";
@@ -56,7 +56,7 @@ import type {
 import { isShortlink, extractCanonicalPair, rebuildProductLink } from "./url.js";
 
 // ────────────────────────────────────────────────────────────────────────────
-// Transporte HTTP injetável (a fronteira // VALIDAR-E2E)
+// Injectable HTTP transport (the // VALIDAR-E2E boundary)
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface HttpResponse {
@@ -65,9 +65,10 @@ export interface HttpResponse {
 }
 
 /**
- * Faz o POST GraphQL com os headers JÁ assinados, enviando o `payload`
- * byte-a-byte (sem re-serializar). Em produção: fetch(ENDPOINT_BR, {method:POST,
- * headers, body: payload}). // VALIDAR-E2E o comportamento real do endpoint BR.
+ * Performs the GraphQL POST with the ALREADY-signed headers, sending the
+ * `payload` byte-for-byte (without re-serializing). In production:
+ * fetch(ENDPOINT_BR, {method:POST, headers, body: payload}). // VALIDAR-E2E the
+ * real behavior of the BR endpoint.
  */
 export type Transport = (
   endpoint: string,
@@ -75,30 +76,30 @@ export type Transport = (
   payload: string,
 ) => Promise<HttpResponse>;
 
-/** Resolve um link cru → par canônico, seguindo encurtado via anti-SSRF. */
+/** Resolves a raw link → canonical pair, following shortlinks via anti-SSRF. */
 export type ShortlinkResolver = (rawLink: string) => Promise<CanonicalPair | null>;
 
 export interface RealClientDeps {
-  /** Material da chave CENTRAL (só-leitura). */
+  /** CENTRAL key material (read-only). */
   readonly central: CentralKey;
-  /** Chaves da conta (opcional) — habilita a conversão de afiliado. */
+  /** Account keys (optional) — enables affiliate conversion. */
   readonly accountKeys?: AccountKeys;
-  /** Estado das chaves da conta — se não for `ativa`, a conversão lança. */
+  /** Account-key state — if not `active`, conversion throws. */
   readonly accountKeysState?: "active" | "invalid" | "revoked" | "no_access";
   readonly transport: Transport;
   readonly tokenBucket: TokenBucket;
-  /** Anti-SSRF: DNS + fetch de imagem injetados. */
+  /** Anti-SSRF: injected DNS + image fetch. */
   readonly dns: DnsResolver;
   readonly fetchImage: Fetcher;
-  /** Segue link encurtado → par (anti-SSRF). Default: extrai do formato longo. */
+  /** Follows a shortlink → pair (anti-SSRF). Default: extracts from the long form. */
   readonly resolveShortlink?: ShortlinkResolver;
   readonly nowMs?: () => number;
-  /** Backoff p/ 10030: tentativas e base (ms). */
+  /** Backoff for 10030: attempts and base (ms). */
   readonly backoff?: { attempts: number; baseMs: number; sleep?: (ms: number) => Promise<void> };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Central (só-leitura) — resolver + thumbnail
+// Central (read-only) — resolve + thumbnail
 // ────────────────────────────────────────────────────────────────────────────
 
 class RealCentral implements CentralClient {
@@ -111,13 +112,13 @@ class RealCentral implements CentralClient {
   }
 
   async resolve(rawLink: string, accountId: string): Promise<ResolutionOutcome> {
-    // 1. extrai o par canônico (seguindo encurtado se preciso).
+    // 1. extract the canonical pair (following the shortlink if needed).
     let pair = extractCanonicalPair(rawLink);
     if (!pair && isShortlink(rawLink) && this.d.resolveShortlink) {
       try {
         pair = await this.d.resolveShortlink(rawLink);
       } catch (e) {
-        // erro de rede/SSRF ao seguir → transitória (a campanha reagenda).
+        // network/SSRF error while following → transient (the campaign reschedules).
         return { type: "transient_failure", reason: `seguir encurtado: ${(e as Error).message}` };
       }
     }
@@ -125,20 +126,20 @@ class RealCentral implements CentralClient {
       return { type: "invalid_definitive", reason: "link não é um produto Shopee resolvível" };
     }
 
-    // 2. token-bucket da chave central (teto global + por conta).
+    // 2. central-key token-bucket (global + per-account cap).
     if (!this.d.tokenBucket.tryConsume(accountId)) {
-      // central degrada pra "sem dado de produto" → card só com link (resolvido
-      // degradado), NUNCA aborta a divulgação. (integracao-shopee §Quota.)
+      // the central degrades to "no product data" → card with link only (resolved
+      // degraded), NEVER aborts the blast. (integracao-shopee §Quota.)
       return { type: "resolved", product: degradedFrom(pair) };
     }
 
-    // 3. chama productOfferV2 com a chave CENTRAL, com backoff no 10030.
+    // 3. call productOfferV2 with the CENTRAL key, with 10030 backoff.
     const material: SigningMaterial = this.d.central;
     const body = bodyProductOffer(pair);
 
     const outcome = await this.withBackoff10030(async () => {
       const ass = signRequest(material, body, this.now());
-      // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
+      // // VALIDAR-E2E: real POST against ENDPOINT_BR.
       const resp = await this.d.transport(ENDPOINT_BR, ass.headers, ass.payload);
       return resp;
     });
@@ -147,7 +148,7 @@ class RealCentral implements CentralClient {
       return { type: "transient_failure", reason: outcome.reason };
     }
     if (outcome.type === "rate_limit_exhausted") {
-      // central: degrada pra card só com link (nunca aborta).
+      // central: degrades to a link-only card (never aborts).
       return { type: "resolved", product: degradedFrom(pair) };
     }
 
@@ -159,8 +160,8 @@ class RealCentral implements CentralClient {
 
     const nodes = gql.data?.productOfferV2?.nodes;
     if (!nodes || nodes.length === 0) {
-      // "sem node" = item fora do programa → DEGRADA (card sem nome/preço),
-      // segue enviando. NÃO é erro fatal. (integracao-shopee §Dado do produto.)
+      // "no node" = item outside the program → DEGRADE (card without name/price),
+      // keep sending. NOT a fatal error. (integracao-shopee §Dado do produto.)
       return { type: "resolved", product: degradedFrom(pair) };
     }
 
@@ -171,7 +172,7 @@ class RealCentral implements CentralClient {
     return fetchSecureThumbnail(imageUrl, { dns: this.d.dns, fetch: this.d.fetchImage });
   }
 
-  /** Backoff exponencial + jitter no 10030; demais erros classificam direto. */
+  /** Exponential backoff + jitter on 10030; other errors classify directly. */
   private async withBackoff10030(
     perform: () => Promise<HttpResponse>,
   ): Promise<
@@ -205,7 +206,7 @@ class RealCentral implements CentralClient {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Conta — gerarLinkAfiliado (ÚNICO portador da capacidade)
+// Account — generateAffiliateLink (the ONLY bearer of the capability)
 // ────────────────────────────────────────────────────────────────────────────
 
 class RealAccount implements AccountClient {
@@ -221,21 +222,21 @@ class RealAccount implements AccountClient {
     assertSubIdValid(subIds.campaign, "campanha (subId1)");
     assertSubIdValid(subIds.group, "grupo (subId2)");
 
-    // originUrl = link LIMPO reconstruído do par (NUNCA o originUrl colado).
+    // originUrl = CLEAN link rebuilt from the pair (NEVER the pasted originUrl).
     const originUrl = rebuildProductLink(product);
     const body = bodyGenerateShortLink(originUrl, subIds);
 
-    // Reassina IMEDIATAMENTE antes de enviar (timestamp fresco; nunca reusa
-    // assinatura entre chamadas). Assina com as chaves DA CONTA.
+    // Re-sign IMMEDIATELY before sending (fresh timestamp; never reuses a
+    // signature across calls). Signs with the ACCOUNT keys.
     const material: SigningMaterial = this.keys;
     const ass = signRequest(material, body, this.now());
 
-    // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
+    // // VALIDAR-E2E: real POST against ENDPOINT_BR.
     const resp = await this.transport(ENDPOINT_BR, ass.headers, ass.payload);
 
-    // 5xx do gateway = falha transitória de rede, NÃO falha de chave — não
-    // pausa a conta por um soluço do endpoint. Vira erro_transitorio (a campanha
-    // reagenda), à parte do sinal de chaves.
+    // gateway 5xx = transient network failure, NOT a key failure — does not
+    // pause the account over an endpoint hiccup. Becomes transient_error (the
+    // campaign reschedules), separate from the key signal.
     if (resp.status >= 500) {
       throw new ShopeeError("transient_error", `generateShortLink 5xx (${resp.status})`);
     }
@@ -261,24 +262,24 @@ class RealAccount implements AccountClient {
     let scrollId: string | undefined;
 
     do {
-      // ao-vivo: janela [desde,ate] em segundos. validado: SEM janela — o
-      // validatedReport não aceita args de tempo e varre TODO o conjunto validado
-      // por scrollId (desde/ate são ignorados aqui; a reconciliação é idempotente
-      // por conversionId).
+      // live: window [since,until] in seconds. validated: NO window — the
+      // validatedReport takes no time args and scans the WHOLE validated set by
+      // scrollId (since/until are ignored here; reconciliation is idempotent by
+      // conversionId).
       const body =
         p.mode === "validado"
           ? bodyValidatedReport(scrollId)
           : bodyConversionReport(unixSec(p.since), unixSec(p.until), scrollId);
 
-      // Reassina a CADA página (timestamp fresco). Assina com as chaves DA CONTA.
+      // Re-sign on EACH page (fresh timestamp). Signs with the ACCOUNT keys.
       const material: SigningMaterial = this.keys;
       const ass = signRequest(material, body, this.now());
 
-      // // VALIDAR-E2E: POST real contra ENDPOINT_BR.
+      // // VALIDAR-E2E: real POST against ENDPOINT_BR.
       const resp = await this.transport(ENDPOINT_BR, ass.headers, ass.payload);
 
-      // 5xx do gateway = transitório (a campanha/scheduler reagenda), NÃO falha de
-      // chave — não pausa a conta por um soluço do endpoint.
+      // gateway 5xx = transient (the campaign/scheduler reschedules), NOT a key
+      // failure — does not pause the account over an endpoint hiccup.
       if (resp.status >= 500) {
         throw new ShopeeError("transient_error", `relatório de comissão 5xx (${resp.status})`);
       }
@@ -286,7 +287,7 @@ class RealAccount implements AccountClient {
       const gql = resp.json as GraphQLResponse<ReportResponseGraphQL>;
       const code = errorCode(gql);
       if (code != null) {
-        // erros de auth/sem-acesso → sinal de chaves (chaves_invalidas).
+        // auth/no-access errors → key signal (invalid_keys).
         throw errorFromConversionCode(code);
       }
 
@@ -295,12 +296,12 @@ class RealAccount implements AccountClient {
         out.push({
           conversionId: n.conversionId,
           utmContent: n.utmContent ?? "",
-          liveRevenue: numReais(n.totalCommission),
-          // No validatedReport `totalCommission` JÁ É a comissão validada (o
-          // relatório inteiro é o conjunto validado); não existe campo
-          // `validatedCommission`. Ao-vivo não tem receita validada.
+          liveRevenue: parseReais(n.totalCommission),
+          // In validatedReport `totalCommission` IS ALREADY the validated
+          // commission (the whole report is the validated set); there is no
+          // `validatedCommission` field. Live has no validated revenue.
           validatedRevenue:
-            p.mode === "validado" ? numReais(n.totalCommission) : null,
+            p.mode === "validado" ? parseReais(n.totalCommission) : null,
         });
       }
       scrollId =
@@ -313,33 +314,33 @@ class RealAccount implements AccountClient {
   }
 }
 
-/** Unix em SEGUNDOS (a Shopee usa segundos; a janela do relatório é em seg). */
+/** Unix in SECONDS (Shopee uses seconds; the report window is in seconds). */
 function unixSec(d: Date): number {
   return Math.floor(d.getTime() / 1000);
 }
 
-/** Reais (string "12.34") → number; ausente/NaN → 0. */
-function numReais(v: string | null | undefined): number {
+/** Reais (string "12.34") → number; missing/NaN → 0. */
+function parseReais(v: string | null | undefined): number {
   if (v == null) return 0;
   const n = Number.parseFloat(v);
   return Number.isFinite(n) ? n : 0;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Helpers de mapeamento
+// Mapping helpers
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Mapeia o código de erro da `generateShortLink` (conversão de afiliado, chaves
- * DA CONTA) pro `ShopeeError` certo. Toda falha de conversão é classificada À
- * PARTE dos 3 desfechos de produto — é o "sinal de chaves" que o producer
- * consome separado (integracao-shopee §Conversão / §Ciclo de vida):
- *  - 10030 rate-limit nas chaves DA CONTA = falha de chave → pausar+notificar
- *    (NÃO cai pra genérico em silêncio; senão tiraria a comissão da conta).
- *  - 10035 sem-acesso = Open API não aprovada → chaves inválidas (pausa).
- *  - 10020/10024 invalid sign = assinatura → chaves inválidas (pausa).
- *  - 11001 subId = bug nosso de namespacing (não deveria passar do assert).
- *  - default = chave inválida.
+ * Maps the `generateShortLink` error code (affiliate conversion, ACCOUNT keys)
+ * to the right `ShopeeError`. Every conversion failure is classified SEPARATELY
+ * from the 3 product outcomes — it is the "key signal" that the producer
+ * consumes on its own (integracao-shopee §Conversão / §Ciclo de vida):
+ *  - 10030 rate-limit on the ACCOUNT keys = key failure → pause+notify (does NOT
+ *    silently fall back to generic; otherwise it would strip the account's commission).
+ *  - 10035 no-access = Open API not approved → invalid keys (pause).
+ *  - 10020/10024 invalid sign = signature → invalid keys (pause).
+ *  - 11001 subId = our own namespacing bug (should never get past the assert).
+ *  - default = invalid key.
  */
 function errorFromConversionCode(code: number): ShopeeError {
   if (code === ERR_RATE_LIMIT) {
@@ -386,13 +387,13 @@ function productFromNode(pair: CanonicalPair, node: ProductOfferNode): Canonical
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Fábrica
+// Factory
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Constrói o ShopeeClient REAL. O cliente da conta (`conta`) só é exposto quando
- * há `chavesConta` E o estado é `ativa` — caso contrário, link genérico (a
- * fachada não expõe conversão). A central é sempre só-leitura.
+ * Builds the REAL ShopeeClient. The account client (`account`) is exposed only
+ * when there are `accountKeys` AND the state is `active` — otherwise, generic
+ * link (the facade does not expose conversion). The central is always read-only.
  */
 export function createRealShopeeClient(deps: RealClientDeps): ShopeeClient {
   const central = new RealCentral(deps);

@@ -1,18 +1,19 @@
-// @divulga/domain — módulo CONTROLES. controles.md.
+// @divulga/domain — CONTROLS module. controles.md.
 //
-// As AÇÕES MANUAIS do usuário sobre o que já está em andamento, cada uma agindo
-// na camada certa pelo CONTRATO (nunca por dentro de outra camada):
+// The user's MANUAL ACTIONS over what is already underway, each acting on the
+// right layer through the CONTRACT (never reaching inside another layer):
 //
-//  §1 FORÇAR  — manda divulgar um link que seria barrado pelo cooldown/dedup da
-//     campanha. Override explícito e auditado, por (produto × grupo). id_pedido
-//     com discriminador de força (forcado_seq = hash(idempotency_key)) ⇒ id novo,
-//     distinto do pedido em cooldown. Bloqueado se há original não-terminal em
-//     voo. Idempotente por idempotency_key (acao_forcar único). Só campanha.
+//  §1 FORCE   — blasts a link that would be barred by the campaign's
+//     cooldown/dedup. An explicit, audited override, per (product × group). The
+//     id_pedido carries a force discriminator (forcado_seq = hash(idempotency_key))
+//     ⇒ a new id, distinct from the job in cooldown. Blocked if there is a
+//     non-terminal original in flight. Idempotent by idempotency_key (a unique
+//     acao_forcar). Campaign only.
 //
-//  §2 REVERTER — desfaz um lote inteiro por batch_id: Fila.cancelar p/ o que não
-//     saiu (tombstone) + Transport.revoke p/ o já enviado + revogar-ao-confirmar
-//     p/ o em voo. Idempotente por batch_id (lote_reverter único). Relatório
-//     separa fora_da_janela de nao_acionavel.
+//  §2 REVERT  — undoes an entire batch by batch_id: Fila.cancelar for what didn't
+//     go out (tombstone) + Transport.revoke for what was already sent +
+//     revoke-on-confirm for what's in flight. Idempotent by batch_id (a unique
+//     lote_reverter). The report separates out_of_window from non_actionable.
 
 export { force } from "./force.js";
 export type { ForceDeps, ForceInput, ForceResult } from "./force.js";

@@ -43,16 +43,16 @@ describe("encrypt/decrypt round-trip", () => {
 
 describe("rotação de chave", () => {
   it("decifra blob antigo pela chave antiga após mudar a corrente", () => {
-    // Cifrado quando k1 era a corrente.
+    // Encrypted when k1 was the current key.
     const oldKeys = provider({ k1 }, "k1");
     const blob = encrypt("antigo", oldKeys);
     expect(blob.keyId).toBe("k1");
 
-    // Rotacionou: k2 vira corrente, mas k1 continua no mapa.
+    // Rotated: k2 becomes current, but k1 stays in the map.
     const rotated = provider({ k1, k2 }, "k2");
     expect(decrypt(blob, rotated).toString("utf8")).toBe("antigo");
 
-    // Novas cifragens já usam k2.
+    // New encryptions already use k2.
     expect(encrypt("novo", rotated).keyId).toBe("k2");
   });
 
@@ -73,7 +73,7 @@ describe("rotação de chave", () => {
 describe("falhas de autenticação (GCM)", () => {
   it("falha com a chave errada (mesmo keyId, bytes diferentes)", () => {
     const blob = encrypt("segredo", provider({ k1 }, "k1"));
-    // Outro provider mapeia "k1" pra uma chave diferente.
+    // Another provider maps "k1" to a different key.
     const wrong = provider({ k1: randomBytes(KEY_BYTES) }, "k1");
     expect(() => decrypt(blob, wrong)).toThrow();
   });
@@ -152,7 +152,7 @@ describe("keyProviderFromEnv", () => {
   });
 });
 
-/** Inverte o 1º byte de um Buffer codificado em base64. */
+/** Flips the 1st byte of a base64-encoded Buffer. */
 function flipFirstByte(b64: string): string {
   const buf = Buffer.from(b64, "base64");
   buf[0] = buf[0]! ^ 0xff;

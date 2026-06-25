@@ -1,4 +1,4 @@
-// Token-bucket da chave central — limita RPS global e teto por conta.
+// Central-key token bucket — caps global RPS and per-account ceiling.
 
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +14,7 @@ describe("TokenBucket", () => {
     expect(tb.tryConsume("a")).toBe(true);
     expect(tb.tryConsume("a")).toBe(true);
     expect(tb.tryConsume("a")).toBe(true);
-    expect(tb.tryConsume("a")).toBe(false); // estourou o global
+    expect(tb.tryConsume("a")).toBe(false); // global exceeded
   });
 
   it("teto por conta impede monopólio mesmo com folga global", () => {
@@ -25,8 +25,8 @@ describe("TokenBucket", () => {
     );
     expect(tb.tryConsume("abusiva")).toBe(true);
     expect(tb.tryConsume("abusiva")).toBe(true);
-    expect(tb.tryConsume("abusiva")).toBe(false); // teto da conta
-    // outra conta ainda tem quota (global tem folga).
+    expect(tb.tryConsume("abusiva")).toBe(false); // account ceiling
+    // the other account still has quota (the global has slack).
     expect(tb.tryConsume("outra")).toBe(true);
   });
 
@@ -38,7 +38,7 @@ describe("TokenBucket", () => {
     );
     expect(tb.tryConsume("a")).toBe(true);
     expect(tb.tryConsume("a")).toBe(false);
-    t = 1000; // +1s → +1 token global
+    t = 1000; // +1s → +1 global token
     expect(tb.tryConsume("a")).toBe(true);
   });
 
@@ -48,7 +48,7 @@ describe("TokenBucket", () => {
       { globalCapacity: 2, globalRefillPerSec: 10, perAccountCapacity: 100, perAccountRefillPerSec: 100 },
       () => t,
     );
-    t = 100_000; // muito tempo → satura na capacidade (2), não além
+    t = 100_000; // lots of time → saturates at capacity (2), no further
     expect(tb.globalAvailable()).toBe(2);
   });
 });

@@ -1,27 +1,29 @@
-// CONTROLES §2 — REVERTER. controles.md §"Reverter".
+// CONTROLS §2 — REVERT. controles.md §"Reverter".
 //
-// Desfaz um LOTE inteiro por batch_id (= campanha_id OU disparo_id): cancela o
-// que ainda não saiu e revoga (apaga p/ todos) o que já saiu — best-effort,
-// dentro da janela do WhatsApp. Controles ACIONA pelo contrato, nunca por dentro:
-//   - ainda não despachado → Fila.cancelar(batch_id) (CAS pendente→nao_entregue +
-//     tombstone). O que estava `em_lease`/terminal a fila IGNORA.
-//   - já enviado (ack)     → Transport.revoke(jid, messageId) pelos messageIds do
-//     mapa de despacho.
-//   - em voo (send_chamado sem ack, "despacho_incerto") → marca REVOGAR-AO-CONFIRMAR:
-//     quando o ack/messageId chega, o revoke dispara automático (revogarAoConfirmar).
-//     O pedido permanece no relatório ("revogacao_pendente") — nunca some calado.
+// Undoes an entire BATCH by batch_id (= campaign_id OR blast_id): cancels what
+// hasn't gone out yet and revokes (deletes for everyone) what already went out —
+// best-effort, within the WhatsApp window. Controls ACTS via the contract, never
+// from inside:
+//   - not yet dispatched → Queue.cancel(batch_id) (CAS pending→not_delivered +
+//     tombstone). Anything `in_lease`/terminal the queue IGNORES.
+//   - already sent (ack)  → Transport.revoke(jid, messageId) using the messageIds
+//     from the dispatch map.
+//   - in flight (send_called without ack, "dispatch_uncertain") → marks
+//     REVOKE-ON-CONFIRM: when the ack/messageId arrives, the revoke fires
+//     automatically (revokeOnConfirm). The job stays in the report
+//     ("revocation_pending") — never silently vanishes.
 //
-// IDEMPOTENTE por batch_id: o lote_reverter é único por (conta × batch_id). Re-
-// disparar é seguro — revogar pedido já não-despachável é no-op, e revoke de
-// mensagem já apagada é no-op/best-effort que o transporte absorve. O relatório
-// separa "fora_da_janela" (WhatsApp recusou) de "nao_acionavel" (nem deu p/ tentar
-// — fila indisponível / número deslogado).
+// IDEMPOTENT by batch_id: the revert_batch is unique per (account × batch_id).
+// Re-firing is safe — revoking a job that's already non-dispatchable is a no-op,
+// and revoking an already-deleted message is a no-op/best-effort the transport
+// absorbs. The report separates "out_of_window" (WhatsApp refused) from
+// "not_actionable" (couldn't even try — queue unavailable / number logged out).
 //
-// NOTA DE PERSISTÊNCIA (sem tabela nova): a marca de "revogar-ao-confirmar" mora
-// no PRÓPRIO relatório do lote_reverter (item desfecho="revogacao_pendente" com os
-// dados de revoke embutidos). revogarAoConfirmar varre os lotes em busca do
-// pedido e, ao revogar, reescreve o item como "revogado"/"fora_da_janela" —
-// idempotente (item já resolvido = no-op).
+// PERSISTENCE NOTE (no new table): the "revoke-on-confirm" mark lives in the
+// revert_batch's OWN report (item outcome="revocation_pending" with the revoke
+// data embedded). revokeOnConfirm scans the batches looking for the job and, on
+// revoking, rewrites the item as "revoked"/"out_of_window" — idempotent (an
+// already-resolved item = no-op).
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -38,38 +40,38 @@ export interface RevertDeps {
     ): Promise<{ cancelled: string[]; ignored: string[] }>;
   };
   /**
-   * Resolve o Transport do número que despachou (só ele pode revogar). Devolve
-   * null se esse número está indisponível/deslogado (→ "nao_acionavel").
+   * Resolves the Transport of the number that dispatched (only it can revoke).
+   * Returns null if that number is unavailable/logged out (→ "not_actionable").
    */
   transportByChip: (chipId: string) => Transport | null;
-  /** Resolve o jid do grupo de um pedido (destino do revoke). */
+  /** Resolves the group jid for a job (the revoke target). */
   groupJid: (groupId: string) => Promise<string | null>;
   /**
-   * Porta de notificações (efeito colateral aditivo). Default = no-op. Emite
-   * `reverter_parcial` (entidade=lote/batch_id) quando o relatório tem item(s)
-   * que NÃO puderam ser revertidos — "fora_da_janela" (WhatsApp recusou) ou
-   * "nao_acionavel" (nem deu p/ tentar). Best-effort.
+   * Notifications port (additive side effect). Default = no-op. Emits
+   * `revert_partial` (entity=batch/batch_id) when the report has item(s) that
+   * could NOT be reverted — "out_of_window" (WhatsApp refused) or
+   * "not_actionable" (couldn't even try). Best-effort.
    *
-   * NOTIF: "revogacao_pendente" do relatório NÃO tem tipo no catálogo dos 12
-   * (o doc o marca info/"resolve sozinho"); ele já vive durável no item do lote
-   * e se resolve em `revogarAoConfirmar`. Sem emissor aqui por ora.
+   * NOTIF: the report's "revocation_pending" has NO type in the catalog of 12
+   * (the doc marks it info/"self-resolving"); it already lives durably in the
+   * batch item and resolves in `revokeOnConfirm`. No emitter here for now.
    */
   notif?: NotificationsPort;
   now?: () => Date;
 }
 
-/** Desfecho por pedido no relatório do lote. */
+/** Per-job outcome in the batch report. */
 export type RevertOutcome =
-  | "cancelled" // pendente → nao_entregue (tombstone)
-  | "revoked" // já enviado, revoke aceito dentro da janela
-  | "out_of_window" // tentou apagar e o WhatsApp recusou
-  | "not_actionable" // nem deu p/ tentar (fila/transporte indisponível, número deslogado)
-  | "revocation_pending"; // em voo: revogar-ao-confirmar marcado
+  | "cancelled" // pending → not_delivered (tombstone)
+  | "revoked" // already sent, revoke accepted within the window
+  | "out_of_window" // tried to delete and WhatsApp refused
+  | "not_actionable" // couldn't even try (queue/transport unavailable, number logged out)
+  | "revocation_pending"; // in flight: revoke-on-confirm marked
 
 export interface ReportItem {
   jobId: string;
   outcome: RevertOutcome;
-  /** Dados de revoke embutidos — presentes p/ itens pendentes (revogar-ao-confirmar). */
+  /** Embedded revoke data — present for pending items (revoke-on-confirm). */
   chipId?: string;
   messageId?: string;
   groupId?: string;
@@ -78,7 +80,7 @@ export interface ReportItem {
 export interface RevertResult {
   batchId: string;
   report: ReportItem[];
-  /** true se o lote já existia (re-disparo idempotente) — relatório reutilizado. */
+  /** true if the batch already existed (idempotent re-fire) — report reused. */
   idempotent: boolean;
 }
 
@@ -94,8 +96,9 @@ interface BatchDispatch {
 }
 
 /**
- * Reverte um lote inteiro por batch_id. Idempotente: se já há lote_reverter p/
- * este batch_id, devolve o relatório existente sem reexecutar efeitos.
+ * Reverts an entire batch by batch_id. Idempotent: if a revert_batch already
+ * exists for this batch_id, returns the existing report without re-running
+ * effects.
  */
 export async function revert(
   deps: RevertDeps,
@@ -104,7 +107,7 @@ export async function revert(
 ): Promise<RevertResult> {
   const now = (deps.now ?? (() => new Date()))();
 
-  // (0) IDEMPOTÊNCIA por batch_id: lote já existe? Devolve o relatório gravado.
+  // (0) IDEMPOTENCY by batch_id: batch already exists? Return the saved report.
   const existing = await withAccount(
     accountId,
     (tx) =>
@@ -122,8 +125,8 @@ export async function revert(
     };
   }
 
-  // (1) CANCELA o que ainda não despachou — Fila.cancelar(batch_id). A fila faz o
-  //     CAS pendente→nao_entregue + tombstone; em_lease/terminal vira "ignorado".
+  // (1) CANCEL what hasn't dispatched yet — Queue.cancel(batch_id). The queue does
+  //     the CAS pending→not_delivered + tombstone; in_lease/terminal becomes "ignored".
   let cancelled: string[] = [];
   let queueDown = false;
   try {
@@ -133,13 +136,13 @@ export async function revert(
     });
     cancelled = r.cancelled;
   } catch {
-    // Fila indisponível: não conseguimos cancelar nem saber o estado pela fila.
+    // Queue unavailable: we can neither cancel nor learn the state via the queue.
     queueDown = true;
   }
   const cancelSet = new Set(cancelled);
 
-  // (2) LÊ o universo de despachos + estado do pedido do lote (mapa
-  //     id_pedido↔messageId↔chip↔grupo). Junta pelo batch_id no despacho.
+  // (2) READ the universe of dispatches + job state for the batch (map
+  //     job_id↔messageId↔chip↔group). Joined by batch_id on the dispatch.
   const dispatches = await withAccount(
     accountId,
     (tx) => tx.$queryRaw<BatchDispatch[]>`
@@ -160,17 +163,17 @@ export async function revert(
 
   const report: ReportItem[] = [];
 
-  // (3) Cancelados pela fila entram no relatório como "cancelado".
+  // (3) Cancelled-by-queue jobs enter the report as "cancelled".
   for (const id of cancelled) {
     report.push({ jobId: id, outcome: "cancelled" });
   }
 
-  // (4) Por despacho, classifica e aciona o revoke.
+  // (4) Per dispatch, classify and fire the revoke.
   for (const d of dispatches) {
-    if (cancelSet.has(d.jobId)) continue; // já contado como cancelado.
+    if (cancelSet.has(d.jobId)) continue; // already counted as cancelled.
 
-    // em voo (despachado-sem-ack): send_chamado && !ack → revogar-ao-confirmar.
-    // A marca mora no próprio item do relatório (dados de revoke embutidos).
+    // in flight (dispatched-without-ack): send_called && !ack → revoke-on-confirm.
+    // The mark lives in the report item itself (embedded revoke data).
     if (d.sendCalled && !d.ackReceived) {
       report.push({
         jobId: d.jobId,
@@ -182,21 +185,21 @@ export async function revert(
       continue;
     }
 
-    // já enviado (ack recebido) → revoke por messageId pelo número que enviou.
+    // already sent (ack received) → revoke by messageId via the sending number.
     if (d.ackReceived) {
-      const desf = await revokeNow(deps, d);
-      report.push({ jobId: d.jobId, outcome: desf });
+      const outcome = await revokeNow(deps, d);
+      report.push({ jobId: d.jobId, outcome });
       continue;
     }
 
-    // despacho registrado mas send NÃO chamado: o pedido não tocou o wire. Se a
-    // fila não o cancelou (em_lease no momento do cancel, ou fila caiu), é
-    // não-acionável via revoke — o lote é best-effort e reporta honestamente.
+    // dispatch recorded but send NOT called: the job never touched the wire. If the
+    // queue didn't cancel it (in_lease at cancel time, or queue down), it's
+    // not-actionable via revoke — the batch is best-effort and reports honestly.
     report.push({ jobId: d.jobId, outcome: "not_actionable" });
   }
   void queueDown;
 
-  // (5) GRAVA o lote_reverter — barreira durável da idempotência por batch_id.
+  // (5) WRITE the revert_batch — the durable idempotency barrier per batch_id.
   await withAccount(
     accountId,
     (tx) =>
@@ -211,9 +214,9 @@ export async function revert(
     deps.db,
   );
 
-  // (6) NOTIFICAÇÃO (efeito colateral aditivo): reversão PARCIAL — parte do lote
-  //     não pôde ser desfeita (fora da janela / não acionável). Emite UMA vez por
-  //     lote (entidade = batch_id). Best-effort, pós-gravação durável.
+  // (6) NOTIFICATION (additive side effect): PARTIAL revert — part of the batch
+  //     could not be undone (out of window / not actionable). Emits ONCE per
+  //     batch (entity = batch_id). Best-effort, after the durable write.
   const partial = report.some(
     (i) => i.outcome === "out_of_window" || i.outcome === "not_actionable",
   );
@@ -226,20 +229,20 @@ export async function revert(
 }
 
 /**
- * REVOGAR-AO-CONFIRMAR: hook chamado quando o ack/messageId de um pedido
- * "em voo" finalmente chega. Varre os lotes de reverter por um item pendente p/
- * este pedido; se houver, dispara o revoke agora e reescreve o item no relatório.
- * Idempotente: item já resolvido (não-pendente) = no-op.
+ * REVOKE-ON-CONFIRM: hook called when the ack/messageId of an "in flight" job
+ * finally arrives. Scans the revert batches for a pending item for this job; if
+ * found, fires the revoke now and rewrites the item in the report. Idempotent:
+ * an already-resolved item (non-pending) = no-op.
  *
- * Contrapartida do "revogacao_pendente" do relatório: o ack handler do domínio
- * chips chama isto após registrar o ack do pedido.
+ * Counterpart of the report's "revocation_pending": the chips domain's ack
+ * handler calls this after recording the job's ack.
  */
 export async function revokeOnConfirm(
   deps: RevertDeps,
   accountId: string,
   jobId: string,
 ): Promise<RevertOutcome | null> {
-  // Localiza o lote que contém um item pendente p/ este pedido.
+  // Locate the batch that contains a pending item for this job.
   const batches = await withAccount(
     accountId,
     (tx) =>
@@ -258,7 +261,7 @@ export async function revokeOnConfirm(
     if (idx < 0) continue;
 
     const item = rel[idx]!;
-    const desf = await revokeNow(deps, {
+    const outcome = await revokeNow(deps, {
       jobId,
       chipId: item.chipId ?? "",
       messageId: item.messageId ?? "",
@@ -269,8 +272,8 @@ export async function revokeOnConfirm(
       subState: null,
     });
 
-    // Reescreve o item resolvido no relatório (idempotência: não-pendente = stop).
-    rel[idx] = { jobId, outcome: desf };
+    // Rewrite the resolved item in the report (idempotency: non-pending = stop).
+    rel[idx] = { jobId, outcome };
     await withAccount(
       accountId,
       (tx) =>
@@ -280,18 +283,18 @@ export async function revokeOnConfirm(
         }),
       deps.db,
     );
-    return desf;
+    return outcome;
   }
 
-  return null; // sem marca pendente → no-op idempotente.
+  return null; // no pending mark → idempotent no-op.
 }
 
 /**
- * Dispara o revoke pelo número que despachou. Resolve o jid do grupo e o
- * transporte do chip; classifica o desfecho:
- *  - número indisponível/deslogado OU sem jid → "nao_acionavel" (nem tentou).
- *  - revoke lançou → "fora_da_janela" (WhatsApp recusou — best-effort).
- *  - revoke ok → "revogado".
+ * Fires the revoke via the number that dispatched. Resolves the group jid and
+ * the chip's transport; classifies the outcome:
+ *  - number unavailable/logged out OR no jid → "not_actionable" (didn't try).
+ *  - revoke threw → "out_of_window" (WhatsApp refused — best-effort).
+ *  - revoke ok → "revoked".
  */
 async function revokeNow(
   deps: RevertDeps,
@@ -307,7 +310,7 @@ async function revokeNow(
   },
 ): Promise<RevertOutcome> {
   const transport = deps.transportByChip(d.chipId);
-  if (!transport) return "not_actionable"; // só o número que enviou revoga; deslogado.
+  if (!transport) return "not_actionable"; // only the sending number can revoke; logged out.
 
   const jid = await deps.groupJid(d.groupId);
   if (!jid) return "not_actionable";
@@ -316,7 +319,7 @@ async function revokeNow(
     await transport.revoke(jid as Jid, d.messageId as MessageId);
     return "revoked";
   } catch {
-    // best-effort: fora da janela / WhatsApp recusou.
+    // best-effort: out of window / WhatsApp refused.
     return "out_of_window";
   }
 }

@@ -1,16 +1,16 @@
-// @divulga/api — router BIBLIOTECA: cupons + templates + variáveis.
+// @divulga/api — LIBRARY router: coupons + templates + variables.
 //
-// 03-api-contratos §5 e §6. Sub-routers aninhados (cupons/templates/variaveis)
-// p/ casar com os caminhos REST. Segue o PADRÃO de campanhas.ts/chips.ts:
-//  - conta_id NUNCA vem do input — sai de ctx.contaId (single-workspace).
-//  - toda query de domínio roda sob withConta (RLS por conta).
-//  - listas paginadas → { items, nextCursor } (keyset por id desc).
-//  - DELETE = arquivar (soft); NUNCA hard-delete (06-ciclo-vida).
-//  - enable/disable = ciclo de vida (estado ativo/desabilitado + desabilitadoEm).
+// 03-api-contratos §5 and §6. Nested sub-routers (coupons/templates/variables)
+// to match the REST paths. Follows the PATTERN of campaigns.ts/chips.ts:
+//  - account_id NEVER comes from the input — derived from ctx.accountId (single-workspace).
+//  - every domain query runs under withAccount (per-account RLS).
+//  - paginated lists → { items, nextCursor } (keyset by id desc).
+//  - DELETE = archive (soft); NEVER hard-delete (06-ciclo-vida).
+//  - enable/disable = lifecycle (active/disabled state + disabledAt).
 //
-// CRUD simples = Prisma direto sob withConta. As AÇÕES de montagem (validar /
-// preview / tags) usam funções JÁ PRONTAS do domínio: validarTemplate (parser),
-// montarPost (render hermético com produto+cupom de exemplo).
+// Simple CRUD = Prisma directly under withAccount. The assembly ACTIONS (validate
+// / preview / tags) use READY-MADE domain functions: validateTemplate (parser),
+// buildPost (hermetic render with a sample product+coupon).
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -33,7 +33,7 @@ import type {
 import { router, publicProcedure } from "../trpc.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Schemas comuns
+// Common schemas
 // ─────────────────────────────────────────────────────────────────────────────
 
 const cursorInput = z.object({
@@ -43,7 +43,7 @@ const cursorInput = z.object({
 
 const statusInactiveActive = z.enum(["active", "inactive"]);
 
-// Tags do sistema (espelha montarPost.TAGS_SISTEMA / 03-api §6 /templates/tags).
+// System tags (mirrors buildPost.SYSTEM_TAGS / 03-api §6 /templates/tags).
 const SYSTEM_TAGS = [
   "product_name",
   "preco",
@@ -54,7 +54,7 @@ const SYSTEM_TAGS = [
 ] as const;
 
 // ═════════════════════════════════════════════════════════════════════════════
-// CUPONS (03-api §5) — CRUD + enable/disable. Percentual EXIGE teto_desconto.
+// COUPONS (03-api §5) — CRUD + enable/disable. Percentage REQUIRES discount cap.
 // ═════════════════════════════════════════════════════════════════════════════
 
 const couponBase = z.object({
@@ -68,7 +68,7 @@ const couponBase = z.object({
   validUntil: z.string().datetime().nullish(),
 });
 
-// Regra de domínio (montagem-do-post.md §Cupom): percentual sem teto é inválido.
+// Domain rule (montagem-do-post.md §Cupom): a percentage without a cap is invalid.
 const requireCapOnPercent = (
   c: { type: string; discountCap?: number | null },
   ctx: z.RefinementCtx,
@@ -88,25 +88,25 @@ const editCouponInput = couponBase
   .partial()
   .extend({ id: z.string().uuid() })
   .superRefine((c, ctx) => {
-    // só valida o par tipo/teto quando AMBOS chegam no patch (edição parcial).
+    // only validate the type/cap pair when BOTH arrive in the patch (partial edit).
     if (c.type !== undefined) requireCapOnPercent(c as never, ctx);
   });
 
-/** Converte BigInt-string/number opaco do front → BigInt do Prisma. */
+/** Converts opaque BigInt-string/number from the front → Prisma BigInt. */
 function toBigIntOpt(v: string | number | null | undefined): bigint | null | undefined {
   if (v === undefined) return undefined;
   if (v === null) return null;
   return BigInt(v);
 }
 
-/** Converte número → Prisma.Decimal (ou null/undefined preservados). */
+/** Converts number → Prisma.Decimal (or preserves null/undefined). */
 function toDecimalOpt(v: number | null | undefined): Prisma.Decimal | null | undefined {
   if (v === undefined) return undefined;
   if (v === null) return null;
   return new Prisma.Decimal(v);
 }
 
-/** Converte ISO-string → Date (ou null/undefined preservados). */
+/** Converts ISO-string → Date (or preserves null/undefined). */
 function toDateOpt(v: string | null | undefined): Date | null | undefined {
   if (v === undefined) return undefined;
   if (v === null) return null;
@@ -114,7 +114,7 @@ function toDateOpt(v: string | null | undefined): Date | null | undefined {
 }
 
 const couponsRouter = router({
-  // ── LISTA ──────────────────────────────────────────────────────────────────
+  // ── LIST ────────────────────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.extend({ status: statusInactiveActive.optional() }).optional())
     .query(async ({ ctx, input }) => {
@@ -139,7 +139,7 @@ const couponsRouter = router({
       return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
     }),
 
-  // ── DETALHE ──────────────────────────────────────────────────────────────────
+  // ── DETAIL ───────────────────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
@@ -152,7 +152,7 @@ const couponsRouter = router({
       return c;
     }),
 
-  // ── CRIA ─────────────────────────────────────────────────────────────────────
+  // ── CREATE ───────────────────────────────────────────────────────────────────
   create: publicProcedure.input(createCouponInput).mutation(async ({ ctx, input }) => {
     return withAccount(
       ctx.accountId,
@@ -174,7 +174,7 @@ const couponsRouter = router({
     );
   }),
 
-  // ── EDITA ────────────────────────────────────────────────────────────────────
+  // ── EDIT ─────────────────────────────────────────────────────────────────────
   update: publicProcedure.input(editCouponInput).mutation(async ({ ctx, input }) => {
     const { id, ...rest } = input;
     return withAccount(
@@ -199,7 +199,7 @@ const couponsRouter = router({
     );
   }),
 
-  // ── DELETE = ARQUIVAR (soft) ─────────────────────────────────────────────────
+  // ── DELETE = ARCHIVE (soft) ──────────────────────────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -214,7 +214,7 @@ const couponsRouter = router({
       );
     }),
 
-  // ── ENABLE / DISABLE (status manual ativo/inativo) ──────────────────────────
+  // ── ENABLE / DISABLE (manual active/inactive status) ────────────────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -245,7 +245,7 @@ const couponsRouter = router({
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// TEMPLATES (03-api §6) — CRUD + enable/disable + validar + preview + tags.
+// TEMPLATES (03-api §6) — CRUD + enable/disable + validate + preview + tags.
 // ═════════════════════════════════════════════════════════════════════════════
 
 const createTemplateInput = z.object({
@@ -259,7 +259,7 @@ const editTemplateInput = z.object({
   body: z.string().optional(),
 });
 
-// Produto/cupom de exemplo p/ a prévia (03-api §6 /templates/preview).
+// Sample product/coupon for the preview (03-api §6 /templates/preview).
 const sampleProductInput = z
   .object({
     shopId: z.union([z.string(), z.number()]).optional(),
@@ -303,7 +303,7 @@ const previewTemplateInput = z.object({
   mode: z.enum(["card", "media"]).optional(),
 });
 
-// Produto-exemplo default (card "como vai ficar no WhatsApp" sem dados do user).
+// Default sample product (card "how it'll look on WhatsApp" without user data).
 const DEFAULT_SAMPLE_PRODUCT: CanonicalProduct = {
   shopId: 123456,
   itemId: 987654,
@@ -314,7 +314,7 @@ const DEFAULT_SAMPLE_PRODUCT: CanonicalProduct = {
 };
 
 const templatesRouter = router({
-  // ── LISTA ──────────────────────────────────────────────────────────────────
+  // ── LIST ────────────────────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
@@ -335,7 +335,7 @@ const templatesRouter = router({
       return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
     }),
 
-  // ── DETALHE ──────────────────────────────────────────────────────────────────
+  // ── DETAIL ───────────────────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
@@ -348,7 +348,7 @@ const templatesRouter = router({
       return t;
     }),
 
-  // ── CRIA (só grava se o corpo for válido — bloco balanceado) ────────────────
+  // ── CREATE (only persists if the body is valid — balanced block) ────────────
   create: publicProcedure.input(createTemplateInput).mutation(async ({ ctx, input }) => {
     const v = validateTemplateDomain(input.body);
     if (!v.valid) {
@@ -364,7 +364,7 @@ const templatesRouter = router({
     );
   }),
 
-  // ── EDITA (revalida + sobe version quando o corpo muda) ─────────────────────
+  // ── EDIT (re-validates + bumps version when the body changes) ───────────────
   update: publicProcedure.input(editTemplateInput).mutation(async ({ ctx, input }) => {
     const bodyChanges = input.body !== undefined;
     if (bodyChanges) {
@@ -391,7 +391,7 @@ const templatesRouter = router({
     );
   }),
 
-  // ── DELETE = ARQUIVAR (soft) ─────────────────────────────────────────────────
+  // ── DELETE = ARCHIVE (soft) ──────────────────────────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -435,9 +435,9 @@ const templatesRouter = router({
       );
     }),
 
-  // ── VALIDAR (POST /templates/validar) ───────────────────────────────────────
-  // 03-api §6: { corpo } → { ok, erros:[{linha,msg}] }. Usa validarTemplate do
-  // domínio (parser de blocos). Não grava nada — é o gate do editor.
+  // ── VALIDATE (POST /templates/validar) ──────────────────────────────────────
+  // 03-api §6: { corpo } → { ok, erros:[{linha,msg}] }. Uses the domain's
+  // validateTemplate (block parser). Persists nothing — it's the editor's gate.
   validate: publicProcedure
     .input(z.object({ body: z.string() }))
     .mutation(({ input }) => {
@@ -447,13 +447,13 @@ const templatesRouter = router({
     }),
 
   // ── PREVIEW (POST /templates/preview) ───────────────────────────────────────
-  // 03-api §6: { corpo, produto_exemplo?, cupom_exemplo? } → { post }. Render ao
-  // vivo "como vai ficar no WhatsApp" via montarPost (função pura do domínio).
+  // 03-api §6: { corpo, produto_exemplo?, cupom_exemplo? } → { post }. Live render
+  // "how it'll look on WhatsApp" via buildPost (pure domain function).
   preview: publicProcedure
     .input(previewTemplateInput)
     .mutation(async ({ ctx, input }) => {
-      // variáveis do user resolvidas reais (autocomplete do editor casa com a
-      // prévia: $slug do template puxa um valor sorteado de verdade).
+      // user's variables resolved for real (the editor's autocomplete matches the
+      // preview: the template's $slug pulls a genuinely randomized value).
       const variablesRaw = await withAccount(
         ctx.accountId,
         (tx) =>
@@ -507,7 +507,7 @@ const templatesRouter = router({
 
       try {
         const { post, templateVersion } = buildPost({
-          jobId: "preview", // semente fixa → prévia estável (sorteio determinístico)
+          jobId: "preview", // fixed seed → stable preview (deterministic randomization)
           product,
           link: "https://exemplo/produto",
           template: { body: input.body, version: 1 },
@@ -526,7 +526,7 @@ const templatesRouter = router({
     }),
 
   // ── TAGS (GET /templates/tags) ──────────────────────────────────────────────
-  // Tags do sistema + $variáveis do user → autocomplete do editor.
+  // System tags + user's $variables → editor autocomplete.
   tags: publicProcedure.query(async ({ ctx }) => {
     const vars = await withAccount(
       ctx.accountId,
@@ -546,10 +546,10 @@ const templatesRouter = router({
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// VARIÁVEIS (03-api §6) — CRUD + enable/disable + valores (variavel_valor).
+// VARIABLES (03-api §6) — CRUD + enable/disable + values (variavel_valor).
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** Normaliza o slug: garante o prefixo `$` (a UI usa $saudacao). */
+/** Normalizes the slug: ensures the `$` prefix (the UI uses $saudacao). */
 function normalizeSlug(slug: string): string {
   const clean = slug.trim();
   return clean.startsWith("$") ? clean : `$${clean}`;
@@ -563,12 +563,12 @@ const createVariableInput = z.object({
 const editVariableInput = z.object({
   id: z.string().uuid(),
   slug: z.string().min(1).optional(),
-  // se vier, SUBSTITUI o conjunto de valores (re-sincroniza variavel_valor).
+  // if present, REPLACES the set of values (re-syncs variavel_valor).
   values: z.array(z.string()).optional(),
 });
 
 const variablesRouter = router({
-  // ── LISTA (com valores) ─────────────────────────────────────────────────────
+  // ── LIST (with values) ──────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
@@ -590,7 +590,7 @@ const variablesRouter = router({
       return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
     }),
 
-  // ── DETALHE (com valores) ────────────────────────────────────────────────────
+  // ── DETAIL (with values) ─────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
@@ -604,7 +604,7 @@ const variablesRouter = router({
       return v;
     }),
 
-  // ── CRIA (slug único por conta + valores iniciais) ──────────────────────────
+  // ── CREATE (slug unique per account + initial values) ───────────────────────
   create: publicProcedure.input(createVariableInput).mutation(async ({ ctx, input }) => {
     const slug = normalizeSlug(input.slug);
     return withAccount(
@@ -624,13 +624,13 @@ const variablesRouter = router({
     );
   }),
 
-  // ── EDITA (renomeia slug e/ou re-sincroniza o conjunto de valores) ──────────
+  // ── EDIT (renames slug and/or re-syncs the set of values) ───────────────────
   update: publicProcedure.input(editVariableInput).mutation(async ({ ctx, input }) => {
     const { id, slug, values } = input;
     return withAccount(
       ctx.accountId,
       async (tx) => {
-        // re-sincroniza valores se vier no input (substitui o set inteiro).
+        // re-sync values if present in the input (replaces the whole set).
         if (values) {
           await tx.variableValue.deleteMany({ where: { variableId: id } });
           if (values.length > 0) {
@@ -649,7 +649,7 @@ const variablesRouter = router({
     );
   }),
 
-  // ── DELETE = ARQUIVAR (soft) ─────────────────────────────────────────────────
+  // ── DELETE = ARCHIVE (soft) ──────────────────────────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -693,7 +693,7 @@ const variablesRouter = router({
       );
     }),
 
-  // ── VALORES (variavel_valor) — listar / adicionar / remover ─────────────────
+  // ── VALUES (variavel_valor) — list / add / remove ───────────────────────────
   values: router({
     list: publicProcedure
       .input(z.object({ variableId: z.string().uuid() }))
@@ -737,7 +737,7 @@ const variablesRouter = router({
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Router BIBLIOTECA (sub-routers aninhados).
+// LIBRARY router (nested sub-routers).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const libraryRouter = router({

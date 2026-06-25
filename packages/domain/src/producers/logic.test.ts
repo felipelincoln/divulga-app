@@ -1,4 +1,4 @@
-// Lógica pura de producers: reação monotônica + extração de link. Sem DB.
+// Pure producers logic: monotonic reaction + link extraction. No DB.
 
 import { describe, expect, it } from "vitest";
 

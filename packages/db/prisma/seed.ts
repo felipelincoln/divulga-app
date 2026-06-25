@@ -1,6 +1,6 @@
-// Runner do seed (chamado por `prisma db seed` / `pnpm db:seed`).
-// A lógica vive em src/seed.ts (reutilizável); aqui só instanciamos o client
-// e fechamos a conexão.
+// Seed runner (invoked by `prisma db seed` / `pnpm db:seed`).
+// The logic lives in src/seed.ts (reusable); here we only instantiate the client
+// and close the connection.
 
 import { PrismaClient } from "@prisma/client";
 import { seed } from "../src/seed.js";

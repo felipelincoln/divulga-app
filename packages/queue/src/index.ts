@@ -1,12 +1,13 @@
-// @divulga/queue — o substrato FILA: Postgres SELECT ... FOR UPDATE SKIP LOCKED.
+// @divulga/queue — the QUEUE substrate: Postgres SELECT ... FOR UPDATE SKIP LOCKED.
 //
-// A fila é PASSIVA e PUXADA. Não empurra, não conhece chip/produto/campanha (o
-// `post` viaja opaco dentro do Pedido). Verdade durável na tabela `pedido` +
-// `pedido_tombstone` + `lease_raia` (Postgres, RLS por conta_id via withConta).
-// Redis fica FORA do caminho da fila (reversão fundamentada do PLANO por BullMQ).
+// The queue is PASSIVE and PULLED. It does not push, knows nothing of
+// chip/product/campaign (the `post` travels opaque inside the Job). Durable truth
+// in the `job` + `job_tombstone` + `lane_lease` tables (Postgres, per-account_id
+// RLS via withAccount). Redis stays OFF the queue path (a reasoned reversal of the
+// PLAN's BullMQ).
 //
-// API: criarFila({ db }) → Fila com depositar / cancelar / reservarProximo /
-// ack / nack + ciclo de lease de raia + tickGating + reapers + onTerminal.
+// API: createQueue({ db }) → Queue with deposit / cancel / reserveNext / ack /
+// nack + lane lease cycle + tickGating + reapers + onTerminal.
 
 export const PACKAGE_NAME = "@divulga/queue";
 
@@ -20,9 +21,9 @@ export type {
   LaneLease,
   TerminalListener,
   Unsubscribe,
-  // Sabor de ids que os OBJETOS da fila (Pedido/Reserva) carregam — derivado dos
-  // campos desses objetos (sabor Zod). Consumidores que tocam Reserva devem usar
-  // ESTES aliases p/ casar sem casts (ver nota em types.ts).
+  // The id flavor that the queue's OBJECTS (Job/Reservation) carry — derived from
+  // those objects' fields (Zod flavor). Consumers that touch Reservation should use
+  // THESE aliases to match without casts (see the note in types.ts).
   JobId,
   AccountId,
   GroupId,

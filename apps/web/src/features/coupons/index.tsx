@@ -58,10 +58,10 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// ── tipos do backend (Prisma Cupom serializado via tRPC) ─────────────────────
-// tipo: "fixo_reais" | "percentual"; status: "ativo" | "inativo".
-// valor/tetoDesconto/minimoCompra são Decimal → string no fio; shopIdRestricao
-// é BigInt → string. validade* são ISO-string | null.
+// ── backend types (Prisma Cupom serialized via tRPC) ─────────────────────────
+// type: "fixed_reais" | "percentage"; status: "active" | "inactive".
+// value/discountCap/minPurchase are Decimal → string on the wire; shopIdRestriction
+// is BigInt → string. valid* are ISO-string | null.
 type CouponType = 'fixed_reais' | 'percentage'
 
 type CouponRow = {
@@ -109,8 +109,8 @@ function formatValidity(c: Pick<CouponRow, 'validUntil'>): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Form (criar/editar). datetime-local <-> ISO. Percentual EXIGE tetoDesconto
-// (regra de domínio espelhada no router: cupom percentual exige teto_desconto).
+// Form (create/edit). datetime-local <-> ISO. Percentage REQUIRES discountCap
+// (domain rule mirrored in the router: a percentage coupon requires teto_desconto).
 // ─────────────────────────────────────────────────────────────────────────────
 type FormState = {
   code: string
@@ -140,7 +140,7 @@ function rowToForm(c: CouponRow): FormState {
     discountCap: c.discountCap != null ? String(c.discountCap) : '',
     shopIdRestriction:
       c.shopIdRestriction != null ? String(c.shopIdRestriction) : '',
-    // ISO -> value de <input type=datetime-local> (YYYY-MM-DDTHH:mm)
+    // ISO -> value of <input type=datetime-local> (YYYY-MM-DDTHH:mm)
     validUntil: c.validUntil
       ? new Date(c.validUntil).toISOString().slice(0, 16)
       : '',
@@ -164,7 +164,7 @@ function CouponDialog({
 }) {
   const [form, setForm] = useState<FormState>(initial)
 
-  // re-semeia o form sempre que reabre / troca o alvo
+  // re-seeds the form whenever it reopens / the target changes
   function handleOpenChange(v: boolean) {
     if (v) setForm(initial)
     onOpenChange(v)
@@ -257,9 +257,9 @@ function CouponDialog({
           )}
 
           <div className='grid gap-2'>
-            {/* WIRE: o backend não tem "loja" — o campo mais próximo é
-                shopIdRestricao (restringe o cupom a uma loja Shopee por shop_id).
-                Mantemos como entrada numérica opcional. */}
+            {/* WIRE: the backend has no "store" — the closest field is
+                shopIdRestriction (restricts the coupon to one Shopee store by shop_id).
+                We keep it as an optional numeric input. */}
             <Label htmlFor='loja'>Loja (shop_id) — opcional</Label>
             <Input
               id='loja'
@@ -366,12 +366,12 @@ export function Coupons() {
     })
   )
 
-  // ── estado de UI ─────────────────────────────────────────────────────────
+  // ── UI state ───────────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false)
   const [editing, setEditing] = useState<CouponRow | null>(null)
   const [deleting, setDeleting] = useState<CouponRow | null>(null)
 
-  // Converte o form em input do router (string vazia → null/omitido).
+  // Converts the form into the router's input (empty string → null/omitted).
   function formToInput(f: FormState) {
     return {
       code: f.code.trim(),
@@ -526,7 +526,7 @@ export function Coupons() {
         )}
       </Main>
 
-      {/* ── Criar ──────────────────────────────────────────────────────────── */}
+      {/* ── Create ─────────────────────────────────────────────────────────── */}
       <CouponDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
@@ -536,7 +536,7 @@ export function Coupons() {
         onSubmit={(f) => create.mutate(formToInput(f))}
       />
 
-      {/* ── Editar ─────────────────────────────────────────────────────────── */}
+      {/* ── Edit ───────────────────────────────────────────────────────────── */}
       {editing && (
         <CouponDialog
           open={!!editing}
@@ -550,7 +550,7 @@ export function Coupons() {
         />
       )}
 
-      {/* ── Arquivar (confirm) ─────────────────────────────────────────────── */}
+      {/* ── Archive (confirm) ──────────────────────────────────────────────── */}
       <AlertDialog
         open={!!deleting}
         onOpenChange={(v) => !v && setDeleting(null)}

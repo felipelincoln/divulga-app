@@ -1,21 +1,21 @@
-// @divulga/api — router MÉTRICAS.
+// @divulga/api — METRICS router.
 //
-// 03-api-contratos §7. TODAS read-only (query), com `janela` explícita e cada
-// número rotulado pela fonte (fonte_confiabilidade: firme|defasada|piso). Este
-// router NÃO agrega nada por conta própria: delega às consultas JÁ PRONTAS de
-// @divulga/domain (metricas), que já devolvem janela + fonte_confiabilidade +
-// nao_atribuido. O router só:
-//   - valida {desde, ate} (z.coerce.date) + campanhaId quando exigido;
-//   - impõe o teto de janela (date-range <= 90 dias);
-//   - injeta ctx.contaId (single-workspace — NUNCA vem do input) e ctx.db.
+// 03-api-contratos §7. ALL read-only (query), with an explicit `janela` (window)
+// and each number labeled by source (fonte_confiabilidade: firme|defasada|piso).
+// This router does NOT aggregate anything on its own: it delegates to the
+// ALREADY-BUILT queries in @divulga/domain (metricas), which already return
+// window + fonte_confiabilidade + nao_atribuido. The router only:
+//   - validates {since, until} (z.coerce.date) + campaignId when required;
+//   - enforces the window ceiling (date-range <= 90 days);
+//   - injects ctx.accountId (single-workspace — NEVER from the input) and ctx.db.
 //
-// Mapeamento procedure → função de domínio (03-api §7):
-//   visaoGeral   → visaoGeral(contaId, { desde, ate, client }).
-//   porCampanha  → porCampanha(contaId, { desde, ate, client }).
-//   porGrupo     → porGrupo(contaId, campanhaId, { desde, ate, client }).
-//   funil        → funil(contaId, campanhaId, { desde, ate, client }).
-//   leitores     → leitores(contaId, { desde, ate, campanhaId?, client }).
-//   captacao     → captacao(contaId, { desde, ate, client }).
+// Procedure → domain function mapping (03-api §7):
+//   overview     → overview(accountId, { since, until, client }).
+//   byCampaign   → byCampaign(accountId, { since, until, client }).
+//   byGroup      → byGroup(accountId, campaignId, { since, until, client }).
+//   funnel       → funnel(accountId, campaignId, { since, until, client }).
+//   readers      → readers(accountId, { since, until, campaignId?, client }).
+//   acquisition  → acquisition(accountId, { since, until, client }).
 
 import { z } from "zod";
 
@@ -32,12 +32,12 @@ import { router, publicProcedure } from "../trpc.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
-/** Teto de janela: 90 dias (em ms). 03-api §Decisões: "janela ≤90 dias". */
+/** Window ceiling: 90 days (in ms). 03-api §Decisões: "janela ≤90 dias". */
 const WINDOW_MAX_MS = 90 * 24 * 60 * 60 * 1000;
 
 /**
- * Período {desde, ate}: aceita ISO string ou epoch (z.coerce.date). Valida
- * desde < ate e date-range <= 90d — caso contrário BAD_REQUEST (via Zod).
+ * Period {since, until}: accepts ISO string or epoch (z.coerce.date). Validates
+ * since < until and date-range <= 90d — otherwise BAD_REQUEST (via Zod).
  */
 const periodInput = z
   .object({
@@ -53,7 +53,7 @@ const periodInput = z
     path: ["ate"],
   });
 
-/** Período + a campanha-alvo (por-grupo / funil exigem campanha_id). */
+/** Period + the target campaign (by-group / funnel require campaign_id). */
 const periodWithCampaign = z
   .object({
     campaignId: z.string().uuid(),
@@ -69,7 +69,7 @@ const periodWithCampaign = z
     path: ["ate"],
   });
 
-/** Período + campanha OPCIONAL (leitores filtra por campanha quando vier). */
+/** Period + OPTIONAL campaign (readers filters by campaign when provided). */
 const periodCampaignOptional = z
   .object({
     campaignId: z.string().uuid().optional(),
@@ -90,9 +90,9 @@ const periodCampaignOptional = z
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const metricsRouter = router({
-  // ── VISÃO GERAL (KPIs de topo) ──────────────────────────────────────────────
+  // ── OVERVIEW (top-line KPIs) ────────────────────────────────────────────────
   // cliques(firme) + comissao_estimada/confirmada(defasada) + entregas +
-  // leitores_distintos(piso) + nao_atribuido. Janela explícita no payload.
+  // leitores_distintos(piso) + nao_atribuido. Explicit window in the payload.
   overview: publicProcedure.input(periodInput).query(async ({ ctx, input }) => {
     return overview(ctx.accountId, {
       since: input.since,
@@ -101,7 +101,7 @@ export const metricsRouter = router({
     });
   }),
 
-  // ── POR CAMPANHA ────────────────────────────────────────────────────────────
+  // ── BY CAMPAIGN ─────────────────────────────────────────────────────────────
   // [{ campanha_id, cliques, conversoes, comissao_estimada, comissao_confirmada,
   //   entregas }] + fonte_cliques(firme)/fonte_comissao(defasada) + nao_atribuido.
   byCampaign: publicProcedure.input(periodInput).query(async ({ ctx, input }) => {
@@ -112,7 +112,7 @@ export const metricsRouter = router({
     });
   }),
 
-  // ── POR GRUPO (de uma campanha; detecção de grupo morto pelo clique) ─────────
+  // ── BY GROUP (of a campaign; dead-group detection via the click) ─────────────
   byGroup: publicProcedure.input(periodWithCampaign).query(async ({ ctx, input }) => {
     return byGroup(ctx.accountId, input.campaignId, {
       since: input.since,
@@ -121,7 +121,7 @@ export const metricsRouter = router({
     });
   }),
 
-  // ── FUNIL (envio → clique → conversão; sem chaves → para no clique, flag) ────
+  // ── FUNNEL (send → click → conversion; no keys → stops at the click, flag) ───
   funnel: publicProcedure.input(periodWithCampaign).query(async ({ ctx, input }) => {
     return funnel(ctx.accountId, input.campaignId, {
       since: input.since,
@@ -130,8 +130,8 @@ export const metricsRouter = router({
     });
   }),
 
-  // ── LEITORES (recibo de leitura = PISO; ranking por LID pseudônimo) ──────────
-  // campanha_id OPCIONAL: quando vier, casa o recibo por messageId→envio.
+  // ── READERS (read receipt = FLOOR; ranking by pseudonymous LID) ─────────────
+  // campaign_id OPTIONAL: when provided, matches the receipt by messageId→send.
   readers: publicProcedure
     .input(periodCampaignOptional)
     .query(async ({ ctx, input }) => {
@@ -143,7 +143,7 @@ export const metricsRouter = router({
       });
     }),
 
-  // ── CAPTAÇÃO (cliques de convite por link/origem + clique_sem_grupo_elegivel) ─
+  // ── ACQUISITION (invite clicks by link/source + clique_sem_grupo_elegivel) ───
   acquisition: publicProcedure.input(periodInput).query(async ({ ctx, input }) => {
     return acquisition(ctx.accountId, {
       since: input.since,

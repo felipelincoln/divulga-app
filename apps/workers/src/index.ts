@@ -1,22 +1,22 @@
-// @divulga/workers — RUNNER fino que liga o módulo CHIPS ao Transport real + fila.
+// @divulga/workers — thin RUNNER wiring the CHIPS module to the real Transport + queue.
 //
-// Compõe (DESIGN §0): por chip ativo um ChipRunner (1 socket, 1 conjunto de raias,
-// 1 sessão, 1 cadência + heartbeat de lease de raia); por conta um Reaper, um
-// Relay, um Supervisor de chips e um Feedback de disparo singletons. O auth
-// load/save delega a @divulga/crypto via AuthStore. A LÓGICA mora em
-// @divulga/domain/chips; aqui só fiação/IO.
+// Composition (DESIGN §0): per active chip one ChipRunner (1 socket, 1 set of lanes,
+// 1 session, 1 cadence + lane-lease heartbeat); per account a Reaper, a Relay, a
+// chips Supervisor, and a blast Feedback as singletons. Auth load/save delegates
+// to @divulga/crypto via AuthStore. The LOGIC lives in @divulga/domain/chips;
+// here only wiring/IO.
 //
-// FIAÇÃO DE RUNTIME (orquestracao-chips.md / integracao-zap.md / disparo-rapido.md):
-//  - `iniciarOrquestracao` sobe os loops (relay → feedback → reaper → supervisor)
-//    com UM AbortSignal raiz e UM `PublicadorSse` injetado; devolve `{parar}`.
-//  - `iniciarChip` monta o transporte REAL (Baileys) e liga os callbacks da
-//    SessaoChip ao publicador. REAL-ONLY: não há toggle nem pareamento fake.
-//  - UMA instância de `Fila` é compartilhada por TODOS os loops: `onTerminal`
-//    vive in-memory na instância, então o ack do chip e o feedback de disparo
-//    têm de puxar/escutar a MESMA `Fila` (senão o listener nunca dispara).
+// RUNTIME WIRING (orquestracao-chips.md / integracao-zap.md / disparo-rapido.md):
+//  - `startOrchestration` brings up the loops (relay → feedback → reaper → supervisor)
+//    with ONE root AbortSignal and ONE injected `SsePublisher`; returns `{stop}`.
+//  - `startChip` builds the REAL transport (Baileys) and wires the ChipSession
+//    callbacks to the publisher. REAL-ONLY: no toggle, no fake pairing.
+//  - ONE `Queue` instance is shared by ALL loops: `onTerminal` lives in-memory on
+//    the instance, so the chip ack and the blast feedback must pull/listen on the
+//    SAME `Queue` (otherwise the listener never fires).
 //
-// Em PROD api e workers são processos separados e o publicador vira um adaptador
-// Redis (// WIRE-PROD); aqui o publicador default é no-op.
+// In PROD api and workers are separate processes and the publisher becomes a Redis
+// adapter (// WIRE-PROD); here the default publisher is no-op.
 
 import { prisma, withAccount, DEFAULT_ACCOUNT } from "@divulga/db";
 import { createQueue } from "@divulga/queue";
@@ -68,7 +68,7 @@ import type {
   Transport,
   GroupReaderTransport,
 } from "@divulga/contracts";
-// Ids no sabor que os objetos da fila/domínio carregam (casa sem casts).
+// Ids in the flavor the queue/domain objects carry (matches without casts).
 import type { AccountId, ChipId, Queue, GroupId, Unsubscribe } from "@divulga/queue";
 import {
   Assigner,
@@ -108,8 +108,8 @@ import {
 
 export const APP_NAME = "@divulga/workers";
 
-// Borda das chaves Shopee da conta (decifra + monta o client real). Re-exportado
-// p/ a api (acionadores) usar a MESMA resolução por-conta. (C7)
+// Account Shopee-keys edge (decrypts + builds the real client). Re-exported so the
+// api (triggers) uses the SAME per-account resolution. (C7)
 export {
   decryptedAccountKeys,
   shopeeForAccount,
@@ -118,8 +118,8 @@ export {
   type AccountKeyState,
 } from "./shopee-account.js";
 
-// Ponte de runtime dos CONTROLES (reverter): handles vivos (Fila + registry) que
-// a borda da api alcança no all-in-one. (C11/C12)
+// Runtime bridge for the CONTROLS (revert): live handles (Queue + registry) that
+// the api edge reaches in the all-in-one. (C11/C12)
 export {
   publishRuntimeControls,
   clearRuntimeControls,
@@ -128,9 +128,9 @@ export {
 } from "./controls-runtime.js";
 
 const LEASE_TTL_MS = 30_000;
-const LANE_LEASE_TTL_MS = 120_000; // ≥ 3–4× o piso de cadência típico
+const LANE_LEASE_TTL_MS = 120_000; // ≥ 3–4× the typical cadence floor
 
-// Mapa de reação (link-status) → emoji do wire. ⌛ na chegada; ✅/⚠️/❌ no fecho.
+// Reaction map (link-status) → wire emoji. ⌛ on arrival; ✅/⚠️/❌ on close.
 const EMOJI: Record<"hourglass" | FinalReaction, string> = {
   hourglass: "⌛", // ⌛
   check: "✅", // ✅
@@ -139,21 +139,21 @@ const EMOJI: Record<"hourglass" | FinalReaction, string> = {
 };
 
 // ───────────────────────────────────────────────────────────────────────────
-// PublicadorSse — contrato FINO que a borda de runtime (apps/api/dev.ts) ligará
-// ao SseBus + Topicos. Definido AQUI (não em @divulga/api) p/ manter a
-// dependência num sentido só: dev.ts (api) importa @divulga/workers, nunca o
-// contrário. Em prod o adaptador Redis implementa a mesma interface.
+// SsePublisher — THIN contract that the runtime edge (apps/api/dev.ts) will wire
+// to the SseBus + Topics. Defined HERE (not in @divulga/api) to keep the
+// dependency one-way: dev.ts (api) imports @divulga/workers, never the reverse.
+// In prod the Redis adapter implements the same interface.
 // ───────────────────────────────────────────────────────────────────────────
 export interface SsePublisher {
-  /** Transição de sessão de um chip (/stream/chips/:id/session + /stream/chips). */
+  /** A chip's session transition (/stream/chips/:id/session + /stream/chips). */
   session(
     chipId: string,
     event: "qr" | "open" | "logged_out" | "parked",
     data: unknown,
   ): void;
-  /** Débito de saldo ao vivo (/stream/chips). */
+  /** Live balance debit (/stream/chips). */
   balance(chipId: string, remaining: number, day: string): void;
-  /** Feedback terminal por grupo de um disparo rápido (/stream/disparos/:id). */
+  /** Per-group terminal feedback for a quick blast (/stream/disparos/:id). */
   blastTerminal(
     blastId: string,
     groupId: string,
@@ -161,7 +161,7 @@ export interface SsePublisher {
   ): void;
 }
 
-/** Publicador NO-OP (worker standalone em prod sem SSE local; // WIRE-PROD). */
+/** NO-OP publisher (standalone worker in prod without local SSE; // WIRE-PROD). */
 export const PUBLISHER_NOOP: SsePublisher = {
   session: () => {},
   balance: () => {},
@@ -169,10 +169,10 @@ export const PUBLISHER_NOOP: SsePublisher = {
 };
 
 // ───────────────────────────────────────────────────────────────────────────
-// NotificacoesPort — adaptador da borda ligado à conta. Os emissores do domínio
-// (reaper varredor de cobertura → grupo_descoberto; pipeline → chaves_shopee/
-// resolucao_indisponivel) recebem esta porta MÍNIMA. Best-effort: NUNCA propaga
-// throw (notificação é efeito colateral, fora do caminho crítico).
+// NotificationsPort — account-bound edge adapter. The domain emitters (reaper
+// coverage sweeper → grupo_descoberto; pipeline → chaves_shopee/
+// resolucao_indisponivel) receive this MINIMAL port. Best-effort: NEVER
+// propagates a throw (a notification is a side effect, off the critical path).
 // ───────────────────────────────────────────────────────────────────────────
 function createNotifPort(accountId: string): NotificationsPort {
   return {
@@ -194,7 +194,7 @@ function createNotifPort(accountId: string): NotificationsPort {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// sleep cancelável por AbortSignal (compartilhado pelos loops dirigidos por relógio).
+// AbortSignal-cancelable sleep (shared by the clock-driven loops).
 // ───────────────────────────────────────────────────────────────────────────
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0 || signal.aborted) return Promise.resolve();
@@ -210,11 +210,11 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// AuthStore Prisma+crypto — cripto/PG ficam FORA do transporte. DESIGN §8.
+// Prisma+crypto AuthStore — crypto/PG stay OUTSIDE the transport. DESIGN §8.
 // ───────────────────────────────────────────────────────────────────────────
 function createAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
-  // O EncryptedBlob carrega campos binários em base64 (text); as colunas
-  // chip_auth.{blob_cifrado,iv,tag} são Bytes — ponte base64 ↔ Buffer na borda.
+  // The EncryptedBlob carries binary fields as base64 (text); the columns
+  // chip_auth.{encryptedBlob,iv,tag} are Bytes — base64 ↔ Buffer bridge at the edge.
   return {
     async loadAuth(): Promise<unknown | null> {
       const row = await prisma.chipAuth.findUnique({ where: { chipId } });
@@ -247,29 +247,29 @@ function createAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Bootstrap de um ChipRunner ligado ao Transport real.
+// Bootstrap of a ChipRunner wired to the real Transport.
 // ───────────────────────────────────────────────────────────────────────────
 export interface RunnerHandle {
   runner: ChipRunner;
   session: ChipSession;
   heartbeat: LaneHeartbeat;
   transport: LabeledTransport;
-  /** Recomputa a cadência do chip vivo (A7: passo de rampa / reset diário). */
+  /** Recomputes the live chip's cadence (A7: ramp step / daily reset). */
   reconfigureCadence: (cfg: CadenceConfig) => void;
   /**
-   * Botão "Atualizar": re-fetch + reconcilia + atualiza o estado VIVO do runner
-   * (raias + jidCache), não só o banco — senão grupo novo/reapado não chega ao
-   * roteamento até o próximo discovery. §refresh-membros (audit #5/#6).
+   * "Refresh" button: re-fetch + reconcile + update the runner's LIVE state
+   * (lanes + jidCache), not just the DB — otherwise a new/reaped group never
+   * reaches routing until the next discovery. §refresh-membros (audit #5/#6).
    */
   resyncMembership: () => Promise<{ groups: number; reaped: number }>;
   stop: () => Promise<void>;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// RegistryChips — port MÍNIMO que o supervisor expõe p/ os schedulers
-// (rampa/reset/reação) alcançarem um chip VIVO: resolver seu transporte (revoke/
-// react) e recomputar sua cadência (A7). Sem isto os schedulers só tocariam o DB
-// e o runtime do chip ficaria defasado até o próximo boot.
+// ChipsRegistry — MINIMAL port the supervisor exposes so the schedulers
+// (ramp/reset/reaction) can reach a LIVE chip: resolve its transport (revoke/
+// react) and recompute its cadence (A7). Without it the schedulers would only
+// touch the DB and the chip's runtime would lag until the next boot.
 // ───────────────────────────────────────────────────────────────────────────
 export interface ChipsRegistry {
   handle(chipId: string): RunnerHandle | undefined;
@@ -277,18 +277,19 @@ export interface ChipsRegistry {
   all(): Array<{ chipId: string; handle: RunnerHandle }>;
 }
 
-// Deps de PIPELINE da ingestão por CONTA: Shopee real JÁ com as chaves da conta
-// (C7 — memoizado por contaId, TTL curto), Prisma + notif. Sem isto a ingestão
-// resolveria com a fachada só-central e `converterAfiliado` nunca geraria link
-// real. Notif liga a porta da conta (chaves_shopee/resolucao_indisponivel).
+// PIPELINE deps for per-ACCOUNT ingestion: real Shopee ALREADY holding the
+// account keys (C7 — memoized by accountId, short TTL), Prisma + notif. Without
+// it ingestion would resolve with the central-only facade and the affiliate
+// conversion would never generate a real link. Notif wires the account port
+// (chaves_shopee/resolucao_indisponivel).
 async function pipelineDepsOfAccount(accountId: string): Promise<PipelineDeps> {
   return {
     shopee: await shopeeForAccount(accountId),
     db: prisma,
     notif: createNotifPort(accountId),
-    // CLICK-TRACKING: embrulha o link real do produto no redirect_wrapper → o
-    // link do post vira a URL curta `/r/:slug` (slug curto inadivinhável =
-    // chave; get-or-create idempotente por campanha×grupo, dentro de withConta/RLS).
+    // CLICK-TRACKING: wraps the real product link in the redirect_wrapper → the
+    // post's link becomes the short URL `/r/:slug` (unguessable short slug =
+    // key; idempotent get-or-create per campaign×group, inside withAccount/RLS).
     wrapper: createWrapperPort({
       db: prisma,
       baseUrl: process.env.REDIRECT_BASE_URL!,
@@ -297,24 +298,25 @@ async function pipelineDepsOfAccount(accountId: string): Promise<PipelineDeps> {
 }
 
 /**
- * Resolve o HERO do card ANTES do envio e o anexa em `content.previa.hero`
- * (imagem CHEIA + thumb 192px + dimensões). O transporte FAZ UPLOAD da imagem
- * cheia (waUploadToServer) e monta o `highQualityThumbnail` do WAUrlInfo →
- * HERO GRANDE do WhatsApp. Compõe pela imagem segura (`previa.imagem`, ref
- * opaca) via `comporHero` (fetch anti-SSRF + sharp). MEMOIZA por (url,mode,bg) —
- * o MESMO produto fanado p/ N grupos compõe 1× só. Falha (fetch/sharp) → LOGA e
- * segue SEM hero (fallback: preview pequeno/nada; nunca bloqueia o envio).
+ * Resolves the card's HERO BEFORE the send and attaches it on `content.preview.hero`
+ * (FULL image + 192px thumb + dimensions). The transport UPLOADS the full image
+ * (waUploadToServer) and builds the WAUrlInfo's `highQualityThumbnail` →
+ * WhatsApp's LARGE HERO. Composes from the safe image (`preview.image`, opaque
+ * ref) via `composeHero` (anti-SSRF fetch + sharp). MEMOIZES by (url,mode,bg) —
+ * the SAME product fanned out to N groups composes only ONCE. Failure (fetch/sharp)
+ * → LOGS and proceeds WITHOUT hero (fallback: small preview/nothing; never blocks
+ * the send).
  *
- * Envolve o `send` do transporte na borda (worker), mantendo o objeto/typo
- * `BaileysTransport` intacto — o domínio (ChipRunner) continua chamando `send`
- * sem saber da resolução.
+ * Wraps the transport's `send` at the edge (worker), keeping the
+ * `BaileysTransport` object/type intact — the domain (ChipRunner) keeps calling
+ * `send` unaware of the resolution.
  */
 function wireThumbnailResolution(
   transport: { send: BaileysTransportSend },
   chipId: string,
 ): void {
-  // Cache por (url,mode,bg) → Promise<HeroComposto|null>: dedup do fan-out do
-  // mesmo produto (N grupos) e dos reenvios determinísticos.
+  // Cache by (url,mode,bg) → Promise<ComposedHero|null>: dedups the fan-out of
+  // the same product (N groups) and the deterministic resends.
   const memo = new Map<string, Promise<ComposedHero | null>>();
   const sendOriginal = transport.send.bind(transport);
 
@@ -333,7 +335,7 @@ function wireThumbnailResolution(
       }
       const hero = await p;
       if (hero) {
-        // Anexa sem mutar o post persistido: spread raso da prévia.
+        // Attaches without mutating the persisted post: shallow spread of the preview.
         content = {
           ...content,
           preview: {
@@ -358,7 +360,7 @@ type BaileysTransportSend = (
   messageId: MessageId,
 ) => Promise<import("@divulga/contracts").SendAck>;
 
-/** Horas da janela ativa de chips da conta (base do piso de cadência). */
+/** Hours of the account's active chips window (basis for the cadence floor). */
 function windowHoursOfAccount(
   window: { hour_start: number; hour_end: number } | null | undefined,
 ): number {
@@ -366,8 +368,8 @@ function windowHoursOfAccount(
 }
 
 /**
- * A7 — monta a `CadenciaConfig` de um chip p/ um limite efetivo do dia. O MESMO
- * efeito que o boot, a rampa e o reset disparam (extraído p/ não divergir).
+ * A7 — builds a chip's `CadenceConfig` for an effective day limit. The SAME
+ * effect that boot, ramp, and reset trigger (extracted so they don't diverge).
  */
 function cadenceConfigOfChip(
   chip: { jitterMinMs?: number; jitterMaxMs?: number } | null,
@@ -388,21 +390,21 @@ export interface StartChipOpts {
   accountTz: string;
   keys: KeyProvider;
   signal: AbortSignal;
-  /** A MESMA Fila dos demais loops (onTerminal in-memory por instância). */
+  /** The SAME Queue as the other loops (onTerminal in-memory per instance). */
   queue: Queue;
-  /** Borda de runtime (SSE). Default no-op (worker standalone). */
+  /** Runtime edge (SSE). Defaults to no-op (standalone worker). */
   publisher?: SsePublisher;
   /**
-   * Resolve o transporte de QUALQUER chip vivo (revogar-ao-confirmar precisa do
-   * número que despachou, não necessariamente este). Opcional — sem ele o
-   * revoke vira no-op "nao_acionavel". Fiado pelo supervisor com seu registry.
+   * Resolves the transport of ANY live chip (revoke-on-confirm needs the number
+   * that dispatched, not necessarily this one). Optional — without it the revoke
+   * becomes a "nao_acionavel" no-op. Wired by the supervisor with its registry.
    */
   transportByChip?: (chipId: string) => Transport | null;
 }
 
-// ── MEMBERSHIP — reconciliação + reaper + delta (refresh de membros) ─────────
-// Salt POR CONTA (cache de processo) p/ hashPseudonimo das identidades de membro.
-// Lido 1× de Conta.metricaSalt. Sem salt → tracking de membro degradado (pula).
+// ── MEMBERSHIP — reconcile + reaper + delta (member refresh) ─────────────────
+// PER-ACCOUNT salt (process cache) for hashPseudonym of member identities. Read
+// once from Account.metricSalt. Without salt → member tracking degraded (skips).
 const saltCache = new Map<string, string>();
 async function saltOfAccount(accountId: string): Promise<string> {
   const cached = saltCache.get(accountId);
@@ -416,13 +418,14 @@ async function saltOfAccount(accountId: string): Promise<string> {
   return salt;
 }
 
-// Dedup de POOL: o MESMO group-participants.update chega em TODO chip que
-// participa do grupo. Aplica o delta 1× por evento numa janela curta; sem isso
-// o membros_count inflaria ×N(chips). Módulo-level de propósito (compartilhado
-// entre TODAS as sessões deste processo).
-// Limitação aceita (audit #4): a chave é por CONTEÚDO (o payload do Baileys não
-// traz event-id), então add→sai→re-add do MESMO membro pelo MESMO autor em <60s
-// colide e o 2º +1 é perdido (sub-conta 1). Auto-corrige no reconcile/pull-24h.
+// POOL dedup: the SAME group-participants.update reaches EVERY chip that
+// participates in the group. Applies the delta once per event within a short
+// window; without it membersCount would inflate by ×N(chips). Module-level on
+// purpose (shared across ALL sessions in this process).
+// Accepted limitation (audit #4): the key is by CONTENT (the Baileys payload
+// carries no event-id), so add→leave→re-add of the SAME member by the SAME
+// author within <60s collides and the 2nd +1 is lost (undercounts by 1).
+// Self-corrects on reconcile/24h-pull.
 const DEDUP_DELTA_MS = 60_000;
 const dedupDelta = new Map<string, number>();
 function deltaUnseen(key: string, now: number): boolean {
@@ -437,11 +440,11 @@ function deltaUnseen(key: string, now: number): boolean {
   return true;
 }
 
-// Reconciliação por DIFERENÇA DE CONJUNTOS a partir de um snapshot COMPLETO
-// (groupFetchAllParticipating): upsert dos presentes (membership=ativo, count
-// absoluto + carimbo de frescor) E reaper dos ausentes (este chip saiu →
-// participa=false; sem NENHUM chip cobrindo → membership=saiu). O reaper só roda
-// em snapshot NÃO-VAZIO — um fetch vazio/transitório jamais zera a cobertura.
+// SET-DIFFERENCE reconciliation from a COMPLETE snapshot
+// (groupFetchAllParticipating): upserts the present ones (membership=active,
+// absolute count + freshness stamp) AND reaps the absent ones (this chip left →
+// participates=false; with NO chip covering → membership=left). The reaper only
+// runs on a NON-EMPTY snapshot — an empty/transient fetch never zeroes coverage.
 async function reconcileMembershipDb(
   accountId: string,
   chipId: string,
@@ -457,9 +460,10 @@ async function reconcileMembershipDb(
       for (const g of groups) {
         const group = await tx.group.upsert({
           where: { accountId_jid: { accountId, jid: g.jid } },
-          // UPDATE NÃO toca membership: preserva curado/cheio/inelegivel já
-          // definidos (a promoção saiu/descoberto→ativo é condicional abaixo).
-          // CREATE nasce 'ativo'. (audit #1: não rebaixar a curadoria do usuário.)
+          // UPDATE does NOT touch membership: preserves an already-set
+          // curated/full/ineligible (the left/discovered→active promotion is
+          // conditional below). CREATE starts 'active'. (audit #1: don't
+          // downgrade the user's curation.)
           update: {
             subject: g.subject,
             ...(g.members != null && g.members > 0
@@ -476,8 +480,8 @@ async function reconcileMembershipDb(
               : {}),
           },
         });
-        // Reentrou no grupo (ou recém-descoberto) → promove a 'ativo'; NUNCA
-        // rebaixa curado/cheio/inelegivel.
+        // Re-joined the group (or just discovered) → promotes to 'active'; NEVER
+        // downgrades curated/full/ineligible.
         if (group.membership === "discovered" || group.membership === "left") {
           await tx.group.update({
             where: { id: group.id },
@@ -492,10 +496,10 @@ async function reconcileMembershipDb(
         present.add(g.jid);
         out.push({ id: group.id, jid: g.jid });
 
-        // ── DIFF DE MEMBROS (join/left por diferença de conjuntos) ──
-        // Só com lista REAL de participantes (um fetch sem lista NÃO zera o
-        // conjunto). atual = hashes do snapshot; existente = grupo_membro.
-        // Cold-start (existente vazio) = baseline: semeia SEM gerar join.
+        // ── MEMBER DIFF (join/left by set difference) ──
+        // Only with a REAL participant list (a fetch without a list does NOT
+        // zero the set). current = snapshot hashes; existing = groupMember.
+        // Cold-start (existing empty) = baseline: seeds WITHOUT generating joins.
         const list = g.participants;
         if (salt && Array.isArray(list) && list.length > 0) {
           const current = new Set(list.map((p) => hashPseudonym(salt, p)));
@@ -532,9 +536,9 @@ async function reconcileMembershipDb(
               where: { groupId: group.id, userHash: { in: left } },
             });
           }
-          // membros_count = COUNT(grupo_membro) — fonte ÚNICA (a UNIÃO real entre
-          // chips, não a visão de 1 chip via atual.size). Mesma fonte do push →
-          // os dois escritores convergem (audit #1/#2).
+          // membersCount = COUNT(groupMember) — SINGLE source (the real UNION
+          // across chips, not a single chip's view via current.size). Same source
+          // as the push → the two writers converge (audit #1/#2).
           const total = await tx.groupMember.count({ where: { groupId: group.id } });
           await tx.group.update({
             where: { id: group.id },
@@ -572,14 +576,14 @@ async function reconcileMembershipDb(
       return { groups: out, reaped };
     },
     prisma,
-    { timeout: 60_000, maxWait: 5_000 }, // reconcile grande não pode estourar 5s
+    { timeout: 60_000, maxWait: 5_000 }, // a large reconcile must not blow past 5s
   );
 }
 
-// Botão "Atualizar" (e pega grupo novo): re-fetch COMPLETO por chip vivo +
-// reconcilia (com reaper). Awaitable, devolve resumo, recalcula a atribuição no
-// fim para o roteador refletir grupos novos/reapados. No-op se a orquestração
-// não roda NESTE processo (deploy split).
+// "Refresh" button (and picks up new groups): COMPLETE re-fetch per live chip +
+// reconcile (with reaper). Awaitable, returns a summary, recomputes the
+// assignment at the end so the router reflects new/reaped groups. No-op if the
+// orchestration does not run in THIS process (split deploy).
 export async function resyncAccountGroups(
   accountId: string,
 ): Promise<{ chips: number; groups: number; reaped: number }> {
@@ -588,10 +592,10 @@ export async function resyncAccountGroups(
   let chips = 0;
   let groups = 0;
   let reaped = 0;
-  // Delega ao runner VIVO de cada chip: ele faz fetch + reconcilia + atualiza o
-  // próprio estado (raias + jidCache), não só o banco (audit #5/#6). Chip sem
-  // socket vivo / fetch que falha → ressincronizarChip rejeita/null → pula (NÃO
-  // reapa por engano). `grupos` soma por chip (cosmético no toast).
+  // Delegates to each chip's LIVE runner: it fetches + reconciles + updates its
+  // own state (lanes + jidCache), not just the DB (audit #5/#6). A chip without a
+  // live socket / a failing fetch → resyncChip rejects/null → skips (does NOT
+  // reap by mistake). `groups` sums per chip (cosmetic in the toast).
   for (const chipId of rt.allChips()) {
     const r = await rt.resyncChip(chipId).catch(() => null);
     if (!r) continue;
@@ -607,55 +611,55 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   const pub = opts.publisher ?? PUBLISHER_NOOP;
   const dispatchStore = new DispatchStore({ db: prisma });
   const assigner = new Assigner({ db: prisma });
-  // C2 — echo-guard DURÁVEL (chip_outbound_durable): sobrevive a restart, então
-  // a msg fromMe deste chip nunca re-vira ingestão. `marcar` é idempotente por
-  // PK [chip_id,message_id]; o reenvio determinístico continua no-op.
+  // C2 — DURABLE echo-guard (chip_outbound_durable): survives restart, so this
+  // chip's fromMe msg never re-becomes ingestion. `mark` is idempotent by
+  // PK [chip_id,message_id]; the deterministic resend stays a no-op.
   const echoGuard = createEchoGuard(prismaEchoStore({ db: prisma, accountId }));
 
-  // AbortController POR CHIP, encadeado ao sinal raiz: descer o chip
-  // (disable/archive/logout) aborta o loop deste runner SEM derrubar os demais.
-  // O sinal raiz continua abortando todos (shutdown global).
+  // PER-CHIP AbortController, chained to the root signal: taking the chip down
+  // (disable/archive/logout) aborts this runner's loop WITHOUT bringing the
+  // others down. The root signal still aborts all of them (global shutdown).
   const acChip = new AbortController();
   if (signal.aborted) acChip.abort();
   else signal.addEventListener("abort", () => acChip.abort(), { once: true });
   const chipSignal = acChip.signal;
 
-  // Estado mutável de raias detidas (epoch p/ heartbeat).
+  // Mutable state of held lanes (epoch for the heartbeat).
   let lanes: GroupId[] = [];
   const epochByLane = new Map<string, number>();
 
-  // leaseGuard = "posso deter o socket?" — single-owner do socket + raia. Verdade:
-  //  - SEM raias atribuídas ainda (raias.length===0): aguardando atribuição/discovery
-  //    → PODE abrir (é o discovery que descobre os grupos e gera a atribuição);
-  //  - COM raias atribuídas: só detém o socket se detém o lease de ≥1 raia
-  //    (epochPorRaia populado a cada reserva via onRaiasDetidas). Sem lease real,
-  //    NÃO abre (anti split-brain). // antes epochPorRaia ficava SEMPRE vazio.
+  // leaseGuard = "may I hold the socket?" — single-owner of the socket + lane. True:
+  //  - WITHOUT lanes assigned yet (lanes.length===0): awaiting assignment/discovery
+  //    → MAY open (discovery is what finds the groups and produces the assignment);
+  //  - WITH lanes assigned: only holds the socket if it holds the lease of ≥1 lane
+  //    (epochByLane populated on each reservation via onHeldLanes). Without a real
+  //    lease, does NOT open (anti split-brain). // before, epochByLane was ALWAYS empty.
   const leaseGuard = async (): Promise<boolean> => lanes.length === 0 || epochByLane.size > 0;
 
-  // REAL-ONLY: o transporte é SEMPRE o Baileys real (sem toggle, sem fake).
+  // REAL-ONLY: the transport is ALWAYS the real Baileys (no toggle, no fake).
   const transport = createTransport({
     authStore: createAuthStore(chipId, keys),
     config: { jitter_min_ms: 1000, jitter_max_ms: 5000 },
     leaseGuard,
-    // ponte de brand: o transporte usa o ChipId manual de contracts; o domínio/
-    // fila usam o sabor Zod. Mesmo string em runtime.
+    // brand bridge: the transport uses the manual ChipId from contracts; the
+    // domain/queue use the Zod flavor. Same string at runtime.
     chip_id: chipId as never,
     echoGuard,
   });
 
-  // RUNTIME (imagem): resolve a thumb do card ANTES do envio e a anexa em
-  // content.previa.thumbnailJpeg (memoizado por url/mode/bg p/ o fan-out do
-  // mesmo produto). O transporte continua burro (só repassa o Buffer pronto).
+  // RUNTIME (image): resolves the card's thumb BEFORE the send and attaches it on
+  // content.preview.hero (memoized by url/mode/bg for the same product's fan-out).
+  // The transport stays dumb (just relays the ready Buffer).
   wireThumbnailResolution(transport, chipId);
 
-  // RECIBOS (§3) — onReceipts é per-chip (transporte etiquetado). O recibo NÃO
-  // muda estado de sessão, então é ligado AQUI direto no transporte (fora da
-  // SessaoChip). persistirRecibos faz upsert idempotente por participante; o
-  // callback é best-effort (try/catch) p/ que um recibo nunca derrube o runner.
+  // RECEIPTS (§3) — onReceipts is per-chip (labeled transport). A receipt does NOT
+  // change session state, so it's wired HERE directly on the transport (outside
+  // ChipSession). persistReceipts does an idempotent upsert per participant; the
+  // callback is best-effort (try/catch) so a receipt never brings the runner down.
   const unsubReceipts = transport.onReceipts((receipts: ReceiptsEvent) => {
-    // Salt lido por-evento (cacheado quando não-vazio) — NÃO congelado no boot,
-    // p/ não ficar preso em "" se o salt for provisionado depois (audit #9). Sem
-    // salt → não persiste (não pseudonimiza com chave pública), igual membership.
+    // Salt read per-event (cached when non-empty) — NOT frozen at boot, so it
+    // doesn't get stuck on "" if the salt is provisioned later (audit #9). Without
+    // salt → does not persist (won't pseudonymize with a public key), like membership.
     void (async () => {
       const salt = await saltOfAccount(accountId);
       if (!salt) return;
@@ -667,12 +671,12 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     })().catch((e) => console.error(`[${APP_NAME}] recibos chip ${chipId}`, e));
   });
 
-  // C1 — INGESTÃO (§5). Espelha o padrão recibos: assina o hook cru `onInbound`
-  // do transporte e delega a LÓGICA pronta `onInbound` (domínio). O echo-guard
-  // durável vira o `ehEco`; o react ⌛/✅/⚠️/❌ sai pelo transporte DESTE chip
-  // (dono do socket no grupo de entrada). A campanha-alvo é resolvida pelo
-  // grupo de entrada (carregarCampanhaPorGrupoEntrada). Best-effort: um inbound
-  // nunca derruba o runner.
+  // C1 — INGESTION (§5). Mirrors the receipts pattern: subscribes to the
+  // transport's raw `onInbound` hook and delegates to the ready `onInbound`
+  // LOGIC (domain). The durable echo-guard becomes `isEcho`; the ⌛/✅/⚠️/❌
+  // react goes out through THIS chip's transport (socket owner in the entry
+  // group). The target campaign is resolved by the entry group
+  // (loadCampaignByEntryGroup). Best-effort: an inbound never brings the runner down.
   const unsubInbound = transport.onInbound((e: InboundEvent) => {
     const msg: InboundMsg = {
       accountId: accountId as AccountId,
@@ -682,8 +686,8 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       text: e.text,
       chipId,
     };
-    // Resolve as deps por-conta NO MOMENTO do inbound: o shopee carrega as chaves
-    // DA CONTA (memoizado, TTL curto) → converterAfiliado gera link real. (C7)
+    // Resolves the per-account deps AT the moment of the inbound: shopee loads the
+    // ACCOUNT's keys (memoized, short TTL) → affiliate conversion generates a real link. (C7)
     void pipelineDepsOfAccount(accountId)
       .then((pipelineDeps) =>
         onInbound(
@@ -697,7 +701,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
                 m.entryGroupJid as Jid,
                 m.messageId as MessageId,
                 EMOJI[reaction],
-                m.key, // key crua inteira (fromMe+participant exatos p/ a web)
+                m.key, // full raw key (exact fromMe+participant for the web)
               );
             },
           },
@@ -709,7 +713,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
 
   const cadence = new Cadence();
 
-  // telefone capturado no onGroups/onOpen p/ reportar no publicador.
+  // phone captured in onGroups/onOpen to report to the publisher.
   const session = new ChipSession({
     transport,
     persistState: async (state, phone) => {
@@ -724,24 +728,24 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       );
     },
     reconcileMembership: async (groups) => {
-      // Reconciliação por DIFERENÇA (upsert presentes + reaper ausentes + carimbo
-      // de frescor), a MESMA reusada pelo botão "Atualizar". §refresh-membros.
+      // SET-DIFFERENCE reconciliation (upsert present + reap absent + freshness
+      // stamp), the SAME one reused by the "Refresh" button. §refresh-membros.
       const { groups: upserted } = await reconcileMembershipDb(
         accountId,
         chipId,
         groups,
       );
-      // ponte de brand: jid é Zod-branded; o cache/`send` usam o brand manual de
-      // contracts — mesmo string em runtime.
+      // brand bridge: jid is Zod-branded; the cache/`send` use the manual brand
+      // from contracts — same string at runtime.
       for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
       await assigner.recalculate(accountId);
       lanes = await assigner.chipLanes(accountId, chipId);
     },
     applyMembersDelta: async (e) => {
-      // EVENT-DRIVEN: push de entrar/sair → grava membro_evento (log) + atualiza o
-      // conjunto materializado (grupo_membro) + membros_count. Zero query ao
-      // WhatsApp. Dedup de pool (1×/evento). A recalibração do absoluto fica por
-      // conta do reconcile (connect/Atualizar), não de um pull aqui.
+      // EVENT-DRIVEN: join/leave push → writes memberEvent (log) + updates the
+      // materialized set (groupMember) + membersCount. Zero queries to WhatsApp.
+      // Pool dedup (once/event). Recalibrating the absolute value is left to the
+      // reconcile (connect/Refresh), not to a pull here.
       const now = Date.now();
       const key = `${e.jid}|${e.author}|${[...e.participants].sort().join(",")}|${e.delta}`;
       if (!deltaUnseen(key, now)) return;
@@ -756,7 +760,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
           }),
         prisma,
       );
-      if (!group) return; // grupo ainda não descoberto
+      if (!group) return; // group not discovered yet
       const groupId = group.id;
       const hashes = e.participants.map((p) => hashPseudonym(salt, p));
       const action = e.delta > 0 ? ("joined" as const) : ("left" as const);
@@ -767,9 +771,9 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
           await tx.memberEvent.createMany({
             data: hashes.map((h) => ({ accountId, groupId, userHash: h, action, ts })),
           });
-          // change = nº REAL de linhas mudadas em grupo_membro (não o tamanho do
-          // payload: createMany skipDuplicates pode inserir menos; deleteMany pode
-          // achar 0). É o delta verdadeiro do conjunto.
+          // change = the REAL number of rows changed in groupMember (not the
+          // payload size: createMany skipDuplicates may insert fewer; deleteMany
+          // may find 0). It's the true set delta.
           let change: number;
           if (action === "joined") {
             const r = await tx.groupMember.createMany({
@@ -783,10 +787,10 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
             });
             change = -r.count;
           }
-          // membros_count INCREMENTAL pelo change real — NÃO COUNT absoluto: se
-          // grupo_membro ainda não foi semeado por um reconcile, COUNT zeraria o
-          // valor real (audit #5/#14). Ancorado em COUNT pelo reconcile, ambos
-          // convergem. Como change ≤ linhas existentes, nunca fica negativo.
+          // INCREMENTAL membersCount by the real change — NOT an absolute COUNT:
+          // if groupMember hasn't been seeded by a reconcile yet, COUNT would
+          // zero the real value (audit #5/#14). Anchored to COUNT by the reconcile,
+          // both converge. Since change ≤ existing rows, it never goes negative.
           if (change !== 0) {
             await tx.group.update({
               where: { id: groupId },
@@ -797,7 +801,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         prisma,
       );
     },
-    // Callbacks → publicador (antes só console.log). A máquina de estados não muda.
+    // Callbacks → publisher (was just console.log). The state machine doesn't change.
     publishQr: (qr) => pub.session(chipId, "qr", { qr }),
     discardCredential: async () => {
       await prisma.chipAuth.deleteMany({ where: { chipId } });
@@ -807,19 +811,19 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       if (type === "chip_parked") pub.session(chipId, "parked", {});
     },
     wakeConsumption: () => {
-      // onOpen → sessão aberta: o loop de consumo respeita sessaoAberta(). Publica
-      // "open" SÍNCRONO (a UI sai do QR já, sem esperar query) e o saldo inicial
-      // logo em seguida (async, best-effort).
+      // onOpen → session open: the consumption loop respects sessionOpen(). Publishes
+      // "open" SYNCHRONOUSLY (the UI leaves the QR right away, without waiting on a
+      // query) and the initial balance right after (async, best-effort).
       pub.session(chipId, "open", {});
       void publishCurrentBalance();
     },
   });
 
-  // JID por grupo — preenchido pelo discovery (reconciliarMembership); fallback.
+  // JID per group — filled by discovery (reconcileMembership); fallback below.
   const jidCache = new Map<string, Jid>();
   const groupJid = (group: GroupId): Jid => jidCache.get(group) ?? (`${group}@g.us` as Jid);
 
-  // Limite efetivo + saldo do dia.
+  // Effective limit + day balance.
   const chipRow = await prisma.chip.findUnique({ where: { id: chipId } });
   const window = (await prisma.account.findUnique({ where: { id: accountId } }))?.chipsActiveWindow as
     | { hour_start: number; hour_end: number }
@@ -850,11 +854,11 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     },
   });
 
-  // C12 — REVOGAR-AO-CONFIRMAR. Deps de controles/reverter p/ o hook pós-ack: o
-  // ack confirma um pedido que controles pode ter marcado "revogacao_pendente"
-  // (em voo). `transportePorChip` resolve o número que DESPACHOU (via registry do
-  // supervisor — pode não ser este chip); `jidDoGrupo` lê o jid do grupo do
-  // banco. Idempotente: sem item pendente → no-op.
+  // C12 — REVOKE-ON-CONFIRM. Controls/revert deps for the post-ack hook: the
+  // ack confirms a job that controls may have marked "revogacao_pendente"
+  // (in flight). `transportByChip` resolves the number that DISPATCHED (via the
+  // supervisor's registry — may not be this chip); `groupJid` reads the group's
+  // jid from the DB. Idempotent: no pending item → no-op.
   const revertDeps: RevertDeps = {
     db: prisma,
     queue: { cancel: (accountId, target) => queue.cancel(accountId as AccountId, target) },
@@ -881,15 +885,15 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     day,
     leaseTtlMs: LEASE_TTL_MS,
     laneLeaseTtlMs: LANE_LEASE_TTL_MS,
-    // Pós-ack: publica saldo ao vivo na borda (best-effort).
+    // Post-ack: publishes live balance to the edge (best-effort).
     onSendOk: () => void publishCurrentBalance(),
-    // Pós-ack: dispara revogar-ao-confirmar (C12). Best-effort/idempotente.
+    // Post-ack: fires revoke-on-confirm (C12). Best-effort/idempotent.
     onAckConfirmed: (jobId) =>
       void revokeOnConfirm(revertDeps, accountId, jobId as string).catch((e) =>
         console.error(`[${APP_NAME}] revogar-ao-confirmar ${jobId}`, e),
       ),
-    // NotParticipant no envio = prova que o chip saiu do grupo → participa=false
-    // (e membership=saiu se nenhum chip restante cobre). Auto-cura sem pull.
+    // NotParticipant on send = proof the chip left the group → participates=false
+    // (and membership=left if no remaining chip covers it). Self-heals without a pull.
     onNotParticipant: (_accountId, groupId) =>
       void withAccount(
         accountId,
@@ -910,9 +914,9 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         },
         prisma,
       ).catch((e) => console.error(`[${APP_NAME}] nao-participante ${groupId}`, e)),
-    // Pós-reserva: aprende as raias detidas (epoch) p/ o heartbeat renovar o
-    // lease com o epoch exato e p/ o leaseGuard refletir posse REAL. Reconcilia
-    // o Map ao conjunto detido AGORA (some raias que o owner não detém mais).
+    // Post-reservation: learns the held lanes (epoch) so the heartbeat renews the
+    // lease with the exact epoch and so the leaseGuard reflects REAL ownership.
+    // Reconciles the Map to the set held NOW (drops lanes the owner no longer holds).
     onHeldLanes: (held) => {
       epochByLane.clear();
       for (const { group, epoch } of held) epochByLane.set(group, epoch);
@@ -928,11 +932,11 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     session,
     heartbeat,
     transport,
-    // A7 — recomputa o piso de cadência ao vivo (passo de rampa / reset diário).
+    // A7 — recomputes the cadence floor live (ramp step / daily reset).
     reconfigureCadence: (cfg) => cadence.configure(chipId, cfg),
-    // Botão "Atualizar": fetch + reconcilia + ATUALIZA o estado vivo do runner.
-    // Mesma sequência do callback de discovery (reconciliarMembership), por isso
-    // o jidCache e as `raias` ficam consistentes (audit #5/#6).
+    // "Refresh" button: fetch + reconcile + UPDATES the runner's live state.
+    // Same sequence as the discovery callback (reconcileMembership), which keeps
+    // the jidCache and `lanes` consistent (audit #5/#6).
     resyncMembership: async () => {
       const snap = await transport.readParticipatingGroups();
       const { groups: upserted, reaped } = await reconcileMembershipDb(
@@ -946,11 +950,11 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       return { groups: upserted.length, reaped };
     },
     stop: async () => {
-      // Descer o chip: ABORTA o loop deste runner (cessa consumo), para o
-      // heartbeat, e DESTRÓI o socket (sessao.perdeuLease → transport.destroy +
-      // estado desconectado) honrando o single-owner/anti split-brain. Sem o
-      // abort+destroy o runner zumbi continuaria despachando por um chip
-      // desabilitado e o socket Baileys ficaria pendurado.
+      // Take the chip down: ABORTS this runner's loop (stops consumption), stops
+      // the heartbeat, and DESTROYS the socket (session.lostLease → transport.destroy
+      // + disconnected state) honoring single-owner/anti split-brain. Without the
+      // abort+destroy the zombie runner would keep dispatching for a disabled chip
+      // and the Baileys socket would dangle.
       acChip.abort();
       heartbeat.stop();
       session.stop();
@@ -966,7 +970,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Reaper singleton por conta — loop dirigido por relógio.
+// Reaper singleton per account — clock-driven loop.
 // ───────────────────────────────────────────────────────────────────────────
 export function startReaper(opts: {
   accountId: string;
@@ -975,8 +979,8 @@ export function startReaper(opts: {
   signal: AbortSignal;
   queue: Queue;
 }): { stop: () => void } {
-  // Porta de notificações injetada: o varredor de cobertura do reaper emite
-  // `grupo_descoberto` (e o ramo pós-envio emite `despacho_incerto`).
+  // Injected notifications port: the reaper's coverage sweeper emits
+  // `grupo_descoberto` (and the post-send branch emits `despacho_incerto`).
   const reaper = new Reaper({
     db: prisma,
     queue: opts.queue,
@@ -994,14 +998,14 @@ export function startReaper(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// GATING singleton (C3) — promove `aguardando_janela → elegivel` quando a janela
-// /espaçamento abre. A LÓGICA é toda da fila (fila.tickGating, espaçamento global
-// por rate_key); aqui só a AGENDA (loop por relógio, latência baixa p/ destravar
-// o envio). Best-effort por tick; honra o AbortSignal raiz.
+// GATING singleton (C3) — promotes `aguardando_janela → elegivel` when the
+// window/spacing opens. The LOGIC is all in the queue (queue.tickGating, global
+// spacing per rate_key); here only the SCHEDULE (clock loop, low latency to
+// unblock the send). Best-effort per tick; honors the root AbortSignal.
 // ───────────────────────────────────────────────────────────────────────────
 export function startGating(opts: {
   accountId: string;
@@ -1020,15 +1024,15 @@ export function startGating(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// SCHEDULER DE COMISSÃO (C9) — puxa o relatório Shopee DA CONTA (ao-vivo +
-// validado) e reconcilia em `comissao` (idempotente por conversionId). Só roda
-// com chaves da conta ATIVAS (sem chaves → sem afiliado → sem relatório). A
-// LÓGICA de reconciliação é pura/idempotente (@divulga/domain); aqui só a AGENDA
-// + a puxada paginada. Janela móvel ≤90d (7d cobre last-click). Best-effort.
+// COMMISSION SCHEDULER (C9) — pulls the ACCOUNT's Shopee report (live +
+// validated) and reconciles into `comissao` (idempotent by conversionId). Only
+// runs with ACTIVE account keys (no keys → no affiliate → no report). The
+// reconciliation LOGIC is pure/idempotent (@divulga/domain); here only the
+// SCHEDULE + the paginated pull. Moving window ≤90d (7d covers last-click). Best-effort.
 // ───────────────────────────────────────────────────────────────────────────
 export function startCommissionScheduler(opts: {
   accountId: string;
@@ -1037,29 +1041,29 @@ export function startCommissionScheduler(opts: {
 }): { stop: () => void } {
   const tick = async (): Promise<void> => {
     const cc = await decryptedAccountKeys(opts.accountId);
-    if (!cc || cc.state !== "active") return; // sem chaves ativas → sem relatório.
+    if (!cc || cc.state !== "active") return; // no active keys → no report.
 
     const shopee = createShopeeFromEnv({ accountKeys: cc.keys, accountKeysState: "active" });
-    if (!shopee.account) return; // fachada só-central (defensivo).
+    if (!shopee.account) return; // central-only facade (defensive).
 
     const until = new Date();
-    const since = new Date(until.getTime() - 7 * 86_400_000); // janela móvel 7d (≤90d).
+    const since = new Date(until.getTime() - 7 * 86_400_000); // 7d moving window (≤90d).
 
-    // subId1 → campanha_id interno (mapa inverso append-only). A reconciliação
-    // resolve o grupo (subId2) via subid_mapa por dentro.
+    // subId1 → internal campaign_id (append-only inverse map). The reconciliation
+    // resolves the group (subId2) via subid_mapa internally.
     const resolveCampaign = async (subId1: string): Promise<string> =>
       (await readSubidCampaignMap(opts.accountId, subId1)) ?? subId1;
 
-    // Puxa ao-vivo e validado. O validado avança o estado ao_vivo→validada e
-    // alimenta o balde "fora da plataforma" (total validado vs. atribuído).
-    // NB: o validatedReport NÃO tem janela de tempo — ele VARRE TODO o conjunto
-    // validado (desde/ate são ignorados nesse modo); a reconciliação é idempotente
-    // por conversionId, então re-varrer é seguro.
+    // Pulls live and validated. The validated one advances the state live→validated
+    // and feeds the "off-platform" bucket (total validated vs. attributed).
+    // NB: the validatedReport has NO time window — it SWEEPS the ENTIRE validated
+    // set (since/until are ignored in that mode); the reconciliation is idempotent
+    // by conversionId, so re-sweeping is safe.
     for (const mode of ["live", "validado"] as const) {
       const conversions = await shopee.account.pullCommissionReport({ since, until, mode });
 
-      // Pré-resolve o mapa subId1→campanha p/ as conversions desta puxada (o
-      // resolver da reconciliação é SÍNCRONO; pré-carrega assíncrono aqui).
+      // Pre-resolves the subId1→campaign map for this pull's conversions (the
+      // reconciliation's resolver is SYNCHRONOUS; pre-loads it async here).
       const map = new Map<string, string>();
       for (const c of conversions) {
         const sub1 = c.utmContent.split("-")[0]?.trim();
@@ -1076,7 +1080,7 @@ export function startCommissionScheduler(opts: {
         },
       );
 
-      // Balde fora-da-plataforma: total do validatedReport vs. atribuído.
+      // Off-platform bucket: validatedReport total vs. attributed.
       if (mode === "validado") {
         const totalValidated = conversions.reduce(
           (acc, c) => acc + (c.validatedRevenue ?? 0),
@@ -1102,15 +1106,16 @@ export function startCommissionScheduler(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// HEALTH-CHECK SHOPEE (C8) — sonda periódica das chaves da conta. Espelha o
-// health-check do router config: decifra na borda + sonda assinada + atualiza o
-// estado (ativa→invalida/sem_acesso quando perde acesso EM OPERAÇÃO → notifica),
-// e invalida o cache do ShopeeClient da conta. Best-effort; transitório (null)
-// não rebaixa. (integracao-shopee §Ciclo de vida "ao conectar E periodicamente".)
+// SHOPEE HEALTH-CHECK (C8) — periodic probe of the account's keys. Mirrors the
+// router config health-check: decrypt at the edge + signed probe + updates the
+// state (active→invalid/no_access when access is lost IN OPERATION → notifies),
+// and invalidates the account's ShopeeClient cache. Best-effort; a transient
+// (null) does not downgrade. (integracao-shopee §Ciclo de vida "on connect AND
+// periodically".)
 // ───────────────────────────────────────────────────────────────────────────
 export function startShopeeHealthCheck(opts: {
   accountId: string;
@@ -1124,7 +1129,7 @@ export function startShopeeHealthCheck(opts: {
       where: { accountId: opts.accountId },
     });
     for (const key of keys) {
-      // Sonda só faz sentido p/ chaves que podem virar ativas (ativa/sem_acesso).
+      // Probing only makes sense for keys that can become active (active/no_access).
       if (key.state === "revoked") continue;
 
       let appSecret: string;
@@ -1140,9 +1145,9 @@ export function startShopeeHealthCheck(opts: {
         { appId: key.appId, appSecret },
         transportFetch(),
       );
-      const newState = realState ?? key.state; // transitório → mantém.
+      const newState = realState ?? key.state; // transient → keep.
       if (newState === key.state) {
-        // só carimba a verificação (sem mudança de estado).
+        // only stamps the check (no state change).
         await withAccount(
           opts.accountId,
           (tx) =>
@@ -1166,7 +1171,7 @@ export function startShopeeHealthCheck(opts: {
       );
       invalidateShopeeAccount(opts.accountId);
 
-      // ativa → não-ativa EM OPERAÇÃO → pausa + notifica.
+      // active → non-active IN OPERATION → pauses + notifies.
       if (key.state === "active" && newState !== "active") {
         await notif.emit({ type: "shopee_keys_failed", entityRef: opts.accountId });
       }
@@ -1184,21 +1189,22 @@ export function startShopeeHealthCheck(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// C14a — SCHEDULER DO INVITE-CACHE (roteador-de-convite). Popula
-// `grupo_invite_cache` (invite code estável) + `grupo.membros_count` lendo, via
-// um chip ADMIN VIVO do grupo, groupInviteCode/groupMetadata — e reconcilia o
-// `espaco_estimado` de cada convite_link_grupo (Roteador.reconciliarEspaco). O
-// clique no redirector é CACHE-ONLY (não fala com zap); este loop é o ÚNICO que
-// fala com o transporte ao vivo. Best-effort por grupo (um grupo quebrado não
-// trava o tick); debounce por TTL p/ não martelar o socket (leitura = tráfego,
-// anti-ban). (roteador-de-convite.md §Conversa com; DESIGN A17/C14a)
+// C14a — INVITE-CACHE SCHEDULER (invite router). Populates
+// `grupo_invite_cache` (stable invite code) + `grupo.membros_count` by reading,
+// via a LIVE ADMIN chip of the group, groupInviteCode/groupMetadata — and
+// reconciles the `espaco_estimado` of each convite_link_grupo
+// (Router.reconcileSpace). The click on the redirector is CACHE-ONLY (doesn't
+// talk to WhatsApp); this loop is the ONLY one that talks to the live transport.
+// Best-effort per group (a broken group doesn't stall the tick); TTL debounce so
+// it doesn't hammer the socket (a read = traffic, anti-ban).
+// (roteador-de-convite.md §Conversa com; DESIGN A17/C14a)
 // ───────────────────────────────────────────────────────────────────────────
 
-/** type-guard: o transporte vivo também cumpre o port de leitura de grupo? */
+/** type-guard: does the live transport also satisfy the group-reader port? */
 function isGroupReader(t: Transport): t is Transport & GroupReaderTransport {
   return (
     typeof (t as Partial<GroupReaderTransport>).readInviteCode === "function" &&
@@ -1207,10 +1213,10 @@ function isGroupReader(t: Transport): t is Transport & GroupReaderTransport {
 }
 
 /**
- * Resolve um leitor de grupo VIVO a partir de um chip ADMIN do grupo. Tenta os
- * chips marcados `is_admin` primeiro; na ausência (bootstrap), cai p/ os que
- * `participa` e descobre o admin pela própria leitura (souAdmin) — gravando o
- * flag p/ os próximos ticks. Devolve null se nenhum chip vivo for admin.
+ * Resolves a LIVE group reader from an ADMIN chip of the group. Tries the chips
+ * marked `is_admin` first; absent that (bootstrap), falls back to the ones that
+ * `participate` and discovers the admin from the read itself (amAdmin) — recording
+ * the flag for the next ticks. Returns null if no live chip is admin.
  */
 async function resolveAdminReader(
   accountId: string,
@@ -1218,7 +1224,7 @@ async function resolveAdminReader(
   jid: string,
   registry: ChipsRegistry,
 ): Promise<(Transport & GroupReaderTransport) | null> {
-  // 1ª escolha: chips já conhecidos como admin (rápido, sem leitura extra).
+  // 1st choice: chips already known as admin (fast, no extra read).
   const admins = await prisma.chipGroup.findMany({
     where: { groupId, isAdmin: true, canSend: true },
     select: { chipId: true },
@@ -1228,8 +1234,8 @@ async function resolveAdminReader(
     if (t && isGroupReader(t)) return t;
   }
 
-  // Bootstrap: ninguém marcado admin (ou os marcados estão mortos). Sonda os chips
-  // que participam, testando souAdmin via groupMetadata; grava o flag ao achar.
+  // Bootstrap: no one marked admin (or the marked ones are dead). Probes the chips
+  // that participate, testing amAdmin via groupMetadata; records the flag on a hit.
   const candidates = await prisma.chipGroup.findMany({
     where: { groupId, participates: true, canSend: true },
     select: { chipId: true },
@@ -1239,7 +1245,7 @@ async function resolveAdminReader(
     if (!t || !isGroupReader(t)) continue;
     try {
       const md = await t.readGroupMetadata(jid as Jid);
-      // Persiste o que a leitura revelou (admin/não-admin) p/ os próximos ticks.
+      // Persists what the read revealed (admin/non-admin) for the next ticks.
       await withAccount(
         accountId,
         (tx) =>
@@ -1251,16 +1257,16 @@ async function resolveAdminReader(
       );
       if (md.amAdmin) return t;
     } catch {
-      // chip caiu / leitura falhou → tenta o próximo candidato.
+      // chip dropped / read failed → tries the next candidate.
     }
   }
   return null;
 }
 
 /**
- * LeitorConviteTransporte (port do domínio) ligado ao registry de chips vivos:
- * casa o `Roteador.reconciliarEspaco` (e o caminho de leitura ao vivo) ao admin
- * resolvido. Usado SÓ no worker — o redirector usa um leitor cache-only.
+ * InviteTransportReader (domain port) wired to the live-chips registry: matches
+ * `Router.reconcileSpace` (and the live-read path) to the resolved admin. Used
+ * ONLY in the worker — the redirector uses a cache-only reader.
  */
 function createInviteReader(
   accountId: string,
@@ -1291,9 +1297,9 @@ function createInviteReader(
 export function startInviteCacheScheduler(opts: {
   accountId: string;
   intervalMs: number;
-  /** TTL do invite code (revalida code). Default 24h. */
+  /** Invite code TTL (revalidates the code). Default 24h. */
   inviteTtlMs?: number;
-  /** TTL da contagem de membros (revalida espaço). Default 5min. */
+  /** Member-count TTL (revalidates space). Default 5min. */
   membersTtlMs?: number;
   signal: AbortSignal;
   chipsRegistry: ChipsRegistry;
@@ -1301,14 +1307,14 @@ export function startInviteCacheScheduler(opts: {
   const inviteTtlMs = opts.inviteTtlMs ?? 24 * 60 * 60 * 1000;
   const membersTtlMs = opts.membersTtlMs ?? 5 * 60 * 1000;
   const notif = createNotifPort(opts.accountId);
-  // Um Roteador p/ reusar reconciliarEspaco (idempotente) sobre os links do grupo.
+  // One Router to reuse reconcileSpace (idempotent) over the group's links.
   const reader = createInviteReader(opts.accountId, opts.chipsRegistry);
   const router = new Router({ db: prisma, transport: reader, inviteTtlMs, membersTtlMs });
 
   const tick = async (): Promise<void> => {
     const now = Date.now();
-    // Universo: só os grupos que ALGUM convite_link referencia (os únicos que o
-    // roteador roteia), ativos e ainda membros. Os demais não custam leitura.
+    // Universe: only the groups that SOME convite_link references (the only ones
+    // the router routes), active and still members. The rest cost no read.
     const groups = await prisma.group.findMany({
       where: {
         accountId: opts.accountId,
@@ -1326,7 +1332,7 @@ export function startInviteCacheScheduler(opts: {
 
     for (const g of groups) {
       if (opts.signal.aborted) return;
-      // Debounce por TTL: cache de invite válido e fresco E contagem fresca → pula.
+      // TTL debounce: valid and fresh invite cache AND fresh count → skips.
       const inviteFresh =
         g.inviteCache?.valid === true &&
         g.inviteCache.readAt.getTime() >= now - inviteTtlMs;
@@ -1338,7 +1344,7 @@ export function startInviteCacheScheduler(opts: {
       try {
         const adm = await resolveAdminReader(opts.accountId, g.id, g.jid, opts.chipsRegistry);
         if (!adm) {
-          // Sem chip admin vivo → tombstone (inelegível até reaparecer) + notif.
+          // No live admin chip → tombstone (ineligible until it reappears) + notif.
           await withAccount(
             opts.accountId,
             (tx) =>
@@ -1355,7 +1361,7 @@ export function startInviteCacheScheduler(opts: {
 
         const md = await adm.readGroupMetadata(g.jid as Jid);
         if (!md.amAdmin) {
-          // O resolvedor já tenta admins; cair aqui = corrida (perdeu admin). Pula.
+          // The resolver already tries admins; landing here = race (lost admin). Skips.
           continue;
         }
         const code = await adm.readInviteCode(g.jid as Jid);
@@ -1377,8 +1383,8 @@ export function startInviteCacheScheduler(opts: {
           prisma,
         );
 
-        // Reconcilia o espaço estimado de cada link que serve este grupo (a partir
-        // do snapshot fresco de membros). Idempotente; fora do caminho do clique.
+        // Reconciles the estimated space of each link serving this group (from the
+        // fresh member snapshot). Idempotent; off the click path.
         const links = await prisma.inviteLinkGroup.findMany({
           where: { groupId: g.id },
           select: { inviteLinkId: true },
@@ -1387,7 +1393,7 @@ export function startInviteCacheScheduler(opts: {
           await router.reconcileSpace(opts.accountId, inviteLinkId);
         }
       } catch (e) {
-        // Um grupo quebrado não trava o tick.
+        // A broken group doesn't stall the tick.
         console.error(`[${APP_NAME}] invite-cache grupo ${g.id}`, e);
       }
     }
@@ -1404,15 +1410,15 @@ export function startInviteCacheScheduler(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// RAMPA DE AQUECIMENTO (C5/A7) — avança a curva (~7 dias aquecendo→aquecido),
-// recomputa `limiteEfetivoHoje`, persiste no saldo do dia e reconfigura a
-// cadência do chip vivo. A curva é PURA (curvaAquecimento/diasDecorridos em
-// @divulga/domain); aqui só a AGENDA + persistência. A curva avança no máx. 1×/dia
-// → tick barato (~60s). Best-effort; chip sem rampa ligada é ignorado.
+// WARMUP RAMP (C5/A7) — advances the curve (~7 days warming→warmed), recomputes
+// `effectiveLimitToday`, persists it into the day balance, and reconfigures the
+// live chip's cadence. The curve is PURE (warmupCurve/daysElapsed in
+// @divulga/domain); here only the SCHEDULE + persistence. The curve advances at
+// most once/day → cheap tick (~60s). Best-effort; a chip without ramp on is ignored.
 // ───────────────────────────────────────────────────────────────────────────
 export function startWarmupRamp(opts: {
   accountId: string;
@@ -1432,14 +1438,14 @@ export function startWarmupRamp(opts: {
       where: { accountId: opts.accountId, state: "active", warmupOn: true },
     });
     for (const chip of chips) {
-      if (!chip.rampStart) continue; // rampa ligada mas sem início → ignora.
+      if (!chip.rampStart) continue; // ramp on but no start → ignores.
       const days = daysElapsed(chip.rampStart, now, opts.accountTz);
       const warmed = days >= 7;
       const newLimit = warmed
         ? chip.dailyLimit
         : warmupCurve(days, chip.dailyLimit);
 
-      // Só persiste/recomputa quando o limite efetivo muda (idempotente).
+      // Only persists/recomputes when the effective limit changes (idempotent).
       if (newLimit === chip.effectiveLimitToday && (!warmed || chip.rampState === "warmed")) {
         continue;
       }
@@ -1455,9 +1461,9 @@ export function startWarmupRamp(opts: {
           }),
         prisma,
       );
-      // Reflete no saldo do dia (preserva consumido — só atualiza limite_efetivo).
+      // Reflects in the day balance (preserves consumed — only updates the effective limit).
       await ensureDayBalance({ db: prisma }, opts.accountId, chip.id as ChipId, day, newLimit);
-      // A7 — recomputa a cadência do chip vivo (o piso depende do limite do dia).
+      // A7 — recomputes the live chip's cadence (the floor depends on the day limit).
       opts.chipsRegistry
         .handle(chip.id)
         ?.reconfigureCadence(cadenceConfigOfChip(chip, windowHours, newLimit));
@@ -1475,15 +1481,16 @@ export function startWarmupRamp(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// RESET DIÁRIO (C6/A7) — detecta a virada do dia no FUSO da conta; cria a linha
-// de saldo do novo dia (consumido:0), e recomputa a cadência. A LÓGICA
-// (garantirSaldoDia/diaNoFuso) já existe; aqui só a AGENDA + a detecção de virada
-// (estado em memória `ultimoDia`). O loop do runner reavalia saldo a cada tick,
-// então basta a linha existir p/ "acordar consumo". Granularidade de minuto basta.
+// DAILY RESET (C6/A7) — detects the day rollover in the account's TIMEZONE;
+// creates the new day's balance row (consumed:0), and recomputes the cadence.
+// The LOGIC (ensureDayBalance/dayInTz) already exists; here only the SCHEDULE +
+// the rollover detection (in-memory `lastDay` state). The runner loop re-evaluates
+// balance each tick, so the row just needs to exist to "wake consumption".
+// Minute granularity is enough.
 // ───────────────────────────────────────────────────────────────────────────
 export function startDailyReset(opts: {
   accountId: string;
@@ -1497,7 +1504,7 @@ export function startDailyReset(opts: {
   const tick = async (): Promise<void> => {
     const day = dayInTz(new Date(), opts.accountTz);
     const dayStr = day.toISOString().slice(0, 10);
-    if (dayStr === lastDay) return; // mesmo dia → no-op.
+    if (dayStr === lastDay) return; // same day → no-op.
 
     const window = (await prisma.account.findUnique({ where: { id: opts.accountId } }))
       ?.chipsActiveWindow as { hour_start: number; hour_end: number } | undefined;
@@ -1507,10 +1514,10 @@ export function startDailyReset(opts: {
       where: { accountId: opts.accountId, state: "active" },
     });
     for (const chip of chips) {
-      // Usa o limiteEfetivoHoje corrente (já reflete o passo de rampa do dia).
+      // Uses the current effectiveLimitToday (already reflects the day's ramp step).
       const limit = chip.effectiveLimitToday;
       await ensureDayBalance({ db: prisma }, opts.accountId, chip.id as ChipId, day, limit);
-      // A7 — recomputa a cadência do chip vivo p/ o limite do novo dia.
+      // A7 — recomputes the live chip's cadence for the new day's limit.
       opts.chipsRegistry
         .handle(chip.id)
         ?.reconfigureCadence(cadenceConfigOfChip(chip, windowHours, limit));
@@ -1529,14 +1536,14 @@ export function startDailyReset(opts: {
     }
   };
   void loop();
-  return { stop: () => {} }; // o AbortSignal raiz encerra o while.
+  return { stop: () => {} }; // the root AbortSignal ends the while.
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// RELAY singleton — drena a outbox dos producers → fila (at-least-once). A
-// idempotência vive na fila (depositar: tombstone + skipDuplicates), então o
-// relay re-deposita sem duplicar. Rede de segurança por tick; LISTEN/NOTIFY na
-// outbox daria latência baixa. DESIGN producers §4. Honra o AbortSignal raiz.
+// RELAY singleton — drains the producers' outbox → queue (at-least-once).
+// Idempotency lives in the queue (enqueue: tombstone + skipDuplicates), so the
+// relay re-deposits without duplicating. Safety net per tick; LISTEN/NOTIFY on
+// the outbox would give low latency. DESIGN producers §4. Honors the root AbortSignal.
 // ───────────────────────────────────────────────────────────────────────────
 export function startRelayOutbox(opts: {
   accountId: string;
@@ -1552,16 +1559,16 @@ export function startRelayOutbox(opts: {
       onError: (e) => console.error(`[${APP_NAME}] relay`, e),
     },
   );
-  // Propaga o abort raiz ao loop interno do relay (que só expõe `parar`).
+  // Propagates the root abort to the relay's internal loop (which only exposes `stop`).
   opts.signal.addEventListener("abort", stop, { once: true });
   return stop;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// FEEDBACK de disparo — registra UM listener `onTerminal` na MESMA Fila e
-// publica o status por grupo do disparo rápido. Resolve grupoId + origem via o
-// próprio FeedbackTerminal (batch_id = disparo_id p/ origem disparo_rapido) +
-// o grupoId do pedido. Singleton por processo (NÃO por chip).
+// BLAST FEEDBACK — registers ONE `onTerminal` listener on the SAME Queue and
+// publishes the per-group status of the quick blast. Resolves groupId + source
+// via the TerminalFeedback itself (batch_id = blast_id for the quick-blast
+// source) + the job's groupId. Singleton per process (NOT per chip).
 // ───────────────────────────────────────────────────────────────────────────
 export function startBlastFeedback(opts: {
   accountId: string;
@@ -1577,17 +1584,17 @@ async function resolveAndPublishBlast(
   pub: SsePublisher,
   f: TerminalFeedback,
 ): Promise<void> {
-  if (f.source.type !== "quick_blast") return; // só disparo rápido tem /stream/disparos/:id.
+  if (f.source.type !== "quick_blast") return; // only the quick blast has /stream/disparos/:id.
   const job = await prisma.job.findUnique({
     where: { jobId: f.job_id as string },
     select: { groupId: true },
   });
   if (!job) return;
-  // (a) publica o terminal por-grupo no SSE (a web agrega N/M ao vivo).
+  // (a) publishes the per-group terminal on SSE (the web aggregates N/M live).
   pub.blastTerminal(f.batch_id as string, job.groupId, f.state);
-  // (b) A4 — AGREGA e FECHA o lote: recomputa o `disparo.statusAgregado` a partir
-  //     dos pedidos do batch e fixa ✅/⚠️/❌ quando TODOS terminam (irmão da
-  //     campanha). Sem isto o disparo ficava `enviando` p/ sempre. Idempotente.
+  // (b) A4 — AGGREGATES and CLOSES the batch: recomputes the `disparo.statusAgregado`
+  //     from the batch's jobs and fixes ✅/⚠️/❌ when ALL finish (sibling of the
+  //     campaign). Without it the blast stayed `enviando` forever. Idempotent.
   await countBlastTerminal(
     { db: prisma },
     { accountId: f.account_id as string, blastId: f.batch_id as string },
@@ -1595,20 +1602,20 @@ async function resolveAndPublishBlast(
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// FEEDBACK de CAMPANHA — irmão do feedback de disparo: registra UM listener
-// `onTerminal` na MESMA Fila e, p/ cada terminal de origem=campanha, fecha o
-// ciclo. Reaproveita a LÓGICA pura de @divulga/domain (testável); aqui só orquestra:
-//   (a) resolverReservaTerminal — reserva tentativa → definitiva|liberada;
-//   (b) contabilizarTerminalCampanha — agrega no campanha_link_status e fecha
-//       ✅/⚠️/❌ quando TODOS os grupos do link terminam (não no depósito).
-// Casa produto+ciclo pelo id_pedido via reserva_cooldown (que já os carrega) —
-// evita parsear o id_pedido ou estender o envelope FeedbackTerminal. Singleton
-// por processo (NÃO por chip). `aplicarReacao` aplica o react no zap (best-effort).
+// CAMPAIGN FEEDBACK — sibling of the blast feedback: registers ONE `onTerminal`
+// listener on the SAME Queue and, for each source=campaign terminal, closes the
+// cycle. Reuses the pure LOGIC from @divulga/domain (testable); here only orchestrates:
+//   (a) resolveTerminalReservation — reservation attempt → definitive|released;
+//   (b) countCampaignTerminal — aggregates into campanha_link_status and closes
+//       ✅/⚠️/❌ when ALL the link's groups finish (not at enqueue).
+// Matches product+cycle by jobId via reserva_cooldown (which already carries them)
+// — avoids parsing the jobId or extending the TerminalFeedback envelope. Singleton
+// per process (NOT per chip). `applyReaction` applies the react on WhatsApp (best-effort).
 // ───────────────────────────────────────────────────────────────────────────
 export function startCampaignFeedback(opts: {
   accountId: string;
   queue: Queue;
-  /** Aplica a reação final ⌛→✅/⚠️/❌ no grupo de entrada (best-effort). Opcional. */
+  /** Applies the final ⌛→✅/⚠️/❌ reaction in the entry group (best-effort). Optional. */
   applyReaction?: (linkStatusId: string, reaction: "check" | "warn" | "x") => void;
 }): Unsubscribe {
   return opts.queue.onTerminal((f: TerminalFeedback) => {
@@ -1625,27 +1632,27 @@ async function reactCampaignTerminal(
   },
   f: TerminalFeedback,
 ): Promise<void> {
-  if (f.source.type !== "campaign") return; // disparo rápido tem outro handler.
+  if (f.source.type !== "campaign") return; // the quick blast has another handler.
 
-  // Resolve produto+ciclo pelo id_pedido (a reserva_cooldown já os carrega; índice
-  // @@index([idPedido])). Imutáveis — lidos UMA vez no início.
+  // Resolves product+cycle by jobId (reserva_cooldown already carries them; index
+  // @@index([jobId])). Immutable — read ONCE at the start.
   const reservation = await prisma.cooldownReservation.findFirst({
     where: { jobId: f.job_id as string },
     select: { canonicalProductId: true, cooldownCycle: true },
   });
-  if (!reservation) return; // sem reserva (não é campanha cooldown) → nada a fechar.
+  if (!reservation) return; // no reservation (not a cooldown campaign) → nothing to close.
 
   const accountId = f.account_id as string;
   const delivered = f.state === "delivered";
 
-  // (a) PRIMEIRO resolve o ciclo da reserva (CAS idempotente).
+  // (a) FIRST resolve the reservation's cycle (idempotent CAS).
   await resolveTerminalReservation({ db: prisma }, {
     accountId,
     jobId: f.job_id as string,
     delivered,
   });
 
-  // (b) DEPOIS contabiliza o terminal e fecha o link-status por agregação.
+  // (b) THEN counts the terminal and closes the link-status by aggregation.
   const { closed } = await countCampaignTerminal({ db: prisma }, {
     accountId,
     campaignId: f.batch_id as string,
@@ -1654,7 +1661,7 @@ async function reactCampaignTerminal(
     delivered,
   });
 
-  // Reação final no zap (best-effort): só quando ESTE terminal FECHOU o link.
+  // Final react on WhatsApp (best-effort): only when THIS terminal CLOSED the link.
   if (closed && opts.applyReaction) {
     const cls = await prisma.campaignLinkStatus.findFirst({
       where: {
@@ -1669,9 +1676,9 @@ async function reactCampaignTerminal(
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// SUPERVISOR de chips — sobe/derruba ChipRunners por poll do DB (dev). Um chip
-// PRECISA de runner quando está `ativo` OU em pareamento (`qr_pendente`). PROD:
-// trocar o poll por LISTEN/NOTIFY do `connect` — // WIRE-PROD.
+// Chips SUPERVISOR — brings ChipRunners up/down by DB poll (dev). A chip NEEDS a
+// runner when it's `active` OR pairing (`qr_pending`). PROD: swap the poll for
+// LISTEN/NOTIFY of `connect` — // WIRE-PROD.
 // ───────────────────────────────────────────────────────────────────────────
 export function startChipsSupervisor(opts: {
   accountId: string;
@@ -1684,8 +1691,8 @@ export function startChipsSupervisor(opts: {
 }): { stop: () => Promise<void>; registry: ChipsRegistry } {
   const active = new Map<string, RunnerHandle>();
 
-  // Registry exposto p/ os schedulers (rampa/reset → recompute cadência; reverter
-  // → revoke pelo número que despachou). Lê o Map vivo por closure.
+  // Registry exposed to the schedulers (ramp/reset → recompute cadence; revert →
+  // revoke by the number that dispatched). Reads the live Map by closure.
   const registry: ChipsRegistry = {
     handle: (chipId) => active.get(chipId),
     transportOf: (chipId) => active.get(chipId)?.transport ?? null,
@@ -1705,18 +1712,19 @@ export function startChipsSupervisor(opts: {
         });
         wantSet = new Set(want.map((c) => c.id));
 
-        // SOBE os que faltam. Cada boot em seu PRÓPRIO try/catch: um chip
-        // quebrado (auth corrompido etc.) NÃO bloqueia o boot dos demais nem a
-        // fase DESCE deste tick.
+        // BRINGS UP the missing ones. Each boot in its OWN try/catch: a broken
+        // chip (corrupted auth etc.) does NOT block the boot of the others nor
+        // this tick's DOWN phase.
         for (const c of want) {
           const existing = active.get(c.id);
           if (existing) {
-            // Runner VIVO mas em estado TERMINAL (deslogado/estacionado) = ZUMBI:
-            // não recupera sozinho. Só o derruba p/ recriar fresco (que emite QR
-            // novo) QUANDO o usuário pediu re-pareamento (DB=qr_pendente, via
-            // botão Connect). Senão (deslogado parado, sem pedido) deixa quieto —
-            // "não auto-resolve". Sem isto, logout→Connect nunca mostra QR: o
-            // zumbi fica no mapa e o `continue` bloqueia o re-boot.
+            // A LIVE runner but in a TERMINAL state (logged_out/parked) = ZOMBIE:
+            // doesn't recover on its own. Only take it down to recreate fresh
+            // (which emits a new QR) WHEN the user requested re-pairing
+            // (DB=qr_pending, via the Connect button). Otherwise (logged out and
+            // idle, no request) leave it alone — "no auto-resolve". Without this,
+            // logout→Connect never shows a QR: the zombie stays in the map and the
+            // `continue` blocks the re-boot.
             const st = existing.session.currentState();
             const zombieRequestingQr =
               (st === "logged_out" || st === "parked") &&
@@ -1736,8 +1744,8 @@ export function startChipsSupervisor(opts: {
                 signal: opts.signal,
                 queue: opts.queue,
                 publisher: opts.publisher,
-                // C12 — reverter resolve o transporte do número que despachou
-                // pelo registry vivo (pode não ser o chip que recebeu o ack).
+                // C12 — revert resolves the transport of the number that dispatched
+                // via the live registry (may not be the chip that received the ack).
                 transportByChip: (chipId) => registry.transportOf(chipId),
               }),
             );
@@ -1748,9 +1756,9 @@ export function startChipsSupervisor(opts: {
       } catch (e) {
         console.error(`[${APP_NAME}] supervisor`, e);
       }
-      // DESCE os que saíram (disable/archive/logout terminal). FORA do try da
-      // fase SOBE: o teardown de um chip que saiu nunca depende do sucesso do
-      // boot/poll. Só roda se o poll deste tick teve sucesso (querSet definido).
+      // BRINGS DOWN the ones that left (disable/archive/terminal logout). OUTSIDE
+      // the UP phase's try: tearing down a chip that left never depends on the
+      // boot/poll succeeding. Only runs if this tick's poll succeeded (wantSet defined).
       if (wantSet) {
         for (const [id, h] of [...active]) {
           if (!wantSet.has(id)) {
@@ -1773,9 +1781,9 @@ export function startChipsSupervisor(opts: {
   };
 }
 
-// SCHEDULER DE GC — janela rolante de 30 dias dos eventos de métrica (LGPD +
-// escala). DELETE simples (volume modesto; partição só se a escala exigir). NÃO
-// toca grupo_membro (é estado atual, não série temporal). Conta-escopado.
+// GC SCHEDULER — 30-day rolling window of metric events (LGPD + scale). Simple
+// DELETE (modest volume; partitioning only if scale demands it). Does NOT touch
+// groupMember (it's current state, not a time series). Account-scoped.
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export function startGcScheduler(opts: {
   accountId: string;
@@ -1818,10 +1826,10 @@ export function startGcScheduler(opts: {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// iniciarOrquestracao — sobe TODOS os loops com 1 AbortSignal raiz + 1 Fila
-// compartilhada + 1 PublicadorSse. ORDEM DE BOOT (deps ↓):
-//   1. relay (outbox→fila)  2. feedback (onTerminal)  3. reaper  4. supervisor.
-// Desligamento em ordem inversa. DESIGN §4.
+// startOrchestration — brings up ALL the loops with 1 root AbortSignal + 1
+// shared Queue + 1 SsePublisher. BOOT ORDER (deps ↓):
+//   1. relay (outbox→queue)  2. feedback (onTerminal)  3. reaper  4. supervisor.
+// Shutdown in reverse order. DESIGN §4.
 // ───────────────────────────────────────────────────────────────────────────
 export async function startOrchestration(opts: {
   signal: AbortSignal;
@@ -1836,13 +1844,13 @@ export async function startOrchestration(opts: {
   const accountTz = account?.timezone ?? "America/Sao_Paulo";
   const keys = keyProviderFromEnv();
 
-  // UMA Fila p/ todos (onTerminal in-memory por instância: ack do chip e o
-  // feedback de disparo TÊM de compartilhar a mesma instância).
+  // ONE Queue for all (onTerminal in-memory per instance: the chip ack and the
+  // blast feedback MUST share the same instance).
   const queue = createQueue({ db: prisma });
 
-  // SUPERVISOR primeiro: os schedulers (rampa/reset) e o adaptador de reação (A6)
-  // dependem do seu `registry` p/ alcançar um chip vivo. O loop interno só começa
-  // a subir chips de forma assíncrona, então criá-lo aqui é seguro.
+  // SUPERVISOR first: the schedulers (ramp/reset) and the reaction adapter (A6)
+  // depend on its `registry` to reach a live chip. The internal loop only starts
+  // bringing chips up asynchronously, so creating it here is safe.
   const sup = startChipsSupervisor({
     accountId,
     accountTz,
@@ -1853,39 +1861,39 @@ export async function startOrchestration(opts: {
     queue,
   });
 
-  // C11/C12 — PUBLICA os handles vivos (Fila real + registry de chips) p/ a borda
-  // da api alcançar no all-in-one (reverter: cancelar pendentes + revoke enviados).
+  // C11/C12 — PUBLISHES the live handles (real Queue + chips registry) for the
+  // api edge to reach in the all-in-one (revert: cancel pending + revoke sent).
   publishRuntimeControls(accountId, queue, sup.registry);
 
-  // A6 — adaptador de REAÇÃO compartilhado: linkStatusId → (messageId,key,jid de
-  // entrada) → react ✅/⚠️/❌ pelo transporte de QUALQUER chip vivo no grupo de
-  // entrada (todos veem o mesmo grupo). Best-effort: nunca propaga throw.
+  // A6 — shared REACTION adapter: linkStatusId → (messageId,key,entry jid) →
+  // react ✅/⚠️/❌ via the transport of ANY live chip in the entry group (they
+  // all see the same group). Best-effort: never propagates a throw.
   const applyReaction = (linkStatusId: string, reaction: FinalReaction): void => {
     void applyFinalReaction(accountId, sup.registry, linkStatusId, reaction).catch((e) =>
       console.error(`[${APP_NAME}] aplicar-reacao ${linkStatusId}`, e),
     );
   };
 
-  // 1. RELAY — pedidos já gravados pela api fluem p/ a fila.
+  // 1. RELAY — jobs already written by the api flow into the queue.
   const stopRelay = startRelayOutbox({ accountId, intervalMs: 1_000, signal, queue });
 
-  // 2. FEEDBACK DISPARO — registra onTerminal ANTES de qualquer envio.
+  // 2. BLAST FEEDBACK — registers onTerminal BEFORE any send.
   const stopFeedback = startBlastFeedback({ accountId, publisher, queue });
 
-  // 2b. FEEDBACK CAMPANHA — MESMA Fila/onTerminal, filtra origem=campanha: fecha
-  //     reserva_cooldown (definitiva|liberada) + agrega o campanha_link_status
-  //     (✅ só quando TODOS entregam, ⚠️ parcial, ❌ nenhum) e aplica a reação
-  //     final no grupo de entrada (A6).
+  // 2b. CAMPAIGN FEEDBACK — SAME Queue/onTerminal, filters source=campaign: closes
+  //     reserva_cooldown (definitive|released) + aggregates the campanha_link_status
+  //     (✅ only when ALL deliver, ⚠️ partial, ❌ none) and applies the final
+  //     reaction in the entry group (A6).
   const stopCampaignFeedback = startCampaignFeedback({ accountId, queue, applyReaction });
 
-  // 3. REAPER — recupera leases órfãos / fecha incertos + varre cobertura
-  //    (aguardando_cobertura → grupo_descoberto; A5 JÁ ligado dentro de reaper.tick).
+  // 3. REAPER — recovers orphaned leases / closes uncertain ones + sweeps coverage
+  //    (aguardando_cobertura → grupo_descoberto; A5 ALREADY wired inside reaper.tick).
   const reaper = startReaper({ accountId, accountTz, intervalMs: 5_000, signal, queue });
 
-  // 4. GATING (C3) — promove aguardando_janela → elegivel (latência baixa).
+  // 4. GATING (C3) — promotes aguardando_janela → elegivel (low latency).
   const stopGating = startGating({ accountId, queue, intervalMs: 1_000, signal });
 
-  // 5. RAMPA (C5/A7) — avança a curva de aquecimento + recomputa limite/cadência.
+  // 5. RAMP (C5/A7) — advances the warmup curve + recomputes limit/cadence.
   const stopRamp = startWarmupRamp({
     accountId,
     accountTz,
@@ -1894,7 +1902,7 @@ export async function startOrchestration(opts: {
     chipsRegistry: sup.registry,
   });
 
-  // 6. RESET DIÁRIO (C6/A7) — cria a linha de saldo na virada do dia + cadência.
+  // 6. DAILY RESET (C6/A7) — creates the balance row at the day rollover + cadence.
   const stopReset = startDailyReset({
     accountId,
     accountTz,
@@ -1903,23 +1911,23 @@ export async function startOrchestration(opts: {
     chipsRegistry: sup.registry,
   });
 
-  // 7. HEALTH-CHECK SHOPEE (C8) — sonda periódica das chaves da conta (~6h).
+  // 7. SHOPEE HEALTH-CHECK (C8) — periodic probe of the account's keys (~6h).
   const stopHealthShopee = startShopeeHealthCheck({
     accountId,
     intervalMs: 6 * 60 * 60 * 1000,
     signal,
   });
 
-  // 8. SCHEDULER DE COMISSÃO (C9) — puxa relatório + reconcilia (~30min).
+  // 8. COMMISSION SCHEDULER (C9) — pulls report + reconciles (~30min).
   const stopCommission = startCommissionScheduler({
     accountId,
     intervalMs: 30 * 60 * 1000,
     signal,
   });
 
-  // 9. SCHEDULER DO INVITE-CACHE (C14a) — popula grupo_invite_cache + membros via
-  //    chip admin vivo e reconcilia o espaço estimado dos links (~5min; debounce
-  //    real é por-grupo via TTL). Depende do registry vivo do supervisor.
+  // 9. INVITE-CACHE SCHEDULER (C14a) — populates grupo_invite_cache + members via
+  //    a live admin chip and reconciles the links' estimated space (~5min; the real
+  //    debounce is per-group via TTL). Depends on the supervisor's live registry.
   const stopInviteCache = startInviteCacheScheduler({
     accountId,
     intervalMs: 5 * 60 * 1000,
@@ -1927,8 +1935,8 @@ export async function startOrchestration(opts: {
     chipsRegistry: sup.registry,
   });
 
-  // GC — janela rolante de 30d dos eventos de métrica (LGPD + escala). Roda no
-  // boot e a cada 6h.
+  // GC — 30d rolling window of metric events (LGPD + scale). Runs at boot and
+  // every 6h.
   const stopGc = startGcScheduler({
     accountId,
     intervalMs: 6 * 60 * 60 * 1000,
@@ -1940,8 +1948,8 @@ export async function startOrchestration(opts: {
   return {
     queue,
     stop: async () => {
-      // ordem inversa do boot.
-      clearRuntimeControls(accountId); // C11 — handles vivos saem do registro.
+      // reverse boot order.
+      clearRuntimeControls(accountId); // C11 — live handles leave the registry.
       await sup.stop();
       stopGc.stop();
       stopInviteCache.stop();
@@ -1959,10 +1967,10 @@ export async function startOrchestration(opts: {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// A6 — aplica a reação FINAL (✅/⚠️/❌) na mensagem do grupo de entrada que
-// originou um link-status. Resolve messageId+key+jid de entrada do
-// campanha_link_status + conta/fonteConfig; reage pelo transporte de QUALQUER
-// chip vivo (todos veem o mesmo grupo de entrada). Best-effort.
+// A6 — applies the FINAL reaction (✅/⚠️/❌) to the entry-group message that
+// originated a link-status. Resolves the entry messageId+key+jid from
+// campanha_link_status + account/sourceConfig; reacts via the transport of ANY
+// live chip (they all see the same entry group). Best-effort.
 // ───────────────────────────────────────────────────────────────────────────
 async function applyFinalReaction(
   accountId: string,
@@ -1976,7 +1984,7 @@ async function applyFinalReaction(
   });
   if (!cls) return;
 
-  // jid do grupo de entrada: por-campanha (fonteConfig) ?? central (conta).
+  // entry-group jid: per-campaign (sourceConfig) ?? central (account).
   const cfg = cls.campaign.sourceConfig as { entry_group_jid?: string } | null;
   let entryJid = cfg?.entry_group_jid;
   if (!entryJid) {
@@ -1986,25 +1994,25 @@ async function applyFinalReaction(
     });
     entryJid = account?.entryGroupJid ?? undefined;
   }
-  if (!entryJid) return; // sem grupo de entrada conhecido → nada a reagir.
+  if (!entryJid) return; // no known entry group → nothing to react to.
 
-  // Qualquer chip vivo serve (todos no mesmo grupo de entrada).
+  // Any live chip works (they're all in the same entry group).
   const live = registry.all()[0];
-  if (!live) return; // nenhum chip vivo p/ reagir agora.
+  if (!live) return; // no live chip to react now.
 
   await live.handle.transport.react(
     entryJid as Jid,
     cls.messageId as MessageId,
     EMOJI[reaction],
-    cls.key, // key crua inteira (fromMe+participant exatos p/ a web)
+    cls.key, // full raw key (exact fromMe+participant for the web)
   );
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// Entrypoint dev STANDALONE — sobe só os loops (sem api/SSE local; publicador
-// no-op). O all-in-one (api + loops, SseBus compartilhado) vive em
-// apps/api/src/dev.ts. Em prod este entry é o worker singleton (// WIRE-PROD:
-// publicador = adaptador Redis).
+// STANDALONE dev entrypoint — brings up only the loops (no api/local SSE; no-op
+// publisher). The all-in-one (api + loops, shared SseBus) lives in
+// apps/api/src/dev.ts. In prod this entry is the singleton worker (// WIRE-PROD:
+// publisher = Redis adapter).
 // ───────────────────────────────────────────────────────────────────────────
 async function main(): Promise<void> {
   const ac = new AbortController();

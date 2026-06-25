@@ -1,22 +1,23 @@
-// ATRIBUIDOR — grupo → chip, guloso least-loaded, incremental e estável. DESIGN §7.
+// ASSIGNER — group → chip, greedy least-loaded, incremental and stable. DESIGN §7.
 //
-// Worker singleton por conta, dirigido por evento de invalidação (debounce).
-// Recalcula só em mudança DURÁVEL (chip entra/sai/bane, membership muda, volume
-// desloca). Grava atribuicao_grupo {chip_preferido_id, chip_fallback_id} e
-// espelha grupo.chip_preferido_id.
+// Singleton worker per account, driven by an invalidation event (debounced).
+// Recalculates only on a DURABLE change (chip joins/leaves/is banned, membership
+// changes, volume shifts). Writes group_assignment {preferred_chip_id,
+// fallback_chip_id} and mirrors group.preferred_chip_id.
 //
-// Atribuição é PREFERÊNCIA, não trava: define quem TENTA puxar primeiro. A
-// exclusividade dura é o lease_raia (fila). A invalidação nunca encurta lease
-// ativo — o novo preferido só puxa quando o lease vigente expira/é cedido.
+// Assignment is a PREFERENCE, not a lock: it defines who TRIES to pull first. The
+// hard exclusivity is the lane_lease (queue). Invalidation never shortens an
+// active lease — the new preferred only pulls once the current lease expires/is
+// yielded.
 //
-// Algoritmo (sem solver):
-//  1. Elegibilidade por grupo: chips com chip_grupo(participa, pode_enviar) +
-//     chip.estado=ativo + sessão operável.
-//  2. FORÇADOS: grupo com 1 único candidato → vai obrigatoriamente p/ ele.
-//  3. RESTO least-loaded: cada grupo → candidato de MENOR carga acumulada
-//     (carga = grupo.volume_medio_dia). Empate → mantém a atribuição ATUAL.
-//  4. INCREMENTAL/ESTÁVEL: parte do vigente; só remaneja o necessário.
-//  5. FALLBACK: 2º melhor candidato elegível (preferência de runtime).
+// Algorithm (no solver):
+//  1. Per-group eligibility: chips with chip_group(participates, can_send) +
+//     chip.state=active + operable session.
+//  2. FORCED: a group with a single candidate → necessarily goes to it.
+//  3. REST least-loaded: each group → the candidate with the LOWEST accumulated
+//     load (load = group.avg_daily_volume). Tie → keeps the CURRENT assignment.
+//  4. INCREMENTAL/STABLE: starts from the current; reshuffles only what's needed.
+//  5. FALLBACK: 2nd-best eligible candidate (runtime preference).
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -24,7 +25,7 @@ import type { ChipId, GroupId } from "@divulga/queue";
 
 export interface AssignerDeps {
   db: PrismaClient;
-  /** Sessões operáveis AGORA (chips com socket aberto). Default: todos ativos. */
+  /** Sessions operable NOW (chips with an open socket). Default: all active. */
   sessionOperable?: (chipId: ChipId) => boolean;
 }
 
@@ -38,7 +39,7 @@ interface EligibleGroup {
   groupId: string;
   volume: number;
   currentPreferred: string | null;
-  candidates: string[]; // chip ids elegíveis
+  candidates: string[]; // eligible chip ids
 }
 
 export class Assigner {
@@ -51,16 +52,16 @@ export class Assigner {
   }
 
   /**
-   * Recalcula a atribuição da conta e PERSISTE (atribuicao_grupo + espelho em
-   * grupo.chip_preferido_id). Devolve o plano resultante.
+   * Recalculates the account's assignment and PERSISTS it (group_assignment +
+   * mirror in group.preferred_chip_id). Returns the resulting plan.
    */
   async recalculate(accountId: string): Promise<GroupAssignmentResult[]> {
     const groups = await this.loadEligible(accountId);
 
-    // Plano = least-loaded incremental.
+    // Plan = incremental least-loaded.
     const assignmentPlan = plan(groups);
 
-    // Persiste atribuicao_grupo + espelho.
+    // Persist group_assignment + mirror.
     await withAccount(
       accountId,
       async (tx) => {
@@ -94,7 +95,7 @@ export class Assigner {
     }));
   }
 
-  /** Raias que um chip pode servir AGORA (é o preferido + é candidato elegível). */
+  /** Lanes a chip can serve NOW (it's the preferred + an eligible candidate). */
   async chipLanes(accountId: string, chipId: ChipId): Promise<GroupId[]> {
     const rows = await withAccount(
       accountId,
@@ -144,9 +145,9 @@ export class Assigner {
 }
 
 /**
- * Núcleo PURO do algoritmo (testável sem DB). Atribui cada grupo a um chip
- * preferido (least-loaded, estável) + escolhe um fallback. Carga = soma do
- * volume dos grupos já atribuídos àquele chip.
+ * PURE core of the algorithm (testable without DB). Assigns each group to a
+ * preferred chip (least-loaded, stable) + picks a fallback. Load = sum of the
+ * volume of the groups already assigned to that chip.
  */
 export function plan(groups: EligibleGroup[]): Array<{
   groupId: string;
@@ -156,7 +157,7 @@ export function plan(groups: EligibleGroup[]): Array<{
   const load = new Map<string, number>();
   const result: Array<{ groupId: string; preferred: string | null; fallback: string | null }> = [];
 
-  // 1. FORÇADOS primeiro (1 único candidato) — fixam a carga base.
+  // 1. FORCED first (single candidate) — they fix the base load.
   const forced = groups.filter((g) => g.candidates.length === 1);
   const rest = groups.filter((g) => g.candidates.length !== 1);
 
@@ -166,23 +167,23 @@ export function plan(groups: EligibleGroup[]): Array<{
     result.push({
       groupId: g.groupId,
       preferred: chip,
-      fallback: null, // único candidato → sem fallback
+      fallback: null, // single candidate → no fallback
     });
   }
 
-  // 2. RESTO least-loaded, processando grupos de MAIOR volume primeiro (bin-packing
-  //    guloso estável). Empate de carga → mantém a atribuição atual (estabilidade).
+  // 2. REST least-loaded, processing HIGHEST-volume groups first (stable greedy
+  //    bin-packing). Load tie → keeps the current assignment (stability).
   const sortedRest = [...rest].sort((a, b) => b.volume - a.volume);
   for (const g of sortedRest) {
     if (g.candidates.length === 0) {
       result.push({ groupId: g.groupId, preferred: null, fallback: null });
       continue;
     }
-    // Escolhe o candidato de menor carga; empate → o atual, senão o 1º.
+    // Pick the lowest-load candidate; tie → the current one, else the 1st.
     const sorted = [...g.candidates].sort((c1, c2) => {
       const d = (load.get(c1) ?? 0) - (load.get(c2) ?? 0);
       if (d !== 0) return d;
-      // estabilidade: o atual preferido ganha o desempate.
+      // stability: the current preferred wins the tiebreak.
       if (c1 === g.currentPreferred) return -1;
       if (c2 === g.currentPreferred) return 1;
       return c1 < c2 ? -1 : 1;

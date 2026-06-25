@@ -1,5 +1,5 @@
-// A15 — prévia NATIVA do link no card (sem compositor de imagem). A montagem do
-// conteúdo é PURA (montarConteudoCard): testável sem socket Baileys.
+// A15 — NATIVE link preview in the card (no image compositor). Content assembly
+// is PURE (buildCardContent): testable without a Baileys socket.
 
 import { describe, expect, it } from "vitest";
 
@@ -36,7 +36,7 @@ describe("montarConteudoCard — prévia nativa", () => {
       title: "Fone Bluetooth",
       description: "R$ 99,00",
     });
-    // NUNCA compõe imagem/hero — sem jpegThumbnail (decisão do dono).
+    // NEVER composes an image/hero — no jpegThumbnail (owner's decision).
     expect(out.linkPreview).not.toHaveProperty("jpegThumbnail");
   });
 

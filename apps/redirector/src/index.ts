@@ -1,13 +1,13 @@
-// @divulga/redirector — Fastify, HTTP puro, FORA do tRPC, stateless, alto RPS.
+// @divulga/redirector — Fastify, pure HTTP, OUTSIDE tRPC, stateless, high RPS.
 //
-// Borda do tracking de cliques. Dois caminhos (lógica pura em
-// @divulga/domain/redirect; aqui só adapters + parsing HTTP):
+// The click-tracking edge. Two paths (pure logic in @divulga/domain/redirect;
+// here just adapters + HTTP parsing):
 //
-//   GET /r/:batch_id/:grupo_id/:token  → clique de PRODUTO  → 302 link real
-//   GET /c/:convite_link/:origem?      → clique de CAPTAÇÃO → 302 convite grupo
+//   GET /r/:batch_id/:grupo_id/:token  → PRODUCT click  → 302 real link
+//   GET /c/:convite_link/:origem?      → CAPTURE click  → 302 group invite
 //
-// Stateless: cada request abre sua própria transação withConta (RLS) e fecha.
-// Não guarda estado entre requests → escala horizontal sem coordenação.
+// Stateless: each request opens its own withAccount transaction (RLS) and closes
+// it. Holds no state between requests → horizontal scaling without coordination.
 
 import { createServer } from "./server.js";
 
@@ -22,7 +22,7 @@ async function main(): Promise<void> {
   app.log.info(`[${APP_NAME}] ouvindo em ${HOST}:${PORT}`);
 }
 
-// Só sobe o servidor quando executado direto (não ao ser importado em teste).
+// Only starts the server when executed directly (not when imported in a test).
 if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
     console.error(`[${APP_NAME}] falhou ao subir:`, err);

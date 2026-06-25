@@ -1,15 +1,15 @@
-// @divulga/domain — módulo CHIPS. DESIGN §0–§8.
+// @divulga/domain — CHIPS module. DESIGN §0–§8.
 //
-// Domínio que CONSOME @divulga/queue (a fila passiva), USA @divulga/transport e
-// escreve as tabelas de chip via @divulga/db. Lógica testável aqui; o RUNNER que
-// liga o loop ao Transport real + à fila vive em apps/workers.
+// Domain that CONSUMES @divulga/queue (the passive queue), USES @divulga/transport
+// and writes the chip tables via @divulga/db. Testable logic here; the RUNNER that
+// wires the loop to the real Transport + the queue lives in apps/workers.
 //
-// Garantias (bug-doors fechados):
-//  - despacho + saldo atômicos e idempotentes por id_pedido (seam aoReservar);
-//  - failover só de NÃO-despachados (reaper ramifica por send_chamado);
-//  - messageId determinístico (derivarMessageId);
-//  - send_chamado set ANTES do send (barreira pré/pós-envio);
-//  - piso de cadência respeitado (loop dirigido por relógio, sem busy-wait).
+// Guarantees (bug-doors closed):
+//  - dispatch + balance atomic and idempotent by id_pedido (the aoReservar seam);
+//  - failover only of NON-dispatched ones (the reaper branches by send_chamado);
+//  - deterministic messageId (derivarMessageId);
+//  - send_chamado set BEFORE the send (pre/post-send barrier);
+//  - cadence floor respected (clock-driven loop, no busy-wait).
 
 export { deriveMessageId } from "./message-id.js";
 export { Cadence, floorMs } from "./cadence.js";

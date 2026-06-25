@@ -1,17 +1,17 @@
-// Sonda de health-check das chaves DA CONTA — classificação REAL (sem rede).
+// Health-check probe for the ACCOUNT's keys — REAL classification (no network).
 //
-// O `Transporte` é injetado: provamos que a sonda assina com as chaves da conta
-// e DERIVA o estado real da credencial pela resposta (200/10035/sign/5xx/rede).
+// The `Transport` is injected: we prove the probe signs with the account's keys
+// and DERIVES the credential's real state from the response (200/10035/sign/5xx/network).
 
 import { describe, expect, it, vi } from "vitest";
 
 import { bodyHealthProbe, probeAccountKeys } from "./health.js";
 import type { HttpResponse, Transport } from "./real-client.js";
 
-const CHAVES = { appId: "APPCONTA", appSecret: "segredo-da-conta" };
+const KEYS = { appId: "APPCONTA", appSecret: "segredo-da-conta" };
 
-/** Transporte fake que devolve uma resposta fixa e captura o que recebeu. */
-function transporteFixo(resp: HttpResponse | (() => Promise<never>)) {
+/** Fake transport that returns a fixed response and captures what it received. */
+function fixedTransport(resp: HttpResponse | (() => Promise<never>)) {
   const calls: Array<{ endpoint: string; headers: Record<string, string>; payload: string }> = [];
   const t: Transport = async (endpoint, headers, payload) => {
     calls.push({ endpoint, headers, payload });
@@ -30,53 +30,53 @@ describe("bodyHealthProbe", () => {
 
 describe("sondarChavesConta — classifica o estado real", () => {
   it("200 + data (sem erros) → ativa", async () => {
-    const { t } = transporteFixo({ status: 200, json: { data: { shopeeOfferV2: { nodes: [] } } } });
-    expect(await probeAccountKeys(CHAVES, t)).toBe("active");
+    const { t } = fixedTransport({ status: 200, json: { data: { shopeeOfferV2: { nodes: [] } } } });
+    expect(await probeAccountKeys(KEYS, t)).toBe("active");
   });
 
   it("erro 10035 (Open API não aprovada) → sem_acesso", async () => {
-    const { t } = transporteFixo({
+    const { t } = fixedTransport({
       status: 200,
       json: { errors: [{ extensions: { code: 10035 } }] },
     });
-    expect(await probeAccountKeys(CHAVES, t)).toBe("no_access");
+    expect(await probeAccountKeys(KEYS, t)).toBe("no_access");
   });
 
   it("erro de assinatura (10020/10024) → invalida", async () => {
-    const { t: t1 } = transporteFixo({ status: 200, json: { errors: [{ extensions: { code: 10020 } }] } });
-    expect(await probeAccountKeys(CHAVES, t1)).toBe("invalid");
-    const { t: t2 } = transporteFixo({ status: 200, json: { errors: [{ extensions: { code: 10024 } }] } });
-    expect(await probeAccountKeys(CHAVES, t2)).toBe("invalid");
+    const { t: t1 } = fixedTransport({ status: 200, json: { errors: [{ extensions: { code: 10020 } }] } });
+    expect(await probeAccountKeys(KEYS, t1)).toBe("invalid");
+    const { t: t2 } = fixedTransport({ status: 200, json: { errors: [{ extensions: { code: 10024 } }] } });
+    expect(await probeAccountKeys(KEYS, t2)).toBe("invalid");
   });
 
   it("outros códigos de auth → invalida", async () => {
-    const { t } = transporteFixo({ status: 200, json: { errors: [{ extensions: { code: 99999 } }] } });
-    expect(await probeAccountKeys(CHAVES, t)).toBe("invalid");
+    const { t } = fixedTransport({ status: 200, json: { errors: [{ extensions: { code: 99999 } }] } });
+    expect(await probeAccountKeys(KEYS, t)).toBe("invalid");
   });
 
   it("5xx → null (transitório: NÃO rebaixa)", async () => {
-    const { t } = transporteFixo({ status: 503, json: {} });
-    expect(await probeAccountKeys(CHAVES, t)).toBeNull();
+    const { t } = fixedTransport({ status: 503, json: {} });
+    expect(await probeAccountKeys(KEYS, t)).toBeNull();
   });
 
   it("rede (throw) → null (transitório: NÃO rebaixa)", async () => {
-    const { t } = transporteFixo(() => Promise.reject(new Error("ECONNRESET")));
-    expect(await probeAccountKeys(CHAVES, t)).toBeNull();
+    const { t } = fixedTransport(() => Promise.reject(new Error("ECONNRESET")));
+    expect(await probeAccountKeys(KEYS, t)).toBeNull();
   });
 
   it("assina com as chaves DA CONTA (Authorization carrega o appId da conta)", async () => {
-    const { t, calls } = transporteFixo({ status: 200, json: { data: {} } });
-    await probeAccountKeys(CHAVES, t, 1_700_000_000_000);
+    const { t, calls } = fixedTransport({ status: 200, json: { data: {} } });
+    await probeAccountKeys(KEYS, t, 1_700_000_000_000);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.headers.Authorization).toContain(`Credential=${CHAVES.appId}`);
-    // o payload enviado é EXATAMENTE o body da sonda (assinado byte-a-byte).
+    expect(calls[0]!.headers.Authorization).toContain(`Credential=${KEYS.appId}`);
+    // the payload sent is EXACTLY the probe body (signed byte-by-byte).
     expect(calls[0]!.payload).toBe(bodyHealthProbe());
   });
 
   it("usa o relógio injetado p/ o timestamp (janela ~5min)", async () => {
     const spy = vi.fn<[], number>();
-    const { t, calls } = transporteFixo({ status: 200, json: { data: {} } });
-    await probeAccountKeys(CHAVES, t, 1_700_000_000_000);
+    const { t, calls } = fixedTransport({ status: 200, json: { data: {} } });
+    await probeAccountKeys(KEYS, t, 1_700_000_000_000);
     expect(calls[0]!.headers.Authorization).toContain("Timestamp=1700000000");
     void spy;
   });

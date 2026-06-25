@@ -1,28 +1,28 @@
-// Implementações REAIS de rede dos limites injetáveis do cliente Shopee.
+// REAL network implementations of the Shopee client's injectable boundaries.
 //
-// O `real-client.ts` é puro: ele recebe `Transporte`, `ResolvedorEncurtado`,
-// `DnsResolver` e `Fetcher` por INJEÇÃO e exercita assinatura + classificação
-// sem rede (é o que os testes verdes provam). ESTE módulo é a outra metade: as
-// implementações concretas que produção pluga nesses limites, usando `fetch`
-// nativo (Node 20+) e `node:dns`. É AQUI que mora o // VALIDAR-E2E — cada função
-// faz uma chamada de rede REAL contra a Shopee, pronta pra disparar.
+// `real-client.ts` is pure: it takes `Transport`, `ShortlinkResolver`,
+// `DnsResolver` and `Fetcher` by INJECTION and exercises signing + classification
+// without network (this is what the green tests prove). THIS module is the other
+// half: the concrete implementations production plugs into those boundaries,
+// using native `fetch` (Node 20+) and `node:dns`. This is where the // VALIDATE-E2E
+// lives — each function makes a REAL network call against Shopee, ready to fire.
 //
-// Wiring de produção:
-//   import { transporteFetch, resolvedorEncurtadoSeguro, dnsResolverNode,
-//            fetcherImagemSeguro } from "@divulga/shopee/rede";
-//   const client = criarRealShopeeClient({
-//     central, chavesConta, estadoChavesConta,
-//     transporte: transporteFetch(),
+// Production wiring:
+//   import { transportFetch, secureShortlinkResolver, dnsResolverNode,
+//            secureImageFetcher } from "@divulga/shopee/network";
+//   const client = createRealShopeeClient({
+//     central, accountKeys, accountKeysState,
+//     transport: transportFetch(),
 //     tokenBucket,
 //     dns: dnsResolverNode,
-//     fetchImagem: fetcherImagemSeguro,
-//     resolverEncurtado: resolvedorEncurtadoSeguro(dnsResolverNode),
+//     fetchImage: secureImageFetcher,
+//     resolveShortlink: secureShortlinkResolver(dnsResolverNode),
 //   });
 //
-// Segurança (integracao-shopee §Anti-SSRF): o fetch de imagem e o "seguir
-// encurtado" partem de entrada NÃO confiável → todo hop revalida host+IP. A
-// orquestração anti-SSRF (allowlist, pin de IP, teto de hops/bytes) já vive em
-// anti-ssrf.ts; aqui só ligamos o I/O real nos hooks `DnsResolver`/`Fetcher`.
+// Security (integracao-shopee §Anti-SSRF): the image fetch and the "follow
+// shortlink" start from UNtrusted input → every hop revalidates host+IP. The
+// anti-SSRF orchestration (allowlist, IP pinning, hop/byte caps) already lives in
+// anti-ssrf.ts; here we just wire the real I/O into the `DnsResolver`/`Fetcher` hooks.
 
 import { lookup } from "node:dns/promises";
 
@@ -38,26 +38,26 @@ import type { CanonicalPair } from "./types.js";
 import { extractCanonicalPair } from "./url.js";
 
 // ────────────────────────────────────────────────────────────────────────────
-// 1. Transporte GraphQL — o POST assinado contra o ENDPOINT_BR
+// 1. GraphQL transport — the signed POST against ENDPOINT_BR
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface TransportFetchOpts {
-  /** Timeout da requisição (ms). Default 8s — folga p/ a janela de ~5min do ts. */
+  /** Request timeout (ms). Default 8s — headroom for the ts's ~5min window. */
   readonly timeoutMs?: number;
-  /** Injeta um fetch (testes/undici custom). Default: fetch global do Node. */
+  /** Injects a fetch (tests/custom undici). Default: Node's global fetch. */
   readonly fetchImpl?: typeof fetch;
 }
 
 /**
- * `Transporte` REAL: faz o POST GraphQL enviando o `payload` JÁ assinado
- * BYTE-A-BYTE (sem re-serializar — re-serializar depois de assinar é a causa nº1
- * de "Invalid Signature"; ver assinatura.ts). Os `headers` chegam prontos
- * (Authorization SHA256 + Content-Type) do `assinarRequisicao`.
+ * REAL `Transport`: makes the GraphQL POST sending the ALREADY-signed `payload`
+ * BYTE-FOR-BYTE (no re-serializing — re-serializing after signing is the #1 cause
+ * of "Invalid Signature"; see signature.ts). The `headers` arrive ready
+ * (Authorization SHA256 + Content-Type) from `signRequest`.
  *
- * // VALIDAR-E2E: confirmar contra credencial real que o endpoint BR aceita
- * exatamente este shape (body = a string assinada; headers = Credential/
- * Timestamp/Signature). O TODO de validação é só o formato fino; a chamada já é
- * real e dispara.
+ * // VALIDATE-E2E: confirm against a real credential that the BR endpoint accepts
+ * exactly this shape (body = the signed string; headers = Credential/
+ * Timestamp/Signature). The validation TODO is only the fine-grained format; the
+ * call is already real and fires.
  */
 export function transportFetch(opts: TransportFetchOpts = {}): Transport {
   const timeoutMs = opts.timeoutMs ?? 8_000;
@@ -70,25 +70,25 @@ export function transportFetch(opts: TransportFetchOpts = {}): Transport {
       const resp = await doFetch(endpoint, {
         method: "POST",
         headers,
-        // ENVIA o payload EXATO que foi assinado (string, byte-a-byte).
+        // SENDS the EXACT payload that was signed (string, byte-for-byte).
         body: payload,
         signal: ctrl.signal,
-        // redirect manual: a API GraphQL não deve redirecionar; um 3xx aqui é
-        // anomalia, não algo a seguir cegamente.
+        // manual redirect: the GraphQL API should not redirect; a 3xx here is an
+        // anomaly, not something to follow blindly.
         redirect: "manual",
       });
 
-      // Parse defensivo: a Shopee às vezes devolve 5xx com corpo HTML (não-JSON).
-      // O real-client classifica por `status` (>=500 → transitória) e por
-      // `errors[].extensions.code`; um JSON malformado vira `{}` → trata como
-      // resposta sem erro estruturado, e o status decide.
+      // Defensive parse: Shopee sometimes returns 5xx with an HTML (non-JSON) body.
+      // The real-client classifies by `status` (>=500 → transient) and by
+      // `errors[].extensions.code`; malformed JSON becomes `{}` → treated as a
+      // response with no structured error, and the status decides.
       let json: unknown = {};
       const text = await resp.text();
       if (text.length > 0) {
         try {
           json = JSON.parse(text);
         } catch {
-          // corpo não-JSON (ex.: página de erro 5xx) → deixa {} e o status manda.
+          // non-JSON body (e.g. a 5xx error page) → leave {} and let status decide.
           json = {};
         }
       }
@@ -96,23 +96,23 @@ export function transportFetch(opts: TransportFetchOpts = {}): Transport {
     } finally {
       clearTimeout(timer);
     }
-    // Nota: um throw aqui (abort/ECONNRESET/DNS) sobe pro caller, que já o
-    // classifica como `falha_transitoria` (central) ou erro de chave (conta).
+    // Note: a throw here (abort/ECONNRESET/DNS) bubbles up to the caller, which
+    // already classifies it as `transient_failure` (central) or key error (account).
   };
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 2. DnsResolver REAL — node:dns (todos os IPs, p/ o anti-round-robin-rebinding)
+// 2. REAL DnsResolver — node:dns (all IPs, for anti-round-robin-rebinding)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * `DnsResolver` REAL: resolve TODOS os endereços (A + AAAA) do host. O
- * `resolverIpSeguro` recusa o host inteiro se QUALQUER IP for privado — por isso
- * devolvemos todos, não só o primeiro (anti round-robin rebinding).
+ * REAL `DnsResolver`: resolves ALL addresses (A + AAAA) of the host.
+ * `resolveSecureIp` rejects the whole host if ANY IP is private — which is why
+ * we return all of them, not just the first (anti round-robin rebinding).
  *
- * // VALIDAR-E2E: em ambientes com egress restrito o `lookup(all)` pode demorar;
- * o timeout efetivo é o do hop (Fetcher). TODO: medir e, se preciso, trocar por
- * `dns.resolve4/6` com timeout próprio.
+ * // VALIDATE-E2E: in egress-restricted environments `lookup(all)` may be slow;
+ * the effective timeout is the hop's (Fetcher). TODO: measure and, if needed, swap
+ * for `dns.resolve4/6` with its own timeout.
  */
 export const dnsResolverNode: DnsResolver = async (host: string): Promise<string[]> => {
   const addresses = await lookup(host, { all: true });
@@ -120,7 +120,7 @@ export const dnsResolverNode: DnsResolver = async (host: string): Promise<string
 };
 
 // ────────────────────────────────────────────────────────────────────────────
-// 3. Fetcher REAL de UM hop — sem seguir redirect (quem segue é o anti-ssrf)
+// 3. REAL single-hop Fetcher — no redirect following (anti-ssrf does the following)
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface FetcherOpts {
@@ -128,34 +128,34 @@ export interface FetcherOpts {
 }
 
 /**
- * `Fetcher` REAL de UM hop: faz o GET com `redirect: "manual"` (o guard anti-SSRF
- * é quem segue cada Location, revalidando host+IP a cada hop), respeita o
- * timeout por-hop e LÊ o corpo já limitado a `maxBytes` (o limite duro vem do
- * guard; aqui aplicamos um teto de leitura defensivo via stream).
+ * REAL single-hop `Fetcher`: makes the GET with `redirect: "manual"` (the anti-SSRF
+ * guard is the one that follows each Location, revalidating host+IP at every hop),
+ * respects the per-hop timeout and READS the body already capped to `maxBytes`
+ * (the hard limit comes from the guard; here we apply a defensive read cap via stream).
  *
- * O `ipPinado` chega resolvido+validado pelo guard. // VALIDAR-E2E: o `fetch`
- * nativo NÃO permite forçar o IP de conexão (sem Happy-Eyeballs override), então
- * há uma janela teórica de DNS-rebinding entre o lookup e o connect. TODO de
- * produção: usar um `undici.Agent` com `connect: { lookup }` pinando o
- * `ipPinado` — a interface aqui já está pronta pra isso (o IP chega por
- * parâmetro). Por ora a defesa é o re-lookup a cada hop + recusa se QUALQUER IP
- * do host for privado.
+ * The `pinnedIp` arrives resolved+validated by the guard. // VALIDATE-E2E: native
+ * `fetch` does NOT allow forcing the connection IP (no Happy-Eyeballs override), so
+ * there's a theoretical DNS-rebinding window between the lookup and the connect.
+ * Production TODO: use an `undici.Agent` with `connect: { lookup }` pinning the
+ * `pinnedIp` — the interface here is already ready for that (the IP arrives by
+ * parameter). For now the defense is the re-lookup at each hop + rejection if ANY IP
+ * of the host is private.
  */
 export function imageFetcher(opts: FetcherOpts = {}): Fetcher {
   const doFetch = opts.fetchImpl ?? fetch;
 
   return async (url, pinnedIp, timeoutMs): Promise<FetchResponse> => {
-    void pinnedIp; // ver TODO acima: pin real exige undici.Agent custom.
+    void pinnedIp; // see TODO above: real pinning requires a custom undici.Agent.
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const resp = await doFetch(url, {
         method: "GET",
-        redirect: "manual", // o guard segue os 3xx, revalidando cada hop.
+        redirect: "manual", // the guard follows the 3xx, revalidating each hop.
         signal: ctrl.signal,
       });
 
-      // 3xx → só devolve o Location (o guard valida e segue). Não lê corpo.
+      // 3xx → only return the Location (the guard validates and follows). No body read.
       if (resp.status >= 300 && resp.status < 400) {
         return { status: resp.status, location: resp.headers.get("location") ?? undefined };
       }
@@ -169,16 +169,16 @@ export function imageFetcher(opts: FetcherOpts = {}): Fetcher {
   };
 }
 
-/** Fetcher de imagem pronto (fetch nativo). */
+/** Ready-made image fetcher (native fetch). */
 export const secureImageFetcher: Fetcher = imageFetcher();
 
 /**
- * Lê um ReadableStream com teto DURO de bytes (anti decompression-bomb / corpo
- * gigante durante o follow). O limite fino (< 600KB) é reaplicado pelo guard; o
- * teto aqui é uma folga de segurança pra não bufferizar megabytes antes de o
- * guard recusar.
+ * Reads a ReadableStream with a HARD byte cap (anti decompression-bomb / giant
+ * body during the follow). The fine-grained limit (< 600KB) is re-applied by the
+ * guard; the cap here is a safety margin to avoid buffering megabytes before the
+ * guard rejects.
  */
-const READ_CAP_BYTES = 4 * 1024 * 1024; // 4MB — folga sobre os 600KB do guard.
+const READ_CAP_BYTES = 4 * 1024 * 1024; // 4MB — headroom over the guard's 600KB.
 
 async function readWithCap(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
   const reader = stream.getReader();
@@ -203,23 +203,23 @@ async function readWithCap(stream: ReadableStream<Uint8Array>): Promise<Buffer> 
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 4. ResolvedorEncurtado REAL — segue s.shopee.com.br → (shopId, itemId)
+// 4. REAL ShortlinkResolver — follows s.shopee.com.br → (shopId, itemId)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * `ResolvedorEncurtado` REAL: segue o link encurtado (`s.shopee.com.br/<code>`)
- * MANUALMENTE pelo mesmo guard anti-SSRF, hop a hop, até aterrissar numa URL no
- * formato longo de onde se extrai `(shopId, itemId)`. O ganho real do anti-SSRF
- * aqui é EXIGIR que o destino final resolva pro par esperado (integracao-shopee
- * §Anti-SSRF "exigir que o destino final resolva pro (shopId, itemId)").
+ * REAL `ShortlinkResolver`: follows the shortlink (`s.shopee.com.br/<code>`)
+ * MANUALLY through the same anti-SSRF guard, hop by hop, until it lands on a URL in
+ * the long format from which `(shopId, itemId)` is extracted. The real anti-SSRF
+ * payoff here is to REQUIRE that the final destination resolves to the expected pair
+ * (integracao-shopee §Anti-SSRF "exigir que o destino final resolva pro (shopId, itemId)").
  *
- * Reusa o motor de redirects de `buscarThumbnailSegura`? Não: aquele espera uma
- * imagem no fim. Aqui seguimos os 3xx com o MESMO Fetcher (manual, revalidando
- * cada hop) mas o "fim" é uma URL de produto, não bytes. Mantemos o teto de hops
- * e a revalidação host+IP a cada Location.
+ * Reuse the redirect engine from `fetchSecureThumbnail`? No: that one expects an
+ * image at the end. Here we follow the 3xx with the SAME Fetcher (manual, revalidating
+ * each hop) but the "end" is a product URL, not bytes. We keep the hop cap and the
+ * host+IP revalidation at each Location.
  *
- * // VALIDAR-E2E: confirmar contra um shortlink real o nº de hops e o formato
- * exato da URL de destino (afiliado `/{user}/{shop}/{item}` vs `/product/...`).
+ * // VALIDATE-E2E: confirm against a real shortlink the number of hops and the exact
+ * format of the destination URL (affiliate `/{user}/{shop}/{item}` vs `/product/...`).
  */
 export function secureShortlinkResolver(
   dns: DnsResolver = dnsResolverNode,
@@ -230,12 +230,12 @@ export function secureShortlinkResolver(
     let currentUrl = rawLink;
 
     for (let hop = 0; hop <= maxHops; hop++) {
-      // valida host (allowlist) + protocolo, e PINA o IP revalidando a cada hop.
+      // validates host (allowlist) + protocol, and PINS the IP revalidating each hop.
       const u = validatePublicUrl(currentUrl);
       const ip = await resolveSecureIp(u.hostname, dns);
 
-      // talvez a URL atual JÁ seja o formato longo (ex.: redirect intermediário
-      // que aterrissou num /product/{shop}/{item}).
+      // maybe the current URL is ALREADY the long format (e.g. an intermediate
+      // redirect that landed on a /product/{shop}/{item}).
       const directPair = extractCanonicalPair(currentUrl);
       if (directPair) return directPair;
 
@@ -249,7 +249,7 @@ export function secureShortlinkResolver(
         continue;
       }
 
-      // status final (2xx/4xx): a URL ATUAL é o destino — tenta extrair o par.
+      // final status (2xx/4xx): the CURRENT URL is the destination — try to extract the pair.
       return extractCanonicalPair(currentUrl);
     }
 
@@ -258,13 +258,13 @@ export function secureShortlinkResolver(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Conveniência: thumbnail real pronta (mesma assinatura do hook central)
+// Convenience: ready-made real thumbnail (same signature as the central hook)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Busca a thumbnail com I/O REAL (DNS node + fetch nativo) por trás do guard
- * anti-SSRF. É o que `RealCentral.buscarThumbnail` chama em produção via os
- * hooks `dns`/`fetchImagem` — exposto aqui também como função direta.
+ * Fetches the thumbnail with REAL I/O (node DNS + native fetch) behind the
+ * anti-SSRF guard. It's what `RealCentral.fetchThumbnail` calls in production via the
+ * `dns`/`fetchImage` hooks — also exposed here as a direct function.
  */
 export async function fetchRealThumbnail(imageUrl: string): Promise<SecureThumbnail> {
   return fetchSecureThumbnail(imageUrl, { dns: dnsResolverNode, fetch: secureImageFetcher });

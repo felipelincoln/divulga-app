@@ -5,10 +5,10 @@ import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 
-// Sino global do header. Lê trpc.notifications.unreadCount.total e mostra um badge
-// com a contagem de não-lidas; o botão linka p/ a central em /notificacoes.
-// A query do unreadCount é invalidada pela tela de notificações ao marcar lida(s),
-// então o badge atualiza sem trabalho extra aqui.
+// Global header bell. Reads trpc.notifications.unreadCount.total and shows a badge
+// with the unread count; the button links to the center at /notifications.
+// The unreadCount query is invalidated by the notifications screen when marking
+// read, so the badge updates with no extra work here.
 export function NotificationBell() {
   const trpc = useTRPC()
   const { data } = useQuery(trpc.notifications.unreadCount.queryOptions())

@@ -1,20 +1,20 @@
-// SESSÃO DO CHIP — máquina de estados wirando os hooks do Transport. DESIGN §8.
+// CHIP SESSION — state machine wiring the Transport hooks. DESIGN §8.
 //
-// Estados = EstadoSessao do contrato: desconectado · qr_pendente · aberto ·
-// deslogado · estacionado.
+// States = the contract's EstadoSessao: disconnected · qr_pending · open ·
+// logged_out · parked.
 //
-//   connect() → [onQr → qr_pendente] → onOpen → ABERTO (+ onGroups → discovery)
-//   onLoggedOut(terminal) → deslogado (descarta cred, pede QR novo)
-//   close transitório/restart/replaced → reconecta (backoff) → ABERTO
-//   teto de reconexões → ESTACIONADO (sai do pool)
+//   connect() → [onQr → qr_pending] → onOpen → OPEN (+ onGroups → discovery)
+//   onLoggedOut(terminal) → logged_out (discards credential, asks for a new QR)
+//   transient/restart/replaced close → reconnects (backoff) → OPEN
+//   reconnect ceiling → PARKED (leaves the pool)
 //
-// Reconexão por ClasseDesconexao:
-//   terminal    → deslogado, NÃO reconecta
-//   replaced    → reconecta ≤1×, senão alarme
-//   restart     → reconecta já
-//   transitorio → backoff exp (teto 60s) + jitter; reset só após STABLE_MS aberto
+// Reconnection by ClasseDesconexao (disconnect class):
+//   terminal    → logged_out, does NOT reconnect
+//   replaced    → reconnects ≤1×, otherwise alarm
+//   restart     → reconnects right away
+//   transient   → exp backoff (60s cap) + jitter; reset only after STABLE_MS open
 //
-// Lease ↔ socket (single-owner): perdeu o lease → destroy() imediato (anti split-brain).
+// Lease ↔ socket (single-owner): lost the lease → immediate destroy() (anti split-brain).
 
 import type {
   SessionState,
@@ -31,36 +31,36 @@ import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
 const STABLE_MS = 30_000;
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_CAP_MS = 60_000;
-const TETO_RECONEXOES = 8;
+const RECONNECT_CEILING = 8;
 
 export interface ChipSessionDeps {
   transport: LabeledTransport;
-  /** Persiste a transição de estado (chip.estado_sessao) + telefone no open. */
+  /** Persists the state transition (chip.estado_sessao) + phone on open. */
   persistState: (state: SessionState, phone?: string) => Promise<void>;
-  /** Discovery: reconcilia membership a partir do snapshot de grupos. */
+  /** Discovery: reconciles membership from the groups snapshot. */
   reconcileMembership: (groups: GroupsEvent) => Promise<void>;
-  /** Push de entrar/sair de membro → aplica delta no membros_count (opcional). */
+  /** Member join/leave push → applies the delta to membros_count (optional). */
   applyMembersDelta?: (e: MembersDeltaEvent) => Promise<void>;
-  /** Publica o QR cru ao front. */
+  /** Publishes the raw QR to the front. */
   publishQr: (qr: string) => void;
-  /** Descarta a credencial cifrada + emite alerta (logout terminal). */
+  /** Discards the encrypted credential + emits an alert (terminal logout). */
   discardCredential: (e: LoggedOutEvent) => Promise<void>;
-  /** Notifica o usuário (chip_deslogado / chip_estacionado). */
+  /** Notifies the user (chip_deslogado / chip_estacionado). */
   notify: (type: "chip_logged_out" | "chip_parked") => void;
   /**
-   * Porta de notificações in-app (efeito colateral aditivo). Default = no-op.
-   * - queda transitória/replaced/restart → emite `chip_caiu` (alarme que pisca);
-   * - reconexão (onOpen) → RESOLVE `chip_caiu` (auto-resolução do estado oposto);
-   * - logout terminal → `chip_deslogado`; teto de reconexões → `chip_estacionado`.
-   * Exige `chipId` p/ a entidade-alvo do deep-link.
+   * In-app notifications port (additive side effect). Default = no-op.
+   * - transient/replaced/restart drop → emits `chip_caiu` (a blinking alarm);
+   * - reconnection (onOpen) → RESOLVES `chip_caiu` (auto-resolve of the opposite state);
+   * - terminal logout → `chip_deslogado`; reconnect ceiling → `chip_estacionado`.
+   * Requires `chipId` for the deep-link target entity.
    */
   notif?: NotificationsPort;
-  /** id do chip — entidadeRef das notificações. */
+  /** chip id — the notifications' entidadeRef. */
   chipId?: string;
-  /** Acorda o loop de consumo quando a sessão abre. */
+  /** Wakes the consumption loop when the session opens. */
   wakeConsumption: () => void;
   now?: () => Date;
-  /** Agendador de reconexão (injetável p/ testes). */
+  /** Reconnection scheduler (injectable for tests). */
   schedule?: (ms: number, fn: () => void) => void;
   rng?: () => number;
 }
@@ -86,13 +86,13 @@ export class ChipSession {
     this.chipId = deps.chipId;
   }
 
-  /** Emite uma notificação de chip (só quando há chipId fiado). Best-effort. */
+  /** Emits a chip notification (only when a chipId is wired). Best-effort. */
   private notifyChip(type: "chip_dropped" | "chip_logged_out" | "chip_parked"): void {
     if (this.chipId === undefined) return;
     void this.notif.emit({ type, entityRef: this.chipId });
   }
 
-  /** AUTO-RESOLUÇÃO: o chip reconectou → resolve o alarme `chip_caiu` aberto. */
+  /** AUTO-RESOLVE: the chip reconnected → resolves the open `chip_caiu` alarm. */
   private resolveDrop(): void {
     if (this.chipId === undefined) return;
     void this.notif.resolve({ type: "chip_dropped", entityRef: this.chipId });
@@ -106,7 +106,7 @@ export class ChipSession {
     return this.state === "open";
   }
 
-  /** Liga os hooks do transporte e sobe o socket. */
+  /** Wires the transport hooks and brings up the socket. */
   async start(): Promise<void> {
     const t = this.deps.transport;
     this.unsubs.push(t.onQr((e: QrEvent) => this.onQr(e)));
@@ -135,7 +135,7 @@ export class ChipSession {
     this.consecutiveReconnects = 0;
     this.openSinceMs = this.now().getTime();
     await this.setState("open", e.phone);
-    // AUTO-RESOLUÇÃO: abriu de novo → o alarme `chip_caiu` (queda transitória) some.
+    // AUTO-RESOLVE: opened again → the `chip_caiu` alarm (transient drop) clears.
     this.resolveDrop();
     this.deps.wakeConsumption();
   }
@@ -149,7 +149,7 @@ export class ChipSession {
   }
 
   private async onLoggedOut(e: LoggedOutEvent): Promise<void> {
-    // STABLE_MS: se ficou aberto tempo suficiente, zera o backoff acumulado.
+    // STABLE_MS: if it stayed open long enough, reset the accumulated backoff.
     if (this.openSinceMs !== null && this.now().getTime() - this.openSinceMs >= STABLE_MS) {
       this.consecutiveReconnects = 0;
     }
@@ -160,34 +160,34 @@ export class ChipSession {
         await this.setState("logged_out");
         await this.deps.discardCredential(e);
         this.deps.notify("chip_logged_out");
-        this.notifyChip("chip_logged_out"); // terminal: pede QR novo (não auto-resolve).
-        return; // NÃO reconecta
+        this.notifyChip("chip_logged_out"); // terminal: asks for a new QR (no auto-resolve).
+        return; // does NOT reconnect
 
       case "replaced":
-        // 440: reconecta no máx 1×; loop → estaciona (bug de orquestração no lease).
+        // 440: reconnects at most 1×; loop → parks (lease orchestration bug).
         if (this.consecutiveReconnects >= 1) {
           await this.park();
           return;
         }
-        // Número caiu mas vai tentar voltar → alarme `chip_caiu` (auto-resolve no open).
+        // Number dropped but will try to come back → `chip_caiu` alarm (auto-resolves on open).
         this.notifyChip("chip_dropped");
         this.consecutiveReconnects += 1;
         await this.reconnect(0);
         return;
 
       case "restart":
-        this.notifyChip("chip_dropped"); // 515: caiu, reconecta já (auto-resolve no open).
+        this.notifyChip("chip_dropped"); // 515: dropped, reconnects now (auto-resolves on open).
         await this.reconnect(0);
         return;
 
       case "transient":
       default: {
         this.consecutiveReconnects += 1;
-        if (this.consecutiveReconnects > TETO_RECONEXOES) {
+        if (this.consecutiveReconnects > RECONNECT_CEILING) {
           await this.park();
           return;
         }
-        // Queda transitória: alarme que pisca → coalesce em "1 (×N)"; resolve no open.
+        // Transient drop: a blinking alarm → coalesces into "1 (×N)"; resolves on open.
         this.notifyChip("chip_dropped");
         await this.reconnect(this.backoffMs());
         return;
@@ -212,20 +212,20 @@ export class ChipSession {
   private async park(): Promise<void> {
     await this.setState("parked");
     this.deps.notify("chip_parked");
-    // Promove o alarme transitório `chip_caiu` ao estado terminal `chip_estacionado`:
-    // resolve a queda (não pisca mais) e emite o aviso de estacionamento.
+    // Promotes the transient `chip_caiu` alarm to the terminal `chip_estacionado`
+    // state: resolves the drop (no longer blinks) and emits the parking notice.
     this.resolveDrop();
     this.notifyChip("chip_parked");
     await this.deps.transport.destroy();
   }
 
-  /** Perda de lease → destroy imediato (anti split-brain). */
+  /** Lease loss → immediate destroy (anti split-brain). */
   async lostLease(): Promise<void> {
     await this.deps.transport.destroy();
     await this.setState("disconnected");
   }
 
-  /** Desliga os hooks (encerramento do runner). */
+  /** Tears down the hooks (runner shutdown). */
   stop(): void {
     for (const u of this.unsubs) u();
     this.unsubs.length = 0;

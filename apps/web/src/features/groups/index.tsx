@@ -42,16 +42,16 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// ── ESTADO (EstadoCiclo — ciclo de vida do usuário) ──────────────────────────
-// ativo | desabilitado | arquivado. A lista esconde arquivados por padrão; o
-// filtro explícito sobrepõe (grupos.list aceita { estado }).
-const estadoInfo: Record<string, { label: string; dot: string }> = {
+// ── STATE (LifecycleState — user-driven lifecycle) ───────────────────────────
+// active | disabled | archived. The list hides archived by default; the explicit
+// filter overrides (groups.list accepts { state }).
+const stateInfo: Record<string, { label: string; dot: string }> = {
   active: { label: 'Ativo', dot: 'bg-green-500' },
   disabled: { label: 'Desabilitado', dot: 'bg-amber-500' },
   archived: { label: 'Arquivado', dot: 'bg-muted-foreground' },
 }
 
-// ── MEMBERSHIP (GrupoMembership — dirigido pelo discovery) ───────────────────
+// ── MEMBERSHIP (GroupMembership — driven by discovery) ───────────────────────
 const membershipInfo: Record<string, { label: string; dot: string }> = {
   discovered: { label: 'Descoberto', dot: 'bg-sky-500' },
   active: { label: 'Ativo', dot: 'bg-green-500' },
@@ -80,13 +80,13 @@ function DotBadge({
 const STATE_FILTERS = ['active', 'disabled', 'archived'] as const
 
 export function Groups() {
-  // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
-  // grupos.list → { items, nextCursor }. items = Grupo[] (linhas cruas do
-  // schema): id, jid, subject, membership, estado, chipPreferidoId, habilitado.
+  // ── tRPC + TanStack Query (v5) PATTERN ─────────────────────────────────────
+  // groups.list → { items, nextCursor }. items = Group[] (raw schema rows):
+  // id, jid, subject, membership, state, preferredChipId, enabled.
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  // 'todos' = sem filtro (router esconde arquivados por padrão).
+  // 'todos' = no filter (the router hides archived by default).
   const [state, setState] = useState<string>('todos')
 
   const listInput = state === 'todos' ? {} : { state: state as any }
@@ -96,8 +96,8 @@ export function Groups() {
   )
   const items = data?.items ?? []
 
-  // Revalida a lista após qualquer ação (estado/membership podem mudar e sair
-  // do filtro atual). Invalida TODA a família groups.list p/ simplicidade.
+  // Revalidates the list after any action (state/membership may change and drop
+  // out of the current filter). Invalidates the WHOLE groups.list family for simplicity.
   const invalidate = () =>
     queryClient.invalidateQueries({
       queryKey: trpc.groups.list.queryKey(),
@@ -115,8 +115,8 @@ export function Groups() {
   const disable = useMutation(
     trpc.groups.disable.mutationOptions({ onSuccess: invalidate })
   )
-  // Botão "Atualizar": re-fetch grupos+membros (pega grupo novo, atualiza
-  // contagem, reapa grupo que o chip deixou).
+  // "Refresh" button: re-fetch groups+members (picks up new groups, updates
+  // counts, reaps groups the chip left).
   const resync = useMutation(
     trpc.groups.resync.mutationOptions({
       onSuccess: (r) => {
@@ -157,7 +157,7 @@ export function Groups() {
             </p>
           </div>
           <div className='flex items-center gap-2'>
-            {/* ── ATUALIZAR — re-fetch grupos+membros (reaper + pega grupo novo) ── */}
+            {/* ── REFRESH — re-fetch groups+members (reaper + picks up new groups) ── */}
             <Button
               variant='outline'
               size='sm'
@@ -172,7 +172,7 @@ export function Groups() {
               />
               Atualizar
             </Button>
-            {/* ── FILTRO POR ESTADO ─────────────────────────────────────────── */}
+            {/* ── FILTER BY STATE ───────────────────────────────────────────── */}
             <Select value={state} onValueChange={setState}>
               <SelectTrigger className='w-44'>
                 <SelectValue placeholder='Estado' />
@@ -181,7 +181,7 @@ export function Groups() {
                 <SelectItem value='todos'>Todos (ativos)</SelectItem>
                 {STATE_FILTERS.map((e) => (
                   <SelectItem key={e} value={e}>
-                    {estadoInfo[e]?.label ?? e}
+                    {stateInfo[e]?.label ?? e}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -190,7 +190,7 @@ export function Groups() {
         </div>
 
         {isError ? (
-          // ── ERRO ────────────────────────────────────────────────────────────
+          // ── ERROR ───────────────────────────────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
@@ -214,7 +214,7 @@ export function Groups() {
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  // ── LOADING (skeleton rows) ────────────────────────────────
+                  // ── LOADING (skeleton rows) ─────────────────────────────────
                   Array.from({ length: 5 }).map((_, i) => (
                     <TableRow key={i}>
                       <TableCell>
@@ -256,7 +256,7 @@ export function Groups() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  // ── DADOS REAIS ────────────────────────────────────────────
+                  // ── REAL DATA ──────────────────────────────────────────────
                   items.map((g) => (
                     <TableRow key={g.id}>
                       <TableCell>
@@ -266,7 +266,7 @@ export function Groups() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <DotBadge info={estadoInfo[g.state]} raw={g.state} />
+                        <DotBadge info={stateInfo[g.state]} raw={g.state} />
                       </TableCell>
                       <TableCell>
                         <DotBadge
@@ -275,10 +275,10 @@ export function Groups() {
                         />
                       </TableCell>
                       <TableCell className='text-muted-foreground'>
-                        {/* WIRE: grupos.list devolve só chipPreferidoId, não o
-                            nome do chip (sem include). Quando o router expor o
-                            chip (ou um chips.list p/ resolver id→nome), trocar
-                            por <Badge> com o apelido do chip. */}
+                        {/* WIRE: groups.list returns only preferredChipId, not the
+                            chip's name (no include). When the router exposes the
+                            chip (or a chips.list to resolve id→name), swap for a
+                            <Badge> with the chip's nickname. */}
                         {g.preferredChipId ? 'Definido' : '—'}
                       </TableCell>
                       <TableCell className='text-end'>

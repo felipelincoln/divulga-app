@@ -1,20 +1,22 @@
-// SALDO DIÁRIO — fonte ÚNICA do limite, débito atômico com o despacho.
+// DAILY BALANCE — the SOLE source of the limit, debited atomically with the dispatch.
 //
-// Helpers de borda: o "dia no fuso da conta" (chave do saldo_diario) e o
-// upsert/garantia da linha do dia com o limite efetivo do chip. O DÉBITO em si
-// vive em DespachoStore.despacharNaTx (atômico com a reserva); aqui só o setup.
+// Edge helpers: the "day in the account's timezone" (the daily_balance key) and the
+// upsert/ensure of the day's row with the chip's effective limit. The DEBIT itself
+// lives in DispatchStore.dispatchInTx (atomic with the reservation); here it's just
+// the setup.
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
 import type { ChipId } from "@divulga/queue";
 
 /**
- * Dia (00:00 UTC) correspondente a `now` no fuso `tz`. saldo_diario.dia é DATE no
- * fuso da conta; aqui normalizamos via Intl p/ a data-civil naquele fuso e a
- * devolvemos como Date à meia-noite UTC (que o Postgres grava como ::date).
+ * The day (00:00 UTC) corresponding to `now` in the `tz` timezone. daily_balance.day
+ * is a DATE in the account's timezone; here we normalize via Intl to the civil date
+ * in that timezone and return it as a Date at UTC midnight (which Postgres stores as
+ * ::date).
  */
 export function dayInTz(now: Date, tz: string): Date {
-  // en-CA dá YYYY-MM-DD; estável e parseável.
+  // en-CA yields YYYY-MM-DD; stable and parseable.
   const ymd = new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
     year: "numeric",
@@ -29,8 +31,9 @@ export interface EnsureBalanceDeps {
 }
 
 /**
- * Garante a linha saldo_diario do dia com o limite efetivo. Idempotente: se já
- * existe, NÃO mexe no consumido (só pode atualizar o limite efetivo via rampa).
+ * Ensures the day's daily_balance row with the effective limit. Idempotent: if it
+ * already exists, does NOT touch `consumed` (it may only update the effective limit
+ * via the ramp).
  */
 export async function ensureDayBalance(
   deps: EnsureBalanceDeps,
@@ -51,7 +54,7 @@ export async function ensureDayBalance(
   );
 }
 
-/** Saldo restante do dia (limite - consumido); >0 significa que ainda pode enviar. */
+/** Remaining balance for the day (limit - consumed); >0 means it can still send. */
 export async function remainingBalance(
   deps: EnsureBalanceDeps,
   accountId: string,

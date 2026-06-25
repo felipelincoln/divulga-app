@@ -1,6 +1,6 @@
-// Helpers de teste — fixtures (conta/grupo/chip) + factory de Pedido + limpeza.
-// Rodam contra o Postgres real do docker (DATABASE_URL do env). O orquestrador
-// sobe o docker e roda os testes; aqui só escrevemos/limpamos linhas.
+// Test helpers — fixtures (account/group/chip) + Job factory + cleanup.
+// Run against the real docker Postgres (DATABASE_URL from env). The orchestrator
+// brings docker up and runs the tests; here we only write/clean up rows.
 
 import { randomUUID } from "node:crypto";
 
@@ -11,7 +11,7 @@ import type { AccountId, GroupId } from "./types.js";
 
 export const ACCOUNT = DEFAULT_ACCOUNT as unknown as AccountId;
 
-/** Garante que a conta padrão existe (o seed normalmente já criou). */
+/** Ensures the default account exists (the seed usually already created it). */
 export async function ensureAccount(): Promise<void> {
   await prisma.account.upsert({
     where: { id: DEFAULT_ACCOUNT },
@@ -20,7 +20,7 @@ export async function ensureAccount(): Promise<void> {
   });
 }
 
-/** Cria um grupo (raia) novo e retorna seu id. */
+/** Creates a new group (lane) and returns its id. */
 export async function createGroup(subject = "raia-teste"): Promise<GroupId> {
   const id = randomUUID();
   await withAccount(DEFAULT_ACCOUNT, (tx) =>
@@ -36,7 +36,7 @@ export async function createGroup(subject = "raia-teste"): Promise<GroupId> {
   return id as GroupId;
 }
 
-/** Cria um chip (consumidor) novo e retorna seu id. */
+/** Creates a new chip (consumer) and returns its id. */
 export async function createChip(label = "chip-teste"): Promise<string> {
   const id = randomUUID();
   await withAccount(DEFAULT_ACCOUNT, (tx) =>
@@ -45,7 +45,7 @@ export async function createChip(label = "chip-teste"): Promise<string> {
   return id;
 }
 
-/** Monta um envelope de Pedido mínimo (origem disparo_rapido = passagem-livre). */
+/** Builds a minimal Job envelope (source quick_blast = free-pass). */
 export function newJob(
   group: GroupId,
   over: Partial<{
@@ -56,21 +56,21 @@ export function newJob(
     text: string;
   }> = {},
 ): Job {
-  const idp = over.job_id ?? randomUUID();
+  const jobId = over.job_id ?? randomUUID();
   const batch = over.batch_id ?? randomUUID();
   return {
-    job_id: idp as Job["id_pedido"],
+    job_id: jobId as Job["id_pedido"],
     account_id: ACCOUNT,
     group_id: group,
     source: { type: "quick_blast", blast_id: batch as never },
     batch_id: batch as Job["batch_id"],
-    rate_key: (over.rate_key ?? `rk-${idp}`) as Job["rate_key"],
+    rate_key: (over.rate_key ?? `rk-${jobId}`) as Job["rate_key"],
     post: { type: "card", text: over.text ?? "oi" },
     ...(over.blast_policy ? { blast_policy: over.blast_policy } : {}),
   };
 }
 
-/** Apaga pedidos/tombstones/leases da conta — isolamento entre testes. */
+/** Deletes the account's jobs/tombstones/leases — isolation between tests. */
 export async function cleanup(): Promise<void> {
   await withAccount(DEFAULT_ACCOUNT, async (tx) => {
     await tx.dispatch.deleteMany({});
@@ -79,7 +79,7 @@ export async function cleanup(): Promise<void> {
     await tx.job.deleteMany({});
     await tx.laneLease.deleteMany({});
   });
-  // chips/grupos: removidos por suite (FKs); cada teste cria os seus.
+  // chips/groups: removed per suite (FKs); each test creates its own.
   await withAccount(DEFAULT_ACCOUNT, async (tx) => {
     await tx.chipGroup.deleteMany({});
     await tx.group.deleteMany({});

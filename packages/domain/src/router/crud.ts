@@ -1,9 +1,9 @@
-// CRUD de convite_link — links ILIMITADOS, cada um com seu subconjunto de grupos.
+// invite_link CRUD — UNLIMITED links, each with its own subset of groups.
 //
-// Convenções do data-model: nunca hard-delete (arquivar = tombstone lógico);
-// estado {ativo,desabilitado,arquivado}; tudo sob RLS via withConta. O N:N
-// convite_link ↔ grupo vive em convite_link_grupo (com espaco_estimado p/ a
-// reserva otimista, inicializado em 0 — recalculado no 1º roteamento).
+// data-model conventions: never hard-delete (archive = logical tombstone); state
+// {active,disabled,archived}; everything under RLS via withAccount. The N:N
+// invite_link ↔ group lives in invite_link_group (with estimated_space for the
+// optimistic reservation, initialized at 0 — recomputed on the 1st routing).
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -24,7 +24,7 @@ export class InviteLinkStore {
     this.db = deps.db;
   }
 
-  /** Cria um link com seu subconjunto de grupos. */
+  /** Creates a link with its subset of groups. */
   async create(accountId: string, input: CreateInviteLinkInput): Promise<InviteLinkView> {
     return withAccount(
       accountId,
@@ -47,12 +47,12 @@ export class InviteLinkStore {
     );
   }
 
-  /** Lê um link (com grupos). null se inexistente. */
+  /** Reads a link (with groups). null if nonexistent. */
   async get(accountId: string, id: string): Promise<InviteLinkView | null> {
     return withAccount(accountId, (tx) => load(tx, id), this.db);
   }
 
-  /** Lista os links da conta (default: só não-arquivados). */
+  /** Lists the account's links (default: only non-archived). */
   async list(
     accountId: string,
     opts: { includeArchived?: boolean } = {},
@@ -71,7 +71,7 @@ export class InviteLinkStore {
     );
   }
 
-  /** Renomeia / troca critério / troca origem default. */
+  /** Renames / changes criterion / changes the default source. */
   async update(
     accountId: string,
     id: string,
@@ -95,8 +95,8 @@ export class InviteLinkStore {
   }
 
   /**
-   * Define EXATAMENTE o conjunto de grupos do link (substitui). Remove os que
-   * saíram, insere os novos, mantém os existentes (preservando espaco_estimado).
+   * Sets EXACTLY the link's set of groups (replaces). Removes those that left,
+   * inserts the new ones, keeps the existing ones (preserving estimated_space).
    */
   async setGroups(
     accountId: string,
@@ -111,11 +111,11 @@ export class InviteLinkStore {
           where: { inviteLinkId: id },
           select: { groupId: true },
         });
-        const atuaisSet = new Set(current.map((g) => g.groupId));
-        const alvoSet = new Set(target);
+        const currentSet = new Set(current.map((g) => g.groupId));
+        const targetSet = new Set(target);
 
-        const remove = current.filter((g) => !alvoSet.has(g.groupId)).map((g) => g.groupId);
-        const insert = target.filter((g) => !atuaisSet.has(g));
+        const remove = current.filter((g) => !targetSet.has(g.groupId)).map((g) => g.groupId);
+        const insert = target.filter((g) => !currentSet.has(g));
 
         if (remove.length > 0) {
           await tx.inviteLinkGroup.deleteMany({
@@ -127,7 +127,7 @@ export class InviteLinkStore {
             data: insert.map((groupId) => ({ inviteLinkId: id, groupId })),
           });
         }
-        // toca atualizado_em do link.
+        // touches the link's updated_at.
         await tx.inviteLink.update({ where: { id }, data: {} });
         return load(tx, id);
       },
@@ -135,17 +135,17 @@ export class InviteLinkStore {
     );
   }
 
-  /** Habilita (estado=ativo, limpa desabilitado_em). */
+  /** Enables (state=active, clears disabled_at). */
   async enable(accountId: string, id: string): Promise<InviteLinkView | null> {
     return this.setState(accountId, id, "active");
   }
 
-  /** Desabilita (estado=desabilitado) — não roteia, mas não some. */
+  /** Disables (state=disabled) — doesn't route, but doesn't vanish. */
   async disable(accountId: string, id: string): Promise<InviteLinkView | null> {
     return this.setState(accountId, id, "disabled");
   }
 
-  /** Arquiva (tombstone lógico). NUNCA hard-delete. */
+  /** Archives (logical tombstone). NEVER hard-delete. */
   async archive(accountId: string, id: string): Promise<InviteLinkView | null> {
     return this.setState(accountId, id, "archived");
   }

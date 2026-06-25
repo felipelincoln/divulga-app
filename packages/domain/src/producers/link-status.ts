@@ -1,12 +1,12 @@
-// PRODUCERS §2 — CAMPANHA_LINK_STATUS + reação MONOTÔNICA.
+// PRODUCERS §2 — CAMPAIGN_LINK_STATUS + MONOTONIC reaction.
 //
-// campanha_link_status é o log por LINK de entrada (1 mensagem do grupo de
-// entrada). Agrega o fan-out por todos os grupos (NÃO tem grupo_id).
+// campaign_link_status is the per-LINK log of the entry (1 message from the entry
+// group). It aggregates the fan-out across all groups (it has NO group_id).
 //
-// Reação no grupo de entrada: ⌛ ao receber → ✅/⚠️/❌ no desfecho, MONOTÔNICA
-// (nunca regride). A monotonicidade é garantida por um UPDATE com guarda CAS
-// `reacao_aplicada = 'ampulheta'`: só sai de ⌛ UMA vez; o primeiro desfecho
-// terminal vence. O `apply react` do WhatsApp é best-effort PÓS-commit.
+// Reaction in the entry group: ⌛ on receipt → ✅/⚠️/❌ on the outcome, MONOTONIC
+// (never regresses). Monotonicity is guaranteed by an UPDATE with the CAS guard
+// `applied_reaction = 'hourglass'`: it leaves ⌛ only ONCE; the first terminal
+// outcome wins. WhatsApp's `apply react` is best-effort POST-commit.
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -19,9 +19,9 @@ export interface LinkStatusDeps {
 }
 
 /**
- * Ao receber o link (ingestão), ANTES do pipeline: cria a linha
- * {status: recebido, reacaoAplicada: ampulheta}. A aplicação do react ⌛ no
- * WhatsApp é responsabilidade da borda (best-effort), com a `key` guardada aqui.
+ * On receiving the link (ingestion), BEFORE the pipeline: creates the row
+ * {status: received, reactionApplied: hourglass}. Applying the ⌛ react on
+ * WhatsApp is the edge's responsibility (best-effort), with the `key` stored here.
  */
 export async function openLinkStatus(
   deps: LinkStatusDeps,
@@ -56,27 +56,27 @@ export async function openLinkStatus(
   );
 }
 
-/** Reação alvo derivada dos contadores do fan-out. */
+/** Target reaction derived from the fan-out counters. */
 export type FinalReaction = "check" | "warn" | "x";
 
 /**
- * SEMEAR a contagem esperada — substitui o fechamento PRECOCE no depósito.
+ * SEED the expected count — replaces the EARLY close at deposit.
  *
- * O link status já nasce `recebido`/⌛ em `abrirLinkStatus`. Ao terminar o
- * fan-out (mas ANTES de qualquer terminal de envio), em vez de `fecharLinkStatusFanout`
- * fixar ✅/⚠️/❌, esta função só registra quantos grupos GERARAM pedido
- * (`gruposEsperados = r.gruposDisparados`) e marca `em_andamento`/⌛. O fechamento
- * real acontece por agregação no terminal (`contabilizarTerminalCampanha`).
+ * The link status is born `received`/⌛ in `openLinkStatus`. When the fan-out
+ * finishes (but BEFORE any send terminal), instead of `closeLinkStatusFanout`
+ * fixing ✅/⚠️/❌, this function only records how many groups PRODUCED a job
+ * (`expectedGroups = r.firedGroups`) and marks `in_progress`/⌛. The real close
+ * happens by aggregation at the terminal (`countCampaignTerminal`).
  *
- * `cicloCooldown` ancora a linha p/ o handler terminal resolver por
- * (campanhaId × produtoCanonicoId × ciclo) — todo pedido do link compartilha
- * produto+ciclo. Sem ele, o terminal não acha a linha p/ contabilizar.
+ * `cooldownCycle` anchors the row so the terminal handler can resolve by
+ * (campaignId × canonicalProductId × cycle) — every job of the link shares
+ * product+cycle. Without it, the terminal can't find the row to count.
  *
- * BORDA DE FECHAMENTO IMEDIATO (nada para esperar): se `gruposDisparados === 0`
- * NÃO há pedido terminal vindo, então fixamos o terminal já aqui via o mapa atual
- * (`transicaoFanout`): link inválido/sem cobertura → ❌; todos em cooldown → ⚠️.
- * Devolve a reação fixada agora (p/ a borda aplicar no WhatsApp) ou `null` se a
- * linha continua ⌛ aguardando os terminais.
+ * IMMEDIATE-CLOSE EDGE (nothing to wait for): if `firedGroups === 0` there is NO
+ * terminal job coming, so we fix the terminal right here via the current map
+ * (`fanoutTransition`): invalid link/no coverage → ❌; all in cooldown → ⚠️.
+ * Returns the reaction fixed now (for the edge to apply on WhatsApp) or `null` if
+ * the row remains ⌛ awaiting the terminals.
  */
 export async function seedLinkStatusCount(
   deps: LinkStatusDeps,
@@ -87,17 +87,17 @@ export async function seedLinkStatusCount(
 ): Promise<FinalReaction | null> {
   const now = (deps.now ?? (() => new Date()))();
 
-  // erro_transitorio mantém ⌛: nada a semear nem a fixar (reagendável).
+  // transient_error keeps ⌛: nothing to seed nor fix (reschedulable).
   if (r.outcome === "transient_error") return null;
 
-  // Sem grupo disparado → não haverá terminal: fecha já (❌ ou ⚠️).
+  // No group fired → no terminal will come: close now (❌ or ⚠️).
   if (r.firedGroups === 0) {
     return closeLinkStatusFanout(deps, linkStatusId, accountId, r);
   }
 
-  // Há grupos com pedido em voo → marca em_andamento e semeia a contagem
-  // esperada + produto/ciclo p/ o handler terminal casar. CAS em ampulheta
-  // garante que só seja semeado uma vez (idempotente p/ replay do fan-out).
+  // There are groups with jobs in flight → mark in_progress and seed the expected
+  // count + product/cycle for the terminal handler to match. CAS on hourglass
+  // ensures it's seeded only once (idempotent for fan-out replay).
   await withAccount(
     accountId,
     (tx) => tx.$executeRaw`
@@ -114,7 +114,7 @@ export async function seedLinkStatusCount(
     `,
     deps.db,
   );
-  return null; // continua ⌛: o terminal fecha por agregação.
+  return null; // stays ⌛: the terminal closes by aggregation.
 }
 
 interface Transition {
@@ -123,10 +123,10 @@ interface Transition {
   reason?: string;
 }
 
-/** Mapa de transição (do DESIGN §2). */
+/** Transition map (from DESIGN §2). */
 export function fanoutTransition(r: ProcessLinkResult): Transition {
   if (r.outcome === "transient_error") {
-    // permanece ⌛ — o link fica reagendável.
+    // stays ⌛ — the link remains reschedulable.
     return { status: "received", reaction: "hourglass" };
   }
   if (r.outcome === "link_invalid" || r.expectedGroups === 0) {
@@ -138,15 +138,15 @@ export function fanoutTransition(r: ProcessLinkResult): Transition {
   if (r.firedGroups > 0) {
     return { status: "partial", reaction: "warn", reason: "parte dos grupos disparou" };
   }
-  // gruposDisparados == 0 mas havia esperados (todos em cooldown) → ⚠️.
+  // firedGroups == 0 but there were expected ones (all in cooldown) → ⚠️.
   return { status: "partial", reaction: "warn", reason: "todos os grupos em cooldown" };
 }
 
 /**
- * Após o fan-out: fixa status/reação no link status, MONOTÔNICO. O UPDATE só
- * sai de ⌛ uma vez (guarda CAS reacao_aplicada='ampulheta'), então o primeiro
- * desfecho terminal vence e nunca regride. Devolve a reação aplicada agora (ou
- * `null` se já estava terminal / continua ⌛) p/ a borda decidir o `apply react`.
+ * After the fan-out: fixes status/reaction on the link status, MONOTONIC. The
+ * UPDATE leaves ⌛ only once (CAS guard applied_reaction='hourglass'), so the first
+ * terminal outcome wins and never regresses. Returns the reaction applied now (or
+ * `null` if it was already terminal / still ⌛) for the edge to decide the `apply react`.
  */
 export async function closeLinkStatusFanout(
   deps: LinkStatusDeps,
@@ -157,7 +157,7 @@ export async function closeLinkStatusFanout(
   const now = (deps.now ?? (() => new Date()))();
   const t = fanoutTransition(r);
 
-  // erro_transitorio mantém ⌛: nada a fixar.
+  // transient_error keeps ⌛: nothing to fix.
   if (t.reaction === "hourglass") return null;
 
   return withAccount(
@@ -174,8 +174,8 @@ export async function closeLinkStatusFanout(
         WHERE id = ${linkStatusId}
           AND applied_reaction = 'hourglass'
       `;
-      // upd === 1 → fixamos agora (devolve a reação p/ aplicar no WhatsApp).
-      // upd === 0 → já terminal (idempotente) ou linha inexistente.
+      // upd === 1 → we fixed it now (return the reaction to apply on WhatsApp).
+      // upd === 0 → already terminal (idempotent) or row nonexistent.
       return upd > 0 ? (t.reaction as FinalReaction) : null;
     },
     deps.db,

@@ -1,15 +1,16 @@
-// FILA — substrato Postgres com SELECT ... FOR UPDATE SKIP LOCKED.
+// QUEUE — Postgres substrate with SELECT ... FOR UPDATE SKIP LOCKED.
 //
-// DECISÃO CENTRAL (reversão fundamentada do PLANO por BullMQ): a fila é Postgres
-// puro sobre a tabela `pedido`. Razões: modelo puxado = pull com WHERE; predicados
-// de elegibilidade compõem em SQL; exclusividade-por-raia já é `lease_raia`;
-// depósito idempotente + tombstone-check são query local; commit transacional
-// único com despacho/saldo na Fase 3; a verdade do pedido/tombstone já mora no PG.
-// Redis fica FORA do caminho da fila.
+// CENTRAL DECISION (reasoned reversal of the PLAN's BullMQ choice): the queue is
+// pure Postgres over the `job` table. Reasons: the pull model = pull with WHERE;
+// eligibility predicates compose in SQL; per-lane exclusivity is already
+// `lane_lease`; idempotent deposit + tombstone-check are a local query; a single
+// transactional commit with dispatch/balance lands in Phase 3; the job/tombstone
+// truth already lives in PG. Redis stays OUT of the queue path.
 //
-// Toda operação roda dentro de withConta(conta_id, tx => ...): a transação seta
-// `SET LOCAL app.account_id` e as policies de RLS isolam por conta. O hot-path
-// (reservarProximo) usa raw SQL (FOR UPDATE SKIP LOCKED) — Prisma não expõe isso.
+// Every operation runs inside withAccount(account_id, tx => ...): the transaction
+// sets `SET LOCAL app.account_id` and the RLS policies isolate per account. The
+// hot-path (reserveNext) uses raw SQL (FOR UPDATE SKIP LOCKED) — Prisma doesn't
+// expose it.
 
 import type { PrismaClient } from "@divulga/db";
 import { Prisma, withAccount } from "@divulga/db";
@@ -39,11 +40,11 @@ import type {
 
 interface QueueDeps {
   db: PrismaClient;
-  /** Relógio injetável (testes determinísticos). Default = Date.now. */
+  /** Injectable clock (deterministic tests). Default = Date.now. */
   now?: () => Date;
 }
 
-/** Linha crua do pedido lida via raw SQL (snake_case do Postgres). */
+/** Raw job row read via raw SQL (Postgres snake_case). */
 interface JobRow {
   job_id: string;
   account_id: string;
@@ -72,7 +73,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // feedback (fila → producer)
+  // feedback (queue → producer)
   // ───────────────────────────────────────────────────────────────────────
 
   onTerminal(cb: TerminalListener): Unsubscribe {
@@ -81,9 +82,10 @@ class QueueImpl implements Queue {
   }
 
   /**
-   * Emite os terminais APÓS o commit. A transação grava o estado terminal +
-   * tombstone; o fan-out aos producers acontece fora da TX (best-effort,
-   * síncrono p/ testes). Um producer durável usaria a outbox de feedback.
+   * Emits the terminals AFTER the commit. The transaction writes the terminal
+   * state + tombstone; the fan-out to producers happens outside the TX
+   * (best-effort, synchronous for tests). A durable producer would use the
+   * feedback outbox.
    */
   private emitTerminals(fs: TerminalFeedback[]): void {
     for (const f of fs) {
@@ -94,7 +96,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // depositar — idempotente + tombstone-check + gating inicial
+  // deposit — idempotent + tombstone-check + initial gating
   // ───────────────────────────────────────────────────────────────────────
 
   async deposit(envelope: Job): Promise<DepositResult> {
@@ -104,7 +106,7 @@ class QueueImpl implements Queue {
     return withAccount(
       envelope.account_id,
       async (tx) => {
-        // 1. Tombstone-check: cancelado/terminal não ressuscita.
+        // 1. Tombstone-check: cancelled/terminal does not resurrect.
         const ts = await tx.jobTombstone.findUnique({
           where: { jobId: envelope.job_id },
           select: { jobId: true },
@@ -113,8 +115,9 @@ class QueueImpl implements Queue {
           return { result: "tombstoned", job_id: envelope.job_id };
         }
 
-        // 2. Upsert por id_pedido: INSERT ... ON CONFLICT DO NOTHING → duplicado.
-        //    createMany c/ skipDuplicates dá o no-op idempotente sem lançar.
+        // 2. Upsert by job_id: INSERT ... ON CONFLICT DO NOTHING → duplicate.
+        //    createMany with skipDuplicates gives the idempotent no-op without
+        //    throwing.
         const ins = await tx.job.createMany({
           data: [
             {
@@ -148,7 +151,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // cancelar — compare-and-set sobre `pendente`, + tombstone + feedback
+  // cancel — compare-and-set over `pending`, + tombstone + feedback
   // ───────────────────────────────────────────────────────────────────────
 
   async cancel(
@@ -160,7 +163,7 @@ class QueueImpl implements Queue {
     const out = await withAccount(
       account_id,
       async (tx) => {
-        // Universo-alvo (p/ separar cancelados de ignorados).
+        // Target universe (to separate cancelled from ignored).
         const where: Prisma.JobWhereInput =
           target.type === "id_pedido"
             ? { jobId: target.job_id }
@@ -182,13 +185,14 @@ class QueueImpl implements Queue {
         const feedback: TerminalFeedback[] = [];
 
         for (const p of targets) {
-          // Só cancela o que está VISÍVEL (pendente, fora de lease). Já terminal
-          // ou em_lease → a decisão fica com o consumidor (ack/nack).
+          // Only cancel what is VISIBLE (pending, not under lease). Already
+          // terminal or on_lease → the decision belongs to the consumer
+          // (ack/nack).
           if (p.state !== "pending" || p.subState === "on_lease") {
             ignored.push(p.jobId as JobId);
             continue;
           }
-          // CAS: só afeta `pendente` NÃO-em_lease (aguardando_*/elegivel).
+          // CAS: only affects `pending` NOT-on_lease (awaiting_*/eligible).
           const upd = await tx.job.updateMany({
             where: {
               jobId: p.jobId,
@@ -203,11 +207,12 @@ class QueueImpl implements Queue {
             },
           });
           if (upd.count === 0) {
-            // Corrida cancel vs. consumo: virou em_lease/terminal entre o read e o write.
+            // cancel vs. consume race: became on_lease/terminal between the read
+            // and the write.
             ignored.push(p.jobId as JobId);
             continue;
           }
-          // Tombstone durável → replay vira no-op.
+          // Durable tombstone → replay becomes a no-op.
           await tx.jobTombstone.create({
             data: {
               jobId: p.jobId,
@@ -232,7 +237,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // reservarProximo — o PUXAR (FOR UPDATE SKIP LOCKED), exclusivo por raia
+  // reserveNext — the PULL (FOR UPDATE SKIP LOCKED), exclusive per lane
   // ───────────────────────────────────────────────────────────────────────
 
   async reserveNext(req: ReservationReq): Promise<Reservation | null> {
@@ -245,11 +250,12 @@ class QueueImpl implements Queue {
       return await withAccount(
         req.account_id,
         async (tx) => {
-        // 1. Exclusividade por raia: descobre quais raias este owner detém AGORA
-        //    (lease vivo) e, se permitido, adquire o lease das livres/expiradas.
-        //    Guardamos o EPOCH de cada raia detida — o consumidor o usa p/ o
-        //    heartbeat (renovarLeaseRaia exige o epoch exato; sem isso a raia
-        //    expira com o socket vivo = split-brain sob o piso de cadência).
+        // 1. Per-lane exclusivity: find which lanes this owner holds NOW (live
+        //    lease) and, if allowed, acquire the lease of free/expired ones. We
+        //    keep the EPOCH of each held lane — the consumer uses it for the
+        //    heartbeat (renewLaneLease requires the exact epoch; without it the
+        //    lane expires while the socket is live = split-brain under the
+        //    cadence floor).
         const held: GroupId[] = [];
         const heldLanes: Array<{ group: GroupId; epoch: number }> = [];
         for (const group of req.lanes) {
@@ -269,8 +275,8 @@ class QueueImpl implements Queue {
         }
         if (held.length === 0) return null;
 
-        // 2. Pull FIFO entre elegíveis com FOR UPDATE SKIP LOCKED, sobre as raias
-        //    detidas. SKIP LOCKED garante que pulls concorrentes nunca colidem.
+        // 2. FIFO pull among eligibles with FOR UPDATE SKIP LOCKED, over the
+        //    held lanes. SKIP LOCKED guarantees concurrent pulls never collide.
         const rows = await tx.$queryRaw<JobRow[]>`
           SELECT job_id, account_id, group_id, source, batch_id, rate_key,
                  post, template_version, blast_policy, state, sub_state,
@@ -289,7 +295,7 @@ class QueueImpl implements Queue {
         const row = rows[0];
         if (!row) return null;
 
-        // 3. Marca em_lease + grava lease_id/expira (anti-ABA via lease_id novo).
+        // 3. Mark on_lease + write lease_id/expiry (anti-ABA via fresh lease_id).
         const leaseId = randomLeaseId();
         const leaseExpires = new Date(now.getTime() + req.lease_ttl_ms);
         await tx.$executeRaw`
@@ -303,10 +309,10 @@ class QueueImpl implements Queue {
 
         const reservation = rowToReservation(row, leaseId, leaseExpires, heldLanes);
 
-        // 4. SEAM transacional: o hook do consumidor (despacho atômico — débito
-        //    de saldo + INSERT despacho) commita JUNTO com a reserva. Devolver
-        //    `{abortar:true}` → rollback limpo (vira null fora da TX); lançar →
-        //    aborta a TX e propaga.
+        // 4. Transactional SEAM: the consumer hook (atomic dispatch — balance
+        //    debit + dispatch INSERT) commits TOGETHER with the reservation.
+        //    Returning `{abort:true}` → clean rollback (becomes null outside the
+        //    TX); throwing → aborts the TX and propagates.
         if (req.onReserve) {
           const r = await req.onReserve(tx, reservation);
           if (r?.abort) throw new CleanRollback();
@@ -317,14 +323,14 @@ class QueueImpl implements Queue {
         this.db,
       );
     } catch (e) {
-      // Sentinela de rollback limpo (ex.: saldo zerou na corrida) → null, sem erro.
+      // Clean-rollback sentinel (e.g. balance hit zero in the race) → null, no error.
       if (e instanceof CleanRollback) return null;
       throw e;
     }
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // ack — feedback terminal entregue (chip → fila)
+  // ack — terminal feedback delivered (chip → queue)
   // ───────────────────────────────────────────────────────────────────────
 
   async ack(account_id: AccountId, ack: ChipAck): Promise<void> {
@@ -367,10 +373,10 @@ class QueueImpl implements Queue {
           select: { jobId: true, state: true, batchId: true, source: true },
         });
         if (!p) return null;
-        // Idempotência: se já terminal, não re-emite (ack/nack at-least-once).
+        // Idempotency: if already terminal, don't re-emit (ack/nack at-least-once).
         if (p.state !== "pending") return null;
 
-        // CAS: só fecha se ainda pendente (em_lease vira terminal aqui).
+        // CAS: only closes if still pending (on_lease becomes terminal here).
         const upd = await tx.job.updateMany({
           where: { jobId: job_id, state: "pending" },
           data: {
@@ -400,7 +406,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // ciclo do lease de raia
+  // lane lease cycle
   // ───────────────────────────────────────────────────────────────────────
 
   async acquireLaneLease(
@@ -429,7 +435,7 @@ class QueueImpl implements Queue {
     return withAccount(
       account_id,
       async (tx) => {
-        // Heartbeat: estende SÓ se ainda for o dono com o epoch esperado.
+        // Heartbeat: extend ONLY if still the owner with the expected epoch.
         const r = await tx.$executeRaw`
           UPDATE lane_lease
           SET expires_at = ${newExpires}, updated_at = ${now}
@@ -454,8 +460,9 @@ class QueueImpl implements Queue {
     await withAccount(
       account_id,
       async (tx) => {
-        // Soltar (overflow/handoff): só o dono atual c/ epoch certo libera.
-        // Marca expirado (não deleta — preserva epoch p/ anti-ABA do próximo).
+        // Release (overflow/handoff): only the current owner with the right
+        // epoch releases. Marks expired (doesn't delete — preserves epoch for
+        // the next holder's anti-ABA).
         await tx.$executeRaw`
           UPDATE lane_lease
           SET expires_at = ${now}, updated_at = ${now}
@@ -473,9 +480,10 @@ class QueueImpl implements Queue {
     return withAccount(
       account_id,
       async (tx) => {
-        // Leases de raia expirados (chip morto/caiu) → a raia fica livre p/ outro
-        // chip assumir. Não deletamos: o expira_em < now já a torna adquirível;
-        // retornamos as raias afetadas p/ o orquestrador reagir.
+        // Expired lane leases (dead/dropped chip) → the lane becomes free for
+        // another chip to take over. We don't delete: expires_at < now already
+        // makes it acquirable; we return the affected lanes for the orchestrator
+        // to react.
         const rows = await tx.$queryRaw<{ group_id: string }[]>`
           SELECT group_id FROM lane_lease
           WHERE account_id = ${account_id} AND expires_at < ${now}
@@ -491,8 +499,8 @@ class QueueImpl implements Queue {
     return withAccount(
       account_id,
       async (tx) => {
-        // Lease de PEDIDO expirado (consumidor caiu sem ack/nack) → reapresenta:
-        // volta em_lease → elegivel. Lease expirado sozinho NÃO é terminal.
+        // Expired JOB lease (consumer dropped without ack/nack) → represent:
+        // revert on_lease → eligible. An expired lease alone is NOT terminal.
         const rows = await tx.$queryRaw<{ job_id: string }[]>`
           UPDATE job
           SET sub_state = 'eligible',
@@ -513,7 +521,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // tick de gating — promove aguardando_janela → elegivel, espaçando por rate_key
+  // gating tick — promotes awaiting_window → eligible, spacing by rate_key
   // ───────────────────────────────────────────────────────────────────────
 
   async tickGating(account_id: AccountId): Promise<JobId[]> {
@@ -521,23 +529,22 @@ class QueueImpl implements Queue {
     return withAccount(
       account_id,
       async (tx) => {
-        // Espaçamento GLOBAL por rate_key + ENFORCE do intervalo_seg por campanha
-        // (C4): no máx. um pedido por rate_key vira elegível por tick, E só quando
-        // `ultima_liberacao + intervalo_seg <= agora`. Postgres NÃO permite
-        // DISTINCT ON + FOR UPDATE na mesma query, então:
-        //  (1) `travados` tranca as linhas devidas com SKIP LOCKED (serializa a
-        //      raia entre ticks concorrentes) e lê o intervalo_seg da política;
-        //  (2) `eleitos` escolhe o 1º de cada rate_key (DISTINCT ON) FILTRANDO
-        //      pela última liberação da rate_key (rate_key_liberacao) +
-        //      intervalo_seg;
-        //  (3) `promovidos` promove os eleitos a elegivel (RETURNING);
-        //  (4) o UPSERT em rate_key_liberacao carimba a liberação na MESMA TX —
-        //      atômico: duas instâncias de gating concorrentes nunca promovem
-        //      dentro do mesmo intervalo (a 2ª vê o ultima_em bumpado ou trava no
-        //      lock da linha). disparo_rapido tem intervalo_seg=0 e nasce elegivel
-        //      no depósito, então não entra aqui.
+        // GLOBAL spacing by rate_key + ENFORCE of the per-campaign intervalo_seg
+        // (C4): at most one job per rate_key becomes eligible per tick, AND only
+        // when `last_release + intervalo_seg <= now`. Postgres does NOT allow
+        // DISTINCT ON + FOR UPDATE in the same query, so:
+        //  (1) `locked` locks the due rows with SKIP LOCKED (serializes the lane
+        //      between concurrent ticks) and reads intervalo_seg from the policy;
+        //  (2) `elected` picks the 1st of each rate_key (DISTINCT ON) FILTERING
+        //      by the rate_key's last release (rate_key_release) + intervalo_seg;
+        //  (3) `promoted` promotes the elected to eligible (RETURNING);
+        //  (4) the UPSERT into rate_key_release stamps the release in the SAME TX
+        //      — atomic: two concurrent gating instances never promote within the
+        //      same interval (the 2nd sees the bumped last_at or blocks on the
+        //      row lock). quick_blast has intervalo_seg=0 and is born eligible at
+        //      deposit, so it doesn't enter here.
         const promoted = await tx.$queryRaw<{ job_id: string }[]>`
-          WITH travados AS (
+          WITH locked AS (
             SELECT job_id, rate_key, available_at, deposited_at,
                    COALESCE((blast_policy->>'intervalo_seg')::int, 0) AS intervalo_seg
             FROM job
@@ -547,29 +554,29 @@ class QueueImpl implements Queue {
               AND (available_at IS NULL OR available_at <= ${now})
             FOR UPDATE SKIP LOCKED
           ),
-          eleitos AS (
+          elected AS (
             SELECT DISTINCT ON (t.rate_key) t.job_id, t.rate_key
-            FROM travados t
+            FROM locked t
             LEFT JOIN rate_key_release l
               ON l.account_id = ${account_id} AND l.rate_key = t.rate_key
             WHERE l.last_at IS NULL
                OR l.last_at + (t.intervalo_seg || ' seconds')::interval <= ${now}
             ORDER BY t.rate_key, t.available_at ASC NULLS FIRST, t.deposited_at ASC
           ),
-          promovidos AS (
+          promoted AS (
             UPDATE job p
             SET sub_state = 'eligible', updated_at = ${now}
-            FROM eleitos e
+            FROM elected e
             WHERE p.job_id = e.job_id
             RETURNING p.job_id, p.rate_key
           ),
-          carimbo AS (
+          stamp AS (
             INSERT INTO rate_key_release (account_id, rate_key, last_at)
-            SELECT ${account_id}, rate_key, ${now} FROM promovidos
+            SELECT ${account_id}, rate_key, ${now} FROM promoted
             ON CONFLICT (account_id, rate_key)
               DO UPDATE SET last_at = EXCLUDED.last_at
           )
-          SELECT job_id FROM promovidos
+          SELECT job_id FROM promoted
         `;
         return promoted.map((r) => r.job_id as JobId);
       },
@@ -583,9 +590,10 @@ class QueueImpl implements Queue {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Sentinela de rollback LIMPO do seam `aoReservar`: lançada DENTRO da TX p/
- * forçar o `$transaction` a fazer rollback, capturada FORA p/ virar `null` sem
- * propagar erro. Distingue "abortar sem falha" (saldo zerou) de erro real.
+ * CLEAN-rollback sentinel for the `onReserve` seam: thrown INSIDE the TX to
+ * force `$transaction` to roll back, caught OUTSIDE to become `null` without
+ * propagating an error. Distinguishes "abort without failure" (balance hit zero)
+ * from a real error.
  */
 class CleanRollback extends Error {
   constructor() {
@@ -595,30 +603,30 @@ class CleanRollback extends Error {
 }
 
 /**
- * Predicado PURO do enforce de `intervalo_seg` por rate_key (C4) — espelha a
- * cláusula SQL do `tickGating` (`l.ultima_em IS NULL OR l.ultima_em +
- * intervalo_seg <= agora`). Exposto p/ teste determinístico do cálculo do
- * intervalo (a query real é a fonte da verdade; este é o mesmo cálculo em TS).
+ * PURE predicate of the per-rate_key `intervalo_seg` enforce (C4) — mirrors the
+ * SQL clause in `tickGating` (`l.last_at IS NULL OR l.last_at + intervalo_seg <=
+ * now`). Exposed for deterministic testing of the interval computation (the real
+ * query is the source of truth; this is the same computation in TS).
  *
- * @param ultimaEm    última liberação da rate_key (null = nunca liberada).
- * @param intervaloSeg espaçamento por campanha em segundos (0 = sem espaçamento).
- * @param agora       instante do tick.
+ * @param lastAt     the rate_key's last release (null = never released).
+ * @param intervalSec per-campaign spacing in seconds (0 = no spacing).
+ * @param now        the tick instant.
  */
 export function intervalReleased(
   lastAt: Date | null | undefined,
   intervalSec: number,
   now: Date,
 ): boolean {
-  if (!lastAt) return true; // nunca liberada → libera.
+  if (!lastAt) return true; // never released → release.
   return lastAt.getTime() + intervalSec * 1000 <= now.getTime();
 }
 
 /**
- * Gating inicial no depósito:
- *  - SEM politica_disparo (disparo rápido, intervalo 0) → nasce elegivel agora.
- *  - COM politica → se a janela/dia está aberta agora, elegivel imediato; senão
- *    aguardando_janela com disponivel_em = próxima abertura da janela. O
- *    espaçamento por intervalo_seg da rate_key é aplicado no tick de promoção.
+ * Initial gating at deposit:
+ *  - WITHOUT a blast policy (quick blast, interval 0) → born eligible now.
+ *  - WITH a policy → if the window/day is open now, eligible immediately;
+ *    otherwise awaiting_window with available_at = the window's next opening. The
+ *    per-rate_key intervalo_seg spacing is applied in the promotion tick.
  */
 function initialGating(
   envelope: Job,
@@ -636,13 +644,13 @@ function initialGating(
 }
 
 /**
- * Próxima abertura da janela (HH:MM em dias_semana), avaliada em UTC para
- * determinismo nos testes. O ajuste fino de fuso da conta é responsabilidade do
- * producer ao montar a política; aqui só gateamos pela data já normalizada.
+ * Window's next opening (HH:MM on week_days), evaluated in UTC for determinism
+ * in tests. Fine-tuning the account's timezone is the producer's responsibility
+ * when building the policy; here we only gate on the already-normalized date.
  */
 function nextOpening(policy: BlastPolicy, now: Date): Date {
-  const [hIni, mIni] = policy.window.start.split(":").map((s) => Number(s));
-  const [hFim, mFim] = policy.window.end.split(":").map((s) => Number(s));
+  const [hStart, mStart] = policy.window.start.split(":").map((s) => Number(s));
+  const [hEnd, mEnd] = policy.window.end.split(":").map((s) => Number(s));
   const days = new Set(policy.week_days);
 
   for (let d = 0; d <= 7; d++) {
@@ -651,27 +659,29 @@ function nextOpening(policy: BlastPolicy, now: Date): Date {
     const dow = cand.getUTCDay();
     if (days.size > 0 && !days.has(dow)) continue;
 
-    const ini = new Date(cand);
-    ini.setUTCHours(hIni ?? 0, mIni ?? 0, 0, 0);
+    const start = new Date(cand);
+    start.setUTCHours(hStart ?? 0, mStart ?? 0, 0, 0);
     const end = new Date(cand);
-    end.setUTCHours(hFim ?? 23, mFim ?? 59, 0, 0);
+    end.setUTCHours(hEnd ?? 23, mEnd ?? 59, 0, 0);
 
     if (d === 0) {
-      // hoje: se dentro da janela, já abriu; se antes, abre no início de hoje.
-      if (now >= ini && now <= end) return now;
-      if (now < ini) return ini;
-      // depois do fim de hoje → tenta os próximos dias.
+      // today: if inside the window, already open; if before, opens at the start
+      // of today.
+      if (now >= start && now <= end) return now;
+      if (now < start) return start;
+      // after today's end → try the following days.
       continue;
     }
-    return ini;
+    return start;
   }
-  // Sem dia elegível na semana à frente — segura indefinidamente (fallback).
+  // No eligible day in the week ahead — hold indefinitely (fallback).
   return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 }
 
 /**
- * Adquire o lease da raia se livre/expirado; INSERT ... ON CONFLICT DO UPDATE
- * só rouba quando expira_em < now, bumpando epoch (anti-ABA). Renova se já é dono.
+ * Acquires the lane lease if free/expired; INSERT ... ON CONFLICT DO UPDATE only
+ * steals when expires_at < now, bumping epoch (anti-ABA). Renews if already the
+ * owner.
  */
 async function acquireLane(
   tx: Prisma.TransactionClient,
@@ -681,12 +691,12 @@ async function acquireLane(
   ttl_ms: number,
   now: Date,
 ): Promise<LaneLease | null> {
-  const expira = new Date(now.getTime() + ttl_ms);
+  const expires = new Date(now.getTime() + ttl_ms);
   const rows = await tx.$queryRaw<
     { group_id: string; account_id: string; chip_id: string; epoch: number; expires_at: Date }[]
   >`
     INSERT INTO lane_lease (group_id, account_id, chip_id, expires_at, epoch, created_at, updated_at)
-    VALUES (${group_id}, ${account_id}, ${owner}, ${expira}, 0, ${now}, ${now})
+    VALUES (${group_id}, ${account_id}, ${owner}, ${expires}, 0, ${now}, ${now})
     ON CONFLICT (group_id) DO UPDATE
       SET chip_id = EXCLUDED.chip_id,
           expires_at = EXCLUDED.expires_at,
@@ -697,7 +707,7 @@ async function acquireLane(
     RETURNING group_id, account_id, chip_id, epoch, expires_at
   `;
   const r = rows[0];
-  if (!r) return null; // outro chip detém o lease vivo.
+  if (!r) return null; // another chip holds the live lease.
   return {
     group_id: r.group_id as GroupId,
     account_id: r.account_id as AccountId,
@@ -708,10 +718,10 @@ async function acquireLane(
 }
 
 /**
- * Variante usada no pull: se `adquirir`, tenta adquirir/renovar o lease; senão
- * só confirma que o owner já detém o lease vivo da raia. Retorna o EPOCH do lease
- * detido (p/ o heartbeat renovar com o epoch exato) ou `null` se o owner não pode
- * servir esta raia agora.
+ * Variant used in the pull: if `acquire`, tries to acquire/renew the lease;
+ * otherwise just confirms the owner already holds the lane's live lease. Returns
+ * the held lease's EPOCH (so the heartbeat renews with the exact epoch) or `null`
+ * if the owner can't serve this lane now.
  */
 async function acquireLaneIfPossible(
   tx: Prisma.TransactionClient,
@@ -738,7 +748,7 @@ async function acquireLaneIfPossible(
 function rowToReservation(
   row: JobRow,
   leaseId: string,
-  expira: Date,
+  expires: Date,
   heldLanes: ReadonlyArray<{ group: GroupId; epoch: number }>,
 ): Reservation {
   const job = rowToJob(row);
@@ -747,7 +757,7 @@ function rowToReservation(
     job_id: row.job_id as JobId,
     group_id: row.group_id as GroupId,
     lease_id: leaseId,
-    lease_expires_at: expira,
+    lease_expires_at: expires,
     held_lanes: heldLanes,
   };
 }
@@ -795,13 +805,13 @@ function buildFeedback(
 }
 
 function randomLeaseId(): string {
-  // Token oponente a ABA — único por reserva. crypto.randomUUID é suficiente.
+  // Anti-ABA token — unique per reservation. crypto.randomUUID suffices.
   return globalThis.crypto.randomUUID();
 }
 
 /**
- * Cria a fila Postgres-backed. `deps.db` é o PrismaClient (singleton de
- * @divulga/db). `deps.now` permite relógio injetável em testes.
+ * Creates the Postgres-backed queue. `deps.db` is the PrismaClient (the
+ * @divulga/db singleton). `deps.now` allows an injectable clock in tests.
  */
 export function createQueue(deps: QueueDeps): Queue {
   return new QueueImpl(deps);

@@ -1,12 +1,13 @@
-// @divulga/api — router CHIPS / NÚMEROS (EXEMPLAR).
+// @divulga/api — CHIPS / NUMBERS router (EXEMPLAR).
 //
-// 03-api-contratos §3. CRUD do slot de chip + ciclo de vida (enable/disable) +
-// conexão por QR (connect/logout) + health agregado. A criação NÃO sobe socket
-// (só cria o slot); o QR vem depois via connect → stream /stream/chips/:id/session.
+// 03-api-contratos §3. Chip slot CRUD + lifecycle (enable/disable) + QR
+// connection (connect/logout) + aggregated health. Creation does NOT bring up a
+// socket (only creates the slot); the QR comes later via connect → stream
+// /stream/chips/:id/session.
 //
-// connect/logout dependem do TRANSPORTE vivo (criarTransporte + authStore +
-// leaseGuard) que é runtime da orquestração: marcados // WIRE-RUNTIME. O resto
-// (CRUD/enable/disable/health) é Prisma direto sob withConta.
+// connect/logout depend on the live TRANSPORT (createTransport + authStore +
+// leaseGuard) which is orchestration runtime: marked // WIRE-RUNTIME. The rest
+// (CRUD/enable/disable/health) is direct Prisma under withAccount.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -46,7 +47,7 @@ const editChipInput = z.object({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const chipsRouter = router({
-  // ── LISTA ──────────────────────────────────────────────────────────────────
+  // ── LIST ─────────────────────────────────────────────────────────────────
   list: publicProcedure.query(async ({ ctx }) => {
     const rows = await withAccount(
       ctx.accountId,
@@ -60,7 +61,7 @@ export const chipsRouter = router({
     return { items: rows };
   }),
 
-  // ── DETALHE ──────────────────────────────────────────────────────────────────
+  // ── DETAIL ───────────────────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
@@ -73,7 +74,7 @@ export const chipsRouter = router({
       return c;
     }),
 
-  // ── CRIA SLOT (sem QR ainda) ─────────────────────────────────────────────────
+  // ── CREATE SLOT (no QR yet) ──────────────────────────────────────────────────
   create: publicProcedure.input(createChipInput).mutation(async ({ ctx, input }) => {
     return withAccount(
       ctx.accountId,
@@ -100,7 +101,7 @@ export const chipsRouter = router({
     );
   }),
 
-  // ── EDITA CONFIG ─────────────────────────────────────────────────────────────
+  // ── EDIT CONFIG ──────────────────────────────────────────────────────────────
   update: publicProcedure.input(editChipInput).mutation(async ({ ctx, input }) => {
     return withAccount(
       ctx.accountId,
@@ -114,7 +115,7 @@ export const chipsRouter = router({
               jitterMinMs: input.jitter.minMs,
               jitterMaxMs: input.jitter.maxMs,
             }),
-            // desligar aquecimento marca o chip como aquecido (orquestracao-chips).
+            // turning off warmup marks the chip as warmed (orquestracao-chips).
             ...(input.warmupOn !== undefined && {
               warmupOn: input.warmupOn,
               ...(input.warmupOn ? {} : { rampState: "warmed" as const }),
@@ -125,7 +126,7 @@ export const chipsRouter = router({
     );
   }),
 
-  // ── ENABLE / DISABLE (ciclo de vida) ────────────────────────────────────────
+  // ── ENABLE / DISABLE (lifecycle) ────────────────────────────────────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -154,14 +155,14 @@ export const chipsRouter = router({
       );
     }),
 
-  // ── DELETE (descarta cred cifrada) = arquivar ───────────────────────────────
+  // ── DELETE (discards encrypted cred) = archive ──────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       return withAccount(
         ctx.accountId,
         async (tx) => {
-          // descarta a credencial cifrada (chip_auth) e arquiva o slot.
+          // discards the encrypted credential (chip_auth) and archives the slot.
           await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
           return tx.chip.update({
             where: { id: input.id },
@@ -172,20 +173,22 @@ export const chipsRouter = router({
       );
     }),
 
-  // ── CONNECT (inicia pareamento; QR sai pelo stream) ─────────────────────────
-  // WIRE-RUNTIME: sobe o socket via criarTransporte({kind, authStore, leaseGuard,
-  // chip_id, echoGuard}) e liga onQr/onOpen/onLoggedOut → sseBus.publicar(
-  // Topicos.chipSession(id), ...). A camada de transporte/sessão da orquestração
-  // dona do socket faz a fiação; aqui só marcamos o slot como pareando.
+  // ── CONNECT (starts pairing; QR comes out via the stream) ───────────────────
+  // WIRE-RUNTIME: brings up the socket via createTransport({kind, authStore,
+  // leaseGuard, chip_id, echoGuard}) and wires onQr/onOpen/onLoggedOut →
+  // sseBus.publish(Topics.chipSession(id), ...). The orchestration's
+  // transport/session layer that owns the socket does the wiring; here we only
+  // mark the slot as pairing.
   connect: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       return withAccount(
         ctx.accountId,
         async (tx) => {
-          // Idempotente: NÃO reinicia uma sessão já aberta. O connect só SINALIZA
-          // o supervisor a parear um chip desconectado; clobberar qr_pendente sobre
-          // um socket vivo apenas desincroniza o DB (o socket não reinicia).
+          // Idempotent: does NOT restart an already-open session. connect only
+          // SIGNALS the supervisor to pair a disconnected chip; clobbering
+          // qr_pending over a live socket just desyncs the DB (the socket doesn't
+          // restart).
           const current = await tx.chip.findUniqueOrThrow({
             where: { id: input.id },
             select: { sessionState: true },
@@ -197,14 +200,14 @@ export const chipsRouter = router({
             where: { id: input.id },
             data: { sessionState: "qr_pending" },
           });
-          // WIRE-RUNTIME: o supervisor sobe o socket e dispara onQr no pareamento.
+          // WIRE-RUNTIME: the supervisor brings up the socket and fires onQr on pairing.
           return { started: true, alreadyConnected: false, chipId: input.id };
         },
         ctx.db,
       );
     }),
 
-  // ── LOGOUT (descarta cred) ───────────────────────────────────────────────────
+  // ── LOGOUT (discards cred) ───────────────────────────────────────────────────
   logout: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -219,14 +222,14 @@ export const chipsRouter = router({
         },
         ctx.db,
       );
-      // WIRE-RUNTIME: transporte.logout() — fecha socket e descarta cred viva.
+      // WIRE-RUNTIME: transport.logout() — closes the socket and discards the live cred.
       return { logged_out: true, chipId: input.id };
     }),
 
-  // ── HEALTH (console do operador) ────────────────────────────────────────────
-  // por_chip (saldo/limite/aquecimento/sessão) + fila + cota_conta. Saldo e
-  // profundidade de fila vêm da orquestração: parte é WIRE-RUNTIME (idade head-of-
-  // line); o que está em tabela já é lido.
+  // ── HEALTH (operator console) ───────────────────────────────────────────────
+  // per_chip (balance/limit/warmup/session) + queue + account_quota. Balance and
+  // queue depth come from orchestration: part is WIRE-RUNTIME (head-of-line age);
+  // what's in a table is already read.
   health: publicProcedure.query(async ({ ctx }) => {
     const today = new Date();
     return withAccount(
@@ -257,7 +260,7 @@ export const chipsRouter = router({
             effectiveLimit,
             warmupState: c.rampState,
             sessionStatus: c.sessionState,
-            // WIRE-RUNTIME: contador de reconexões (métrica de runtime do socket).
+            // WIRE-RUNTIME: reconnection counter (a socket runtime metric).
             reconnections: 0,
           };
         });
@@ -266,7 +269,7 @@ export const chipsRouter = router({
           perChip,
           queue: {
             depth,
-            // WIRE-RUNTIME: idade head-of-line (vem do reaper/orquestração).
+            // WIRE-RUNTIME: head-of-line age (comes from the reaper/orchestration).
             headOfLineAgeSec: null as number | null,
           },
           accountQuota: {

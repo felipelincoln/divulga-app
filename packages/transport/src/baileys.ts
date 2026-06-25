@@ -1,21 +1,21 @@
-// BaileysTransport — implementação REAL sobre @whiskeysockets/baileys.
+// BaileysTransport — REAL implementation on top of @whiskeysockets/baileys.
 //
-// Cumpre a interface Transport (@divulga/contracts) falando o protocolo
-// WhatsApp-Web de verdade. REAL-ONLY: é a ÚNICA implementação do Transport.
-// Transporte BURRO por número (1 chip = 1 número = 1
-// socket): entrega mecanismos crus e nada de domínio. Toda a higiene anti-ban,
-// a classificação de close em baldes, a ingestão filtrada na borda e o
-// echo-guard durável vêm de integracao-zap.md.
+// Fulfills the Transport interface (@divulga/contracts) by speaking the real
+// WhatsApp-Web protocol. REAL-ONLY: it is the ONLY implementation of Transport.
+// DUMB transport per number (1 chip = 1 number = 1
+// socket): delivers raw mechanisms and zero domain. All the anti-ban hygiene,
+// the bucketed close classification, the filtered edge ingestion and the
+// durable echo-guard come from integracao-zap.md.
 //
-// FRONTEIRA E2E: o que só dá pra confirmar com WhatsApp real (cobertura de
-// recibo por-membro, os timestamps exatos do IUserReceipt, device_removed como
-// 401, o conteúdo do upsert de grupo chegando ao handler) está marcado
-// // VALIDAR-E2E — mas o CÓDIGO é real, não stub.
+// E2E BOUNDARY: anything only confirmable against real WhatsApp (per-member
+// receipt coverage, the exact IUserReceipt timestamps, device_removed as
+// 401, the group upsert content reaching the handler) is marked
+// // VALIDAR-E2E — but the CODE is real, not a stub.
 
 import {
-  // `makeWASocket` é importado NOMEADO (não default): o default-export do
-  // .d.ts do Baileys resolve como `typeof import(...)` sob NodeNext e perde a
-  // assinatura de chamada — o barrel também o expõe como named.
+  // `makeWASocket` is imported NAMED (not default): the default export of
+  // Baileys' .d.ts resolves to `typeof import(...)` under NodeNext and loses the
+  // call signature — the barrel also exposes it as named.
   makeWASocket,
   DisconnectReason,
   fetchLatestBaileysVersion,
@@ -76,40 +76,40 @@ import type {
 import type { EchoGuard } from "./echo-guard.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
-// CONSTANTES anti-ban e de resiliência (integracao-zap.md §Sessão/§Resiliência).
+// Anti-ban and resilience CONSTANTS (integracao-zap.md §Sessão/§Resiliência).
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Versão WA-Web PINADA (constante conhecida-boa). É o fallback quando o
- * `fetchLatestBaileysVersion` da subida falha — NUNCA o fallback embutido da lib
- * em silêncio. Override por env `WA_VERSION="2,3000,0"`. (§Sessão "Versão pinada")
- * Upgrade é mudança revisada (sem caret no manifesto), não efeito de install.
+ * PINNED WA-Web version (known-good constant). The fallback when the boot-time
+ * `fetchLatestBaileysVersion` fails — NEVER the lib's built-in fallback
+ * silently. Override via env `WA_VERSION="2,3000,0"`. (§Sessão "Versão pinada")
+ * An upgrade is a reviewed change (no caret in the manifest), not an install side effect.
  */
 const WA_VERSION_PINNED: WAVersion = [2, 3000, 1023223821];
 
-/** Idade-limite do anti-replay de ingestão: descarta msg > 90s do relógio do host. */
+/** Ingestion anti-replay age limit: drops a msg > 90s old per the host clock. */
 const ANTI_REPLAY_MAX_AGE_MS = 90_000;
-/** Skew tolerado: aceita timestamp até alguns segundos no futuro (relógio adiantado). */
+/** Tolerated skew: accepts a timestamp up to a few seconds in the future (fast clock). */
 const ANTI_REPLAY_SKEW_FUTURE_MS = 5_000;
-/** TTL do `seen` por-conexão (dedup nível-1): ≥ janela de dedupe do worker. */
+/** TTL of the per-connection `seen` (level-1 dedup): ≥ the worker's dedupe window. */
 const SEEN_TTL_MS = 10 * 60_000;
-/** Backoff exponencial transitório — teto. */
+/** Transient exponential backoff — cap. */
 const BACKOFF_CAP_MS = 60_000;
 const BACKOFF_BASE_MS = 1_000;
-/** Socket precisa ficar aberto este tempo p/ ZERAR o backoff (não a cada `open`). */
+/** Socket must stay open this long to RESET the backoff (not on every `open`). */
 const STABLE_MS = 30_000;
-/** Teto de reconexões consecutivas antes de ESTACIONAR o chip. */
+/** Cap of consecutive reconnects before PARKING the chip. */
 const MAX_RECONNECTS = 8;
-/** Reconexão pós-440 (connectionReplaced): no máximo 1×. */
+/** Post-440 reconnect (connectionReplaced): at most 1×. */
 const MAX_RECONNECTS_REPLACED = 1;
-/** Keep-alive do socket (ms). */
+/** Socket keep-alive (ms). */
 const KEEP_ALIVE_MS = 30_000;
 
 // ═══════════════════════════════════════════════════════════════════════════
-// VERSÃO PINADA — buscada NO MÁXIMO 1× na subida do processo, com timeout e
-// cache. Nunca um fetch ao vivo por socket dentro do connect() (bloquearia a
-// tempestade de reconexão de N números num endpoint remoto, e trocaria a versão
-// sob você entre reconexões). Falhou → constante pinada + ALERTA (não silêncio).
+// PINNED VERSION — fetched AT MOST 1× at process boot, with a timeout and
+// cache. Never a live per-socket fetch inside connect() (it would block the
+// reconnect storm of N numbers on a remote endpoint, and swap the version out
+// from under you between reconnects). Failed → pinned constant + ALERT (not silence).
 // ═══════════════════════════════════════════════════════════════════════════
 
 let versionCache: Promise<WAVersion> | null = null;
@@ -124,7 +124,7 @@ function versionFromEnv(): WAVersion | null {
   return null;
 }
 
-/** Resolve a versão WA-Web 1× por processo. Env > fetch (timeout) > constante pinada. */
+/** Resolves the WA-Web version 1× per process. Env > fetch (timeout) > pinned constant. */
 function resolveWAVersion(): Promise<WAVersion> {
   if (versionCache) return versionCache;
   versionCache = (async (): Promise<WAVersion> => {
@@ -138,7 +138,7 @@ function resolveWAVersion(): Promise<WAVersion> {
       const { version } = await Promise.race([fetchP, timeoutP]);
       return version;
     } catch (e) {
-      // NUNCA aceita o fallback embutido em silêncio: loga/alerta e cai na pinada.
+      // NEVER accepts the built-in fallback silently: logs/alerts and falls back to the pinned version.
       console.warn(
         `[baileys] fetchLatestBaileysVersion falhou; usando versão pinada ${WA_VERSION_PINNED.join(".")}`,
         e,
@@ -149,9 +149,9 @@ function resolveWAVersion(): Promise<WAVersion> {
   return versionCache;
 }
 
-// Logger silent — sem ruído. §Sessão "logger silent". O `ILogger` do Baileys
-// NÃO é re-exportado pelo barrel, então replicamos sua forma estruturalmente
-// (level/child/trace/debug/info/warn/error); o `child` recursivo devolve a si.
+// Silent logger — no noise. §Sessão "logger silent". Baileys' `ILogger` is
+// NOT re-exported by the barrel, so we replicate its shape structurally
+// (level/child/trace/debug/info/warn/error); the recursive `child` returns itself.
 interface LoggerLike {
   level: string;
   child(obj: Record<string, unknown>): LoggerLike;
@@ -171,7 +171,7 @@ const silentLogger: LoggerLike = {
   error: () => {},
 };
 
-/** Normaliza um timestamp do proto (number | Long | null) p/ number de segundos. */
+/** Normalizes a proto timestamp (number | Long | null) to a number of seconds. */
 function longToNumber(v: number | { toString(): string } | null | undefined): number {
   if (v === null || v === undefined) return 0;
   if (typeof v === "number") return v;
@@ -180,16 +180,16 @@ function longToNumber(v: number | { toString(): string } | null | undefined): nu
 }
 
 /**
- * Extrai a 1ª URL http(s) do texto (o link de produto/redirect do post) p/ o
- * `canonical-url` da prévia nativa. Sem link → undefined (texto puro). Função
- * pura, sem I/O — o transporte continua burro.
+ * Extracts the 1st http(s) URL from the text (the post's product/redirect link)
+ * for the native preview's `canonical-url`. No link → undefined (plain text).
+ * Pure function, no I/O — the transport stays dumb.
  */
 export function firstLink(text: string): string | undefined {
   const m = text.match(/https?:\/\/[^\s]+/);
   return m ? m[0] : undefined;
 }
 
-/** Card da prévia nativa (WAUrlInfo manual). */
+/** Native preview card (manual WAUrlInfo). */
 export interface WACardContent {
   text: string;
   linkPreview?:
@@ -198,46 +198,47 @@ export interface WACardContent {
         "matched-text": string;
         title: string;
         description: string;
-        // jpegThumbnail (Buffer) do WAUrlInfo do Baileys, quando a montagem/worker
-        // já resolveu a thumb. O transporte só REPASSA o Buffer pronto — sem I/O.
+        // jpegThumbnail (Buffer) from Baileys' WAUrlInfo, when the assembly/worker
+        // already resolved the thumb. The transport only FORWARDS the ready Buffer — no I/O.
         jpegThumbnail?: Buffer;
       }
-    // HERO grande: o WAUrlInfo completo (com `highQualityThumbnail` = a
-    // imageMessage da imagem CHEIA uploadada). Montado ASSÍNCRONO no envio
-    // (upload), não em montarConteudoCard. (ver montarCardHero)
+    // Large HERO: the full WAUrlInfo (with `highQualityThumbnail` = the
+    // imageMessage of the uploaded FULL image). Built ASYNCHRONOUSLY at send
+    // time (upload), not in buildCardContent. (see buildHeroCard)
     | WAUrlInfo;
 }
 
 /**
- * Monta o conteúdo do CARD (PURO): texto + PRÉVIA NATIVA do link (link preview do
- * WhatsApp). Sem compositor de imagem (decisão do dono: prévia nativa, não hero).
- * Honra os controles da prévia (título/descrição/imagem ON/OFF) conforme o que a
- * montagem populou em `content.previa` (campo ausente = controle desligado).
+ * Builds the CARD content (PURE): text + the link's NATIVE PREVIEW (WhatsApp link
+ * preview). No image compositor (owner's decision: native preview, not hero).
+ * Honors the preview controls (title/description/image ON/OFF) per what the
+ * assembly populated in `content.preview` (absent field = control off).
  *
- * `jpegThumbnail` exige um Buffer; `previa.imagem` aqui é uma URL/ref OPACA
- * (post.ts §previa.imagem). O transporte é BURRO — NÃO faz I/O de rede p/ baixar
- * a imagem (anti-SSRF + anti-ban vivem na montagem). Quando a montagem passar a
- * gravar a thumbnail JÁ como Buffer/base64, ligar `jpegThumbnail` aqui. Por ora,
- * prévia nativa por metadados (title/description + canonical-url).
+ * `jpegThumbnail` requires a Buffer; `preview.image` here is an OPAQUE URL/ref
+ * (post.ts §previa.imagem). The transport is DUMB — it does NOT do network I/O to
+ * download the image (anti-SSRF + anti-ban live in the assembly). Once the
+ * assembly starts persisting the thumbnail ALREADY as Buffer/base64, wire up
+ * `jpegThumbnail` here. For now, native preview by metadata (title/description +
+ * canonical-url).
  *
- * // VALIDAR-E2E: shape exato do WAUrlInfo aceito pelo Baileys (canonical-url/
- * // matched-text/title/description) e se jpegThumbnail exige Buffer.
+ * // VALIDAR-E2E: the exact WAUrlInfo shape accepted by Baileys (canonical-url/
+ * // matched-text/title/description) and whether jpegThumbnail requires a Buffer.
  */
 export function buildCardContent(content: SendContent): WACardContent {
   const text = content.text;
   const preview = content.preview;
   const url = firstLink(text);
 
-  // Sem prévia configurada OU sem link no texto → texto puro (o WhatsApp ainda
-  // pode desdobrar o link sozinho; não forçamos card; generateHighQualityLinkPreview
-  // continua OFF por anti-ban, ver options do sendMessage).
+  // No preview configured OR no link in the text → plain text (WhatsApp may still
+  // unfurl the link on its own; we don't force a card; generateHighQualityLinkPreview
+  // stays OFF for anti-ban, see the sendMessage options).
   if (!url || !preview || (!preview.title && !preview.description && !preview.image)) {
     return { text };
   }
 
-  // thumbnailJpeg vem JÁ pronta (worker compôs antes do envio). O WAUrlInfo do
-  // Baileys aceita `jpegThumbnail: Buffer`; só anexa se houver — o transporte
-  // continua burro (nenhum I/O de rede p/ baixar a imagem aqui).
+  // thumbnailJpeg arrives ALREADY ready (the worker composed it before sending).
+  // Baileys' WAUrlInfo accepts `jpegThumbnail: Buffer`; only attach if present —
+  // the transport stays dumb (no network I/O to download the image here).
   const thumb = preview.thumbnailJpeg;
   return {
     text,
@@ -252,14 +253,14 @@ export function buildCardContent(content: SendContent): WACardContent {
 }
 
 /**
- * Monta o card com o HERO GRANDE (replica buildHeroLinkPreview do divulgador).
- * ASSÍNCRONO porque FAZ UPLOAD da imagem CHEIA (`previa.hero.imagem`) via
- * `waUploadToServer`: o `highQualityThumbnail` (a imageMessage da imagem cheia
- * uploadada, com width/height) é o que dispara o hero grande do WhatsApp. O
- * `matched-text` (o link) já aparece no corpo da mensagem (o texto tem o link).
+ * Builds the card with the LARGE HERO (replicates the divulgador's buildHeroLinkPreview).
+ * ASYNCHRONOUS because it UPLOADS the FULL image (`preview.hero.image`) via
+ * `waUploadToServer`: the `highQualityThumbnail` (the imageMessage of the uploaded
+ * full image, with width/height) is what triggers WhatsApp's large hero. The
+ * `matched-text` (the link) already appears in the message body (the text has the link).
  *
- * Devolve `null` quando NÃO há hero (sem link / sem prévia / sem previa.hero) —
- * o caller cai no fallback síncrono (montarConteudoCard, jpegThumbnail/nada).
+ * Returns `null` when there is NO hero (no link / no preview / no preview.hero) —
+ * the caller falls back to the synchronous path (buildCardContent, jpegThumbnail/nothing).
  */
 export async function buildHeroCard(
   content: SendContent,
@@ -271,8 +272,8 @@ export async function buildHeroCard(
   const hero = preview?.hero;
   if (!url || !preview || !hero) return null;
 
-  // Upload da imagem CHEIA → imageMessage (mediaTypeOverride "thumbnail-link"),
-  // EXATO como buildHeroLinkPreview. width/height vêm do worker (sharp.metadata).
+  // Upload of the FULL image → imageMessage (mediaTypeOverride "thumbnail-link"),
+  // EXACTLY like buildHeroLinkPreview. width/height come from the worker (sharp.metadata).
   const prepared = await prepareWAMessageMedia(
     { image: Buffer.from(hero.image), jpegThumbnail: Buffer.from(hero.thumb) } as never,
     { upload, mediaTypeOverride: "thumbnail-link" } as never,
@@ -285,7 +286,7 @@ export async function buildHeroCard(
   const linkPreview: WAUrlInfo = {
     "canonical-url": url,
     "matched-text": url,
-    // title=" " (espaço) esconde a barra de texto (hero puro); com título mostra o nome.
+    // title=" " (space) hides the text bar (pure hero); with a title it shows the name.
     title: preview.title ?? " ",
     ...(preview.description ? { description: preview.description } : {}),
     jpegThumbnail: Buffer.from(hero.thumb),
@@ -294,18 +295,18 @@ export async function buildHeroCard(
   return { text, linkPreview };
 }
 
-// ── LEITURAS DE GRUPO (A17) — núcleo PURO p/ testar sem socket. ───────────────
+// ── GROUP READS (A17) — PURE core, testable without a socket. ────────────────
 
-/** Participante mínimo (subset de GroupParticipant) p/ derivar souAdmin. */
+/** Minimal participant (subset of GroupParticipant) to derive amAdmin. */
 export interface AdminParticipant {
   id: string;
   admin?: "admin" | "superadmin" | null;
 }
 
 /**
- * souAdmin = ESTE número (`meuId`) está nos participantes como admin/superadmin.
- * Robusto (independe de flag persistido). `null`/ausente meuId → false (sem como
- * casar). // WIRE-PROD: revalidar o shape de `admin` na versão pinada do Baileys.
+ * amAdmin = THIS number (`myId`) is in the participants as admin/superadmin.
+ * Robust (does not depend on a persisted flag). `null`/absent myId → false (no
+ * way to match). // WIRE-PROD: revalidate the `admin` shape on Baileys' pinned version.
  */
 export function deriveAmAdmin(
   participants: AdminParticipant[],
@@ -313,27 +314,27 @@ export function deriveAmAdmin(
   sameUser: (a: string, b: string) => boolean,
 ): boolean {
   if (!myId) return false;
-  const eu = participants.find((p) => sameUser(p.id, myId));
-  return eu?.admin === "admin" || eu?.admin === "superadmin";
+  const me = participants.find((p) => sameUser(p.id, myId));
+  return me?.admin === "admin" || me?.admin === "superadmin";
 }
 
 /**
- * Classifica a falha do groupInviteCode: not-authorized/forbidden/admin → NotAdmin
- * (este chip não serve); o resto → ReadFailed. // WIRE-PROD: confirmar a string
- * exata do not-authorized na versão pinada.
+ * Classifies the groupInviteCode failure: not-authorized/forbidden/admin → NotAdmin
+ * (this chip won't do); everything else → ReadFailed. // WIRE-PROD: confirm the
+ * exact not-authorized string on the pinned version.
  */
 export function classifyInviteError(msg: string): GroupReadError {
   return /not.*authoriz|forbidden|403|admin/i.test(msg) ? "NotAdmin" : "ReadFailed";
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// TtlSet — conjunto em memória com expiração por entrada (o `seen` por-conexão).
+// TtlSet — in-memory set with per-entry expiry (the per-connection `seen`).
 // ═══════════════════════════════════════════════════════════════════════════
 class TtlSet {
   private readonly map = new Map<string, number>();
   constructor(private readonly ttlMs: number) {}
 
-  /** Adiciona com expiração `agora+ttl`. Retorna false se já estava presente (vivo). */
+  /** Adds with expiry `now+ttl`. Returns false if it was already present (alive). */
   add(key: string): boolean {
     const now = Date.now();
     const exp = this.map.get(key);
@@ -355,16 +356,16 @@ class TtlSet {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// AUTH STATE — reconstrói o `{creds, keys}` do Baileys a partir do blob opaco
-// devolvido pela AuthStore (cripto AES-256-GCM + PG ficam FORA do transporte).
+// AUTH STATE — reconstructs Baileys' `{creds, keys}` from the opaque blob
+// returned by the AuthStore (AES-256-GCM crypto + PG live OUTSIDE the transport).
 //
-// A AuthStore entrega/recebe o blob `{creds, keys}` JÁ serializado por
-// BufferJSON (Buffers preservados — ver @divulga/crypto buffer-json). Aqui
-// montamos o `AuthenticationState` que o makeWASocket espera:
-//  - creds: AuthenticationCreds (fresh = initAuthCreds() no pareamento)
-//  - keys : SignalKeyStore sobre o mapa persistido, acelerado por
-//           makeCacheableSignalKeyStore (hot-path Signal).
-// `saveCreds` é chamado no `creds.update`; toda mutação de keys também persiste.
+// The AuthStore hands over/receives the `{creds, keys}` blob ALREADY serialized
+// by BufferJSON (Buffers preserved — see @divulga/crypto buffer-json). Here we
+// assemble the `AuthenticationState` that makeWASocket expects:
+//  - creds: AuthenticationCreds (fresh = initAuthCreds() at pairing)
+//  - keys : SignalKeyStore over the persisted map, accelerated by
+//           makeCacheableSignalKeyStore (Signal hot-path).
+// `saveCreds` is called on `creds.update`; every key mutation also persists.
 // ═══════════════════════════════════════════════════════════════════════════
 
 interface AuthBlob {
@@ -373,9 +374,9 @@ interface AuthBlob {
 }
 
 /**
- * Constrói o AuthenticationState + o `saveCreds` a partir do que a AuthStore
- * carregou. Re-serializa via BufferJSON em cada persist (o blob que a AuthStore
- * cifra é o mesmo formato que o Baileys produz — round-trip seguro de Buffers).
+ * Builds the AuthenticationState + the `saveCreds` from what the AuthStore
+ * loaded. Re-serializes via BufferJSON on each persist (the blob the AuthStore
+ * encrypts is the same format Baileys produces — safe Buffer round-trip).
  */
 async function buildAuthState(authStore: AuthStore): Promise<{
   state: AuthenticationState;
@@ -383,9 +384,9 @@ async function buildAuthState(authStore: AuthStore): Promise<{
 }> {
   const loaded = (await authStore.loadAuth()) as AuthBlob | null;
 
-  // Round-trip por BufferJSON: garante que os Buffers das chaves Signal cheguem
-  // como Buffer (e não como objeto de índices) ao key store, independentemente
-  // de como a AuthStore serializou o blob.
+  // BufferJSON round-trip: ensures the Signal keys' Buffers reach the key store
+  // as Buffer (and not as an index object), regardless of how the AuthStore
+  // serialized the blob.
   const creds: AuthenticationCreds = loaded?.creds
     ? JSON.parse(JSON.stringify(loaded.creds, BufferJSON.replacer), BufferJSON.reviver)
     : initAuthCreds();
@@ -395,8 +396,8 @@ async function buildAuthState(authStore: AuthStore): Promise<{
     : {};
 
   const persistBlob = async (): Promise<void> => {
-    // Reserializa pro mesmo formato BufferJSON e entrega o blob opaco à AuthStore
-    // (que cifra com AES-256-GCM + key_id e grava). O transporte ignora a cripto.
+    // Re-serializes to the same BufferJSON format and hands the opaque blob to the
+    // AuthStore (which encrypts with AES-256-GCM + key_id and writes). The transport ignores the crypto.
     const blob: AuthBlob = JSON.parse(
       JSON.stringify({ creds, keys: keysData }, BufferJSON.replacer),
       BufferJSON.reviver,
@@ -404,15 +405,15 @@ async function buildAuthState(authStore: AuthStore): Promise<{
     await authStore.saveAuth(blob);
   };
 
-  // Key store CRU sobre o mapa persistido. Tipado com `unknown` por dentro
-  // (o índice por união de `SignalDataTypeMap` não estreita em modo estrito) e
-  // exposto como SignalKeyStore na fronteira — o makeCacheableSignalKeyStore o
-  // acelera (cache do hot-path Signal). Mesma forma da auth-utils da lib.
-  // Construído sem anotação e CASTado p/ SignalKeyStore na fronteira: o
-  // get<T>(type,ids) genérico do store indexa SignalDataTypeMap por união e não
-  // estreita em modo estrito — a impl trafega `unknown` por dentro (idêntico ao
-  // useMultiFileAuthState da própria lib). O cache do hot-path Signal é aplicado
-  // por makeCacheableSignalKeyStore por cima.
+  // RAW key store over the persisted map. Typed with `unknown` internally
+  // (indexing `SignalDataTypeMap` by union doesn't narrow under strict mode) and
+  // exposed as SignalKeyStore at the boundary — makeCacheableSignalKeyStore
+  // accelerates it (Signal hot-path cache). Same shape as the lib's auth-utils.
+  // Built without annotation and CAST to SignalKeyStore at the boundary: the
+  // store's generic get<T>(type,ids) indexes SignalDataTypeMap by union and
+  // doesn't narrow under strict mode — the impl carries `unknown` internally
+  // (identical to the lib's own useMultiFileAuthState). The Signal hot-path cache
+  // is applied by makeCacheableSignalKeyStore on top.
   const rawKeyStore = {
     get: async (type: string, ids: string[]): Promise<Record<string, unknown>> => {
       const bucket = keysData[type] ?? {};
@@ -430,16 +431,16 @@ async function buildAuthState(authStore: AuthStore): Promise<{
     },
     set: async (data: SignalDataSet): Promise<void> => {
       for (const type of Object.keys(data)) {
-        const entradas = (data as Record<string, Record<string, unknown> | undefined>)[type];
-        if (!entradas) continue;
+        const entries = (data as Record<string, Record<string, unknown> | undefined>)[type];
+        if (!entries) continue;
         const bucket = (keysData[type] ??= {});
-        for (const id of Object.keys(entradas)) {
-          const v = entradas[id];
+        for (const id of Object.keys(entries)) {
+          const v = entries[id];
           if (v === null || v === undefined) delete bucket[id];
           else bucket[id] = v;
         }
       }
-      // Toda mutação de keys persiste o blob (durabilidade do hot-path Signal).
+      // Every key mutation persists the blob (Signal hot-path durability).
       await persistBlob();
     },
   } as unknown as SignalKeyStore;
@@ -453,23 +454,23 @@ async function buildAuthState(authStore: AuthStore): Promise<{
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// CLASSIFICAÇÃO DE CLOSE EM BALDES (integracao-zap.md §Resiliência & ban).
+// BUCKETED CLOSE CLASSIFICATION (integracao-zap.md §Resiliência & ban).
 //   terminal    — loggedOut(401)/forbidden(403)/device_removed/conflict
-//   replaced    — connectionReplaced(440): reconecta no máx 1×
-//   restart     — restartRequired(515): reconecta já
-//   transitorio — 408/428/503; badSession(500)=re-auth: backoff exp + jitter
+//   replaced    — connectionReplaced(440): reconnect at most 1×
+//   restart     — restartRequired(515): reconnect now
+//   transient   — 408/428/503; badSession(500)=re-auth: exp backoff + jitter
 // ═══════════════════════════════════════════════════════════════════════════
 function classifyClose(statusCode: number | undefined): DisconnectClass {
   switch (statusCode) {
     case DisconnectReason.loggedOut: // 401
     case DisconnectReason.forbidden: // 403
-    case 401: // device_removed/conflict como stream:error 401 // VALIDAR-E2E
+    case 401: // device_removed/conflict as stream:error 401 // VALIDAR-E2E
       return "terminal";
     case DisconnectReason.connectionReplaced: // 440
       return "replaced";
     case DisconnectReason.restartRequired: // 515
       return "restart";
-    case DisconnectReason.badSession: // 500 — re-auth, mas reconecta (transitório)
+    case DisconnectReason.badSession: // 500 — re-auth, but reconnects (transient)
     case DisconnectReason.connectionClosed: // 428
     case DisconnectReason.connectionLost: // 408
     case DisconnectReason.timedOut: // 408
@@ -480,7 +481,7 @@ function classifyClose(statusCode: number | undefined): DisconnectClass {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Registro de hooks (mesma mecânica do Fake).
+// Hook registration (same mechanics as the Fake).
 // ═══════════════════════════════════════════════════════════════════════════
 type Hook<E> = (e: E) => void;
 function register<E>(set: Set<Hook<E>>, cb: Hook<E>): Unsubscribe {
@@ -515,17 +516,17 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   private sock: WASocket | null = null;
   private saveAuth: (() => Promise<void>) | null = null;
 
-  /** Estado do socket: só `send` com aberto. */
+  /** Socket state: only `send` when open. */
   private open = false;
-  /** Terminal classificado → para de aceitar saveAuth e nunca reconecta. */
+  /** Classified terminal → stops accepting saveAuth and never reconnects. */
   private endedTerminal = false;
-  /** destroy() pedido — para o loop de reconexão. */
+  /** destroy() requested — stops the reconnect loop. */
   private stopped = false;
 
-  /** Dedup nível-1 por-conexão (some no reconnect). */
+  /** Per-connection level-1 dedup (gone on reconnect). */
   private seen = new TtlSet(SEEN_TTL_MS);
 
-  /** Backoff/reconexão. */
+  /** Backoff/reconnect. */
   private consecutiveReconnects = 0;
   private replacedReconnects = 0;
   private openSince = 0;
@@ -535,7 +536,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     this.deps = deps;
   }
 
-  // ── Registro de hooks ──────────────────────────────────────────────────────
+  // ── Hook registration ──────────────────────────────────────────────────────
   onQr(cb: Hook<QrEvent>): Unsubscribe {
     return register(this.qrHooks, cb);
   }
@@ -558,44 +559,44 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     return register(this.receiptsHooks, cb);
   }
 
-  // ── Ciclo de vida ───────────────────────────────────────────────────────────
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
   async connect(): Promise<void> {
-    // Vida do socket amarrada ao lease (single-owner por número): sem lease, não
-    // abre — senão dois sockets nas mesmas creds brigam (440 em loop).
+    // Socket life tied to the lease (single-owner per number): no lease, no
+    // open — otherwise two sockets on the same creds fight (440 in a loop).
     if (!(await this.deps.leaseGuard())) return;
     if (this.stopped || this.endedTerminal) return;
     await this.openSocket();
   }
 
   private async openSocket(): Promise<void> {
-    // Listeners do socket morto são removidos ANTES de abrir o novo (um listener
-    // stale dispararia contra a conexão nova). §Resiliência.
+    // The dead socket's listeners are removed BEFORE opening the new one (a stale
+    // listener would fire against the new connection). §Resiliência.
     this.teardownSocket();
 
     const { state, save } = await buildAuthState(this.deps.authStore);
     this.saveAuth = save;
     const version = await resolveWAVersion();
 
-    // ── CONFIG ANTI-BAN, fixa por chip e imutável entre reconexões. ──────────
+    // ── ANTI-BAN CONFIG, fixed per chip and immutable across reconnects. ─────
     // (integracao-zap.md §Sessão "Config anti-ban")
     const sock = makeWASocket({
-      version, // versão pinada, resolvida 1× na subida
-      // cacheable key store já aplicado em montarAuthState (hot-path Signal).
+      version, // pinned version, resolved 1× at boot
+      // cacheable key store already applied in buildAuthState (Signal hot-path).
       auth: state,
-      browser: Browsers.ubuntu("Chrome"), // fingerprint estável Ubuntu/Chrome
-      markOnlineOnConnect: false, // não fica "online" (WA pararia de notificar o dono)
-      syncFullHistory: false, // não puxa histórico completo
-      shouldSyncHistoryMessage: () => false, // idem, por mensagem
-      generateHighQualityLinkPreview: false, // sem preview pesado
+      browser: Browsers.ubuntu("Chrome"), // stable Ubuntu/Chrome fingerprint
+      markOnlineOnConnect: false, // doesn't go "online" (WA would stop notifying the owner)
+      syncFullHistory: false, // doesn't pull full history
+      shouldSyncHistoryMessage: () => false, // same, per message
+      generateHighQualityLinkPreview: false, // no heavy preview
       keepAliveIntervalMs: KEEP_ALIVE_MS, // keep-alive
-      retryRequestDelayMs: 1_000, // retry de request
+      retryRequestDelayMs: 1_000, // request retry
       logger: silentLogger,
     });
     this.sock = sock;
 
-    // saveCreds no creds.update (e em toda mutação de keys, via key store acima).
+    // saveCreds on creds.update (and on every key mutation, via the key store above).
     sock.ev.on("creds.update", () => {
-      if (this.endedTerminal) return; // terminal: deixa de aceitar saveAuth
+      if (this.endedTerminal) return; // terminal: stops accepting saveAuth
       void save();
     });
 
@@ -623,18 +624,18 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   }
 
   async logout(): Promise<void> {
-    // Desloga no wire (descarta a sessão) e marca terminal localmente.
+    // Logs out on the wire (discards the session) and marks terminal locally.
     try {
       await this.sock?.logout();
     } catch {
-      // best-effort — pode já estar morto.
+      // best-effort — may already be dead.
     }
     this.endedTerminal = true;
     this.teardownSocket();
   }
 
   async destroy(): Promise<void> {
-    // Perda de lease → stop IMEDIATO (fecha o socket), sem esperar próximo tick.
+    // Lease loss → IMMEDIATE stop (closes the socket), without waiting for the next tick.
     this.stopped = true;
     try {
       this.sock?.end(undefined);
@@ -645,7 +646,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     this.seen.cleanup();
   }
 
-  // ── HANDLERS dos eventos do socket ──────────────────────────────────────────
+  // ── HANDLERS for the socket events ──────────────────────────────────────────
   private mountHandlers(sock: WASocket): void {
     sock.ev.on("connection.update", (u) => {
       void this.onConnectionUpdate(u);
@@ -653,22 +654,22 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     sock.ev.on("messages.upsert", (m) => {
       this.onMessagesUpsert(m);
     });
-    // Recibos chegam por message-receipt.update (por-participante em grupo) e,
-    // como redundância, por messages.update (status agregado). §Receipts.
+    // Receipts arrive via message-receipt.update (per-participant in a group) and,
+    // as redundancy, via messages.update (aggregate status). §Receipts.
     sock.ev.on("message-receipt.update", (atts) => {
       this.onReceiptUpdate(atts);
     });
     sock.ev.on("messages.update", (ups) => {
       this.onMessagesUpdate(ups);
     });
-    // group-participants.update — PUSH (zero query). Variação de membros do grupo.
+    // group-participants.update — PUSH (zero query). Group member variation.
     sock.ev.on("group-participants.update", (u) => {
       this.onMembersUpdate(u);
     });
   }
 
-  // Entrar/sair de membro → delta +N/-N. promote/demote/modify não mexem no count.
-  // NÃO traz total absoluto (só o delta) — o absoluto vem do discovery/reconcile.
+  // Member join/leave → delta +N/-N. promote/demote/modify don't change the count.
+  // Does NOT carry the absolute total (only the delta) — the absolute comes from discovery/reconcile.
   private onMembersUpdate(u: {
     id: string;
     author?: string;
@@ -686,11 +687,11 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     } satisfies MembersDeltaEvent);
   }
 
-  // connection.update → onQr / onOpen / onLoggedOut + baldes de reconexão.
+  // connection.update → onQr / onOpen / onLoggedOut + reconnect buckets.
   private async onConnectionUpdate(u: Partial<ConnectionState>): Promise<void> {
     const { connection, lastDisconnect, qr } = u;
 
-    // QR cru pro front pintar (pareamento fresco).
+    // Raw QR for the front to render (fresh pairing).
     if (qr) {
       this.emit(this.qrHooks, { qr } satisfies QrEvent);
     }
@@ -699,19 +700,19 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       this.open = true;
       this.replacedReconnects = 0;
       this.openSince = Date.now();
-      // Backoff só zera após STABLE_MS de socket aberto — não a cada `open`
-      // (senão um loop connect→sync→drop martela reconexões). §Resiliência.
+      // Backoff only resets after STABLE_MS of open socket — not on every `open`
+      // (otherwise a connect→sync→drop loop hammers reconnects). §Resiliência.
       if (this.stableTimer) clearTimeout(this.stableTimer);
       this.stableTimer = setTimeout(() => {
         this.consecutiveReconnects = 0;
       }, STABLE_MS);
 
-      // onOpen com o telefone do me.id (normalizado, sem sufixo de device).
+      // onOpen with the phone from me.id (normalized, no device suffix).
       const meId = this.sock?.user?.id;
       const phone = meId ? jidNormalizedUser(meId).split("@")[0] ?? meId : "";
       this.emit(this.openHooks, { phone } satisfies OpenEvent);
 
-      // Discovery no open — snapshot de membership {jid, subject}[].
+      // Discovery on open — membership snapshot {jid, subject}[].
       void this.discoverGroups();
       return;
     }
@@ -730,12 +731,12 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     statusCode: number | undefined,
     reason: string | undefined,
   ): Promise<void> {
-    if (this.stopped) return; // destroy() em andamento — não reconecta.
+    if (this.stopped) return; // destroy() in progress — doesn't reconnect.
 
     // ── TERMINAL ──────────────────────────────────────────────────────────────
-    // 401/403/device_removed: NÃO reconecta (reconectar conta banida acelera o
-    // ban). Para de aceitar saveAuth, fecha, remove listeners e SÓ ENTÃO o
-    // consumidor descarta a cred (serializado — nenhum saveAuth em voo regrava).
+    // 401/403/device_removed: does NOT reconnect (reconnecting a banned account
+    // accelerates the ban). Stops accepting saveAuth, closes, removes listeners and
+    // ONLY THEN the consumer discards the cred (serialized — no in-flight saveAuth rewrites).
     if (klass === "terminal") {
       this.endedTerminal = true;
       this.teardownSocket();
@@ -747,8 +748,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       return;
     }
 
-    // Teto de reconexões consecutivas → ESTACIONA o chip e alerta (não fica
-    // batendo no teto pra sempre). Reusa o canal loggedOut (estado de sessão).
+    // Consecutive-reconnect cap → PARKS the chip and alerts (doesn't keep
+    // hitting the cap forever). Reuses the loggedOut channel (session state).
     if (this.consecutiveReconnects >= MAX_RECONNECTS) {
       console.warn(`[baileys] chip ${this.deps.chip_id} estacionado: teto de reconexões`);
       this.teardownSocket();
@@ -761,8 +762,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
 
     // ── REPLACED (440) ─────────────────────────────────────────────────────────
-    // Reconecta no MÁXIMO 1×; em loop é bug de orquestração (resolve no lease) e
-    // vira ALARME, não reconexão eterna.
+    // Reconnects AT MOST 1×; in a loop it's an orchestration bug (resolved at the
+    // lease) and becomes an ALARM, not an eternal reconnect.
     if (klass === "replaced") {
       if (this.replacedReconnects >= MAX_RECONNECTS_REPLACED) {
         console.warn(`[baileys] chip ${this.deps.chip_id} 440 em loop — ALARME (lease)`);
@@ -780,14 +781,14 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
 
     // ── RESTART (515) ───────────────────────────────────────────────────────────
-    // restartRequired pós-pareamento: reconecta JÁ (handshake normal), sem backoff.
+    // restartRequired post-pairing: reconnects NOW (normal handshake), no backoff.
     if (klass === "restart") {
       await this.reconnectIfOwner(0);
       return;
     }
 
-    // ── TRANSITÓRIO ─────────────────────────────────────────────────────────────
-    // 408/428/503/500: backoff exponencial (teto 60s) + jitter.
+    // ── TRANSIENT ───────────────────────────────────────────────────────────────
+    // 408/428/503/500: exponential backoff (60s cap) + jitter.
     this.consecutiveReconnects += 1;
     const exp = Math.min(
       BACKOFF_CAP_MS,
@@ -798,9 +799,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   }
 
   /**
-   * Reconecta após `delayMs`, mas só se AINDA somos donos do número (lease vivo).
-   * A janela "lease expirado, socket ainda vivo" tem que ser ~0: revalida o lease
-   * imediatamente antes de reabrir.
+   * Reconnects after `delayMs`, but only if we STILL own the number (lease alive).
+   * The "lease expired, socket still alive" window must be ~0: revalidates the
+   * lease immediately before reopening.
    */
   private async reconnectIfOwner(delayMs: number): Promise<void> {
     if (delayMs > 0) {
@@ -808,36 +809,36 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
     if (this.stopped || this.endedTerminal) return;
     if (!(await this.deps.leaseGuard())) {
-      // Perdeu o lease → runner solto (socket fechado), não reabre.
+      // Lost the lease → orphaned runner (socket closed), doesn't reopen.
       this.teardownSocket();
       return;
     }
     await this.openSocket();
   }
 
-  // Discovery — groupFetchAllParticipating no open. §Discovery.
+  // Discovery — groupFetchAllParticipating on open. §Discovery.
   private async discoverGroups(): Promise<void> {
     try {
       const groups = await this.readParticipatingGroups();
       this.emit(this.groupsHooks, groups satisfies GroupsEvent);
     } catch (e) {
-      // Membership é snapshot best-effort; falha de discovery não derruba o socket.
-      // (lerGruposParticipando LANÇA se o socket não respondeu → NÃO emite snapshot
-      // vazio, senão o reaper a jusante zeraria a cobertura por engano.)
+      // Membership is a best-effort snapshot; a discovery failure doesn't drop the socket.
+      // (readParticipatingGroups THROWS if the socket didn't respond → does NOT emit an
+      // empty snapshot, otherwise the downstream reaper would zero out coverage by mistake.)
       console.warn(`[baileys] groupFetchAllParticipating falhou (${this.deps.chip_id})`, e);
     }
   }
 
-  // Snapshot COMPLETO dos grupos onde o chip participa (1 chamada, com size).
-  // Público p/ o botão "Atualizar" e o reconcile: o caller faz set-difference
-  // contra o banco (ausência aqui = o chip saiu do grupo). LANÇA se o socket não
-  // respondeu (mapa nulo) — para o caller NUNCA tratar falha como "0 grupos".
+  // COMPLETE snapshot of the groups the chip participates in (1 call, with size).
+  // Public for the "Refresh" button and the reconcile: the caller does a set-difference
+  // against the database (absence here = the chip left the group). THROWS if the socket
+  // didn't respond (null map) — so the caller NEVER treats failure as "0 groups".
   async readParticipatingGroups(): Promise<GroupsEvent> {
     const map = await this.sock?.groupFetchAllParticipating();
     if (!map) throw new Error("groupFetchAllParticipating: socket indisponível");
     return Object.values(map).map((g) => {
-      // Normaliza o id (colapsa sufixo de device) ANTES do hash, p/ a mesma
-      // pessoa não virar 2 hashes. (NÃO resolve lid↔telefone — ver §multi-chip.)
+      // Normalizes the id (collapses the device suffix) BEFORE the hash, so the same
+      // person doesn't become 2 hashes. (Does NOT resolve lid↔phone — see §multi-chip.)
       const participants = Array.isArray(g.participants)
         ? g.participants.map((p) => jidNormalizedUser(p.id))
         : [];
@@ -850,9 +851,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     });
   }
 
-  // ── INGESTÃO — messages.upsert filtrado em camadas. §Ingestão. ───────────────
+  // ── INGESTION — messages.upsert filtered in layers. §Ingestão. ───────────────
   private onMessagesUpsert(m: { messages: WAMessage[]; type: MessageUpsertType }): void {
-    // Só type notify/append (history NUNCA).
+    // Only type notify/append (history NEVER).
     if (m.type !== "notify" && m.type !== "append") return;
 
     const now = Date.now();
@@ -864,19 +865,19 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   private async processInbound(msg: WAMessage, now: number): Promise<void> {
     const key = msg.key;
     const groupJid = key.remoteJid ?? undefined;
-    // Só grupo (@g.us).
+    // Group only (@g.us).
     if (!groupJid || !isJidGroup(groupJid)) return;
 
     const messageId = key.id;
     if (!messageId) return;
 
-    // Exige texto (extrai de conversation / extendedTextMessage).
+    // Requires text (extracts from conversation / extendedTextMessage).
     const text = this.extractText(msg);
     if (!text) return;
 
-    // Anti-replay: descarta sem timestamp ou idade >90s CONTRA O RELÓGIO DO HOST
-    // (não o timestamp do remetente). Tolera skew (até alguns s no futuro). O
-    // descarte por idade é LOGADO, nunca silencioso.
+    // Anti-replay: drops without a timestamp or age >90s AGAINST THE HOST CLOCK
+    // (not the sender's timestamp). Tolerates skew (up to a few s in the future). The
+    // age-based drop is LOGGED, never silent.
     const tsSec = longToNumber(msg.messageTimestamp);
     if (!tsSec) {
       console.warn(`[baileys] inbound sem timestamp descartado (${groupJid}/${messageId})`);
@@ -896,26 +897,26 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       return;
     }
 
-    // Echo-guard: pula ids que NÓS enviamos (fromMe ainda dispara — o número
-    // conectado é o mesmo que cola os links; não dá pra ignorar fromMe em bloco,
-    // só o eco dos NOSSOS ids). Consulta o substrato DURÁVEL (sobrevive a restart).
+    // Echo-guard: skips ids WE sent (fromMe still fires — the connected number is
+    // the same one that pastes the links; you can't ignore fromMe wholesale, only
+    // the echo of OUR ids). Queries the DURABLE substrate (survives restart).
     if (key.fromMe) {
       const ours = await this.deps.echoGuard.isOurs(
         this.deps.chip_id,
         messageId as MessageId,
       );
-      if (ours) return; // eco do nosso próprio outbound → descarta
+      if (ours) return; // echo of our own outbound → drop
     }
 
-    // Dedup nível-1 por-conexão: `seen` TtlSet (some no reconnect/restart, não
-    // enxerga outros sockets). O dedup durável cross-chip fica A JUSANTE.
+    // Per-connection level-1 dedup: `seen` TtlSet (gone on reconnect/restart, doesn't
+    // see other sockets). The durable cross-chip dedup lives DOWNSTREAM.
     if (!this.seen.add(`${groupJid} ${messageId}`)) return;
 
     this.emit(this.inboundHooks, {
       group_jid: groupJid as InboundEvent["group_jid"],
       message_id: messageId as unknown as InboundEvent["message_id"],
       text,
-      key, // WAMessageKey crua (opaca aqui; usada p/ react/revoke a jusante)
+      key, // raw WAMessageKey (opaque here; used for react/revoke downstream)
     } satisfies InboundEvent);
   }
 
@@ -925,16 +926,16 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     if (typeof c.conversation === "string" && c.conversation) return c.conversation;
     const ext = c.extendedTextMessage?.text;
     if (typeof ext === "string" && ext) return ext;
-    // Caption de mídia também conta como texto de grupo.
+    // A media caption also counts as group text.
     const cap =
       c.imageMessage?.caption ?? c.videoMessage?.caption ?? c.documentMessage?.caption;
     if (typeof cap === "string" && cap) return cap;
     return null;
   }
 
-  // ── RECIBOS — message-receipt.update por-participante em grupo. §Receipts. ────
-  // userJid é um LID (pseudônimo estável por pessoa, não o telefone). Sai CRU;
-  // o transporte NÃO calcula taxa nem alcance.
+  // ── RECEIPTS — message-receipt.update per-participant in a group. §Receipts. ──
+  // userJid is a LID (a stable per-person pseudonym, not the phone). Goes out RAW;
+  // the transport does NOT compute rate or reach.
   private onReceiptUpdate(
     atts: BaileysEventMap["message-receipt.update"],
   ): void {
@@ -943,9 +944,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       const messageId = att.key.id;
       if (!messageId) continue;
       const r = att.receipt;
-      // // VALIDAR-E2E: os campos exatos do IUserReceipt (receiptTimestamp/
-      // readTimestamp/playedTimestamp) foram inferidos de uso real, não validados
-      // contra o proto da versão fixada.
+      // // VALIDAR-E2E: the exact IUserReceipt fields (receiptTimestamp/
+      // readTimestamp/playedTimestamp) were inferred from real usage, not validated
+      // against the pinned version's proto.
       const userJid = r.userJid;
       if (!userJid) continue;
       const delivered = longToNumber(r.receiptTimestamp);
@@ -962,7 +963,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
   }
 
-  // messages.update — recibos agregados via update.status (redundância best-effort).
+  // messages.update — aggregate receipts via update.status (best-effort redundancy).
   private onMessagesUpdate(
     ups: BaileysEventMap["messages.update"],
   ): void {
@@ -971,7 +972,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       const messageId = u.key.id;
       if (!messageId || !u.key.remoteJid || !isJidGroup(u.key.remoteJid)) continue;
       const status = u.update.status;
-      // status DELIVERY_ACK(3)/READ(4) — sinal agregado, sem userJid por-membro.
+      // status DELIVERY_ACK(3)/READ(4) — aggregate signal, no per-member userJid.
       if (status === undefined) continue;
       const now = new Date();
       const READ = proto.WebMessageInfo.Status.READ;
@@ -979,8 +980,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       if (status === READ || status === DELIVERY) {
         receipts.push({
           message_id: messageId as unknown as Receipt["message_id"],
-          // Sem userJid por-membro neste canal; emite o agregado com LID vazio
-          // marcado — atribuição/interpretação é a jusante. // VALIDAR-E2E
+          // No per-member userJid on this channel; emits the aggregate with an
+          // empty LID marked — attribution/interpretation is downstream. // VALIDAR-E2E
           user_jid: "",
           delivered_at: now,
           read_at: status === READ ? now : undefined,
@@ -992,45 +993,45 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
   }
 
-  // ── ENVIO (idempotente). §Envio. ─────────────────────────────────────────────
+  // ── SEND (idempotent). §Envio. ───────────────────────────────────────────────
   async send(
     jid: Jid,
     content: SendContent,
     messageId: MessageId,
   ): Promise<SendAck> {
-    // Socket indisponível → erro SÍNCRONO distinto (NotConnected), sem ack, sem
-    // consumir, sem enfileirar por dentro. A delivery fica na fila pra retry.
+    // Socket unavailable → distinct SYNCHRONOUS error (NotConnected), no ack, no
+    // consume, no internal enqueue. The delivery stays in the queue for retry.
     if (!this.open || !this.sock || this.endedTerminal) {
       throw this.error("NotConnected", "socket não está open");
     }
 
-    // Echo-guard durável ANTES do wire (NUNCA após o ack): o inbound fromMe do
-    // nosso próprio envio pode voltar antes do ack, e o guard precisa já ter o id.
-    // Idempotente por messageId (reenvio reusa o mesmo id).
+    // Durable echo-guard BEFORE the wire (NEVER after the ack): the fromMe inbound of
+    // our own send can come back before the ack, and the guard must already have the id.
+    // Idempotent by messageId (a resend reuses the same id).
     await this.deps.echoGuard.register(this.deps.chip_id, messageId);
 
-    // Jitter anti-ban entre envios — RESPEITADO conforme a config recebida, nunca
-    // inventado. (jitter_min/max vêm de fora.)
+    // Anti-ban jitter between sends — HONORED per the received config, never
+    // invented. (jitter_min/max come from outside.)
     await this.applyJitter();
 
     const message = await this.buildWAContent(content);
 
     try {
-      // messageId DETERMINÍSTICO como key da mensagem no wire → o WhatsApp
-      // deduplica por messageId (reenvio do mesmo pedido não duplica no grupo).
+      // DETERMINISTIC messageId as the message key on the wire → WhatsApp
+      // deduplicates by messageId (resending the same job doesn't duplicate in the group).
       const result = await this.sock.sendMessage(jid, message, {
         messageId: messageId as string,
       });
-      // Devolve o ack cru ("aceito"). Idempotente por messageId — o transporte
-      // NÃO distingue "deduplicado pelo WhatsApp" de "entregue agora".
+      // Returns the raw ack ("accepted"). Idempotent by messageId — the transport
+      // does NOT distinguish "deduplicated by WhatsApp" from "delivered now".
       void result;
       return {
         message_id: messageId as unknown as SendAck["message_id"],
         aceito_em: new Date(),
       };
     } catch (e) {
-      // Send a grupo do qual o número saiu (após o snapshot): o sendMessage falha
-      // e devolvemos o erro CRU — não reconciliamos membership por dentro.
+      // Send to a group the number left (after the snapshot): sendMessage fails
+      // and we return the RAW error — we don't reconcile membership internally.
       const msg = e instanceof Error ? e.message : String(e);
       const error: SendError = /not.*participant|not.*in.*group|forbidden/i.test(msg)
         ? "NotParticipant"
@@ -1040,9 +1041,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   }
 
   /**
-   * `waUploadToServer` do sock — upload de mídia ao servidor WhatsApp. Usado
-   * pelo caminho do HERO (prepareWAMessageMedia da imagem cheia). Throw se não
-   * houver socket (o `send` só chega aqui com socket aberto).
+   * The sock's `waUploadToServer` — uploads media to the WhatsApp server. Used by
+   * the HERO path (prepareWAMessageMedia of the full image). Throws if there is no
+   * socket (`send` only reaches here with an open socket).
    */
   private get waUploadToServer(): WAMediaUploadFunction {
     if (!this.sock) throw this.error("NotConnected", "socket não está open (waUploadToServer)");
@@ -1050,9 +1051,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   }
 
   /**
-   * Traduz o SendContent (post renderizado) p/ o AnyMessageContent do Baileys.
-   * ASSÍNCRONO: o caminho do CARD pode subir o HERO (upload) antes de montar o
-   * linkPreview. Mídia e card-sem-hero não tocam a rede aqui.
+   * Translates the SendContent (rendered post) to Baileys' AnyMessageContent.
+   * ASYNCHRONOUS: the CARD path may upload the HERO before assembling the
+   * linkPreview. Media and card-without-hero don't touch the network here.
    */
   private async buildWAContent(
     content: SendContent,
@@ -1060,8 +1061,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     if (content.type === "media" && content.media) {
       const md = content.media;
       const caption = content.text || md.caption;
-      // ref é uma URL/handle opaco — Baileys baixa de URL (saída pelo IP do host;
-      // proxy por sessão é Direção, ainda não no código). // VALIDAR-E2E
+      // ref is an opaque URL/handle — Baileys downloads from the URL (egress via the
+      // host IP; per-session proxy is a Direction, not yet in code). // VALIDAR-E2E
       const url = { url: md.ref };
       if (md.type === "imagem") {
         return { image: url, caption, mimetype: md.mimetype };
@@ -1071,10 +1072,10 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       }
       return { document: url, caption, mimetype: md.mimetype ?? "application/octet-stream" };
     }
-    // Card: texto + PRÉVIA NATIVA do link. Quando o worker resolveu o HERO
-    // (previa.hero), faz o UPLOAD da imagem cheia e monta o WAUrlInfo com
-    // `highQualityThumbnail` (hero GRANDE). Sem hero (só thumbnailJpeg/nada), cai
-    // no fallback PURO (montarConteudoCard) — preview pequeno, testável sem socket.
+    // Card: text + the link's NATIVE PREVIEW. When the worker resolved the HERO
+    // (preview.hero), it UPLOADS the full image and builds the WAUrlInfo with
+    // `highQualityThumbnail` (LARGE hero). Without a hero (only thumbnailJpeg/nothing), it
+    // falls back to the PURE path (buildCardContent) — small preview, testable without a socket.
     const cardHero = await buildHeroCard(content, this.waUploadToServer);
     const card = cardHero ?? buildCardContent(content);
     return card as Parameters<WASocket["sendMessage"]>[1];
@@ -1089,7 +1090,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     if (wait > 0) await new Promise<void>((r) => setTimeout(r, wait));
   }
 
-  // ── REACT — ingestão (⌛→✅/⚠️/❌). Best-effort. ───────────────────────────────
+  // ── REACT — ingestion (⌛→✅/⚠️/❌). Best-effort. ───────────────────────────────
   async react(
     jid: Jid,
     messageId: MessageId,
@@ -1098,18 +1099,18 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   ): Promise<void> {
     if (!this.open || !this.sock) return; // best-effort
     try {
-      // Reagir exige a key EXATA da mensagem-alvo. Usa a key ORIGINAL inteira (do
-      // inbound/`campanha_link_status.key`) quando vier — ela traz `fromMe` E
-      // `participant` corretos. A msg do PRÓPRIO dono em grupo (postada por outro
-      // device do mesmo número) é `fromMe:true`; o WhatsApp WEB é estrito e NÃO
-      // casa a mensagem com `fromMe` errado → react invisível na web (o celular
-      // tolera). Fallback (sem key): reconstrói o mínimo p/ inbound de terceiro.
+      // Reacting requires the EXACT key of the target message. Uses the full ORIGINAL
+      // key (from the inbound/`campanha_link_status.key`) when present — it carries the
+      // correct `fromMe` AND `participant`. The OWNER's own message in a group (posted by
+      // another device of the same number) is `fromMe:true`; WhatsApp WEB is strict and does
+      // NOT match the message with the wrong `fromMe` → invisible react on web (the phone
+      // tolerates it). Fallback (no key): reconstructs the minimum for a third-party inbound.
       const ko = originalKey as WAMessageKey | null | undefined;
       const key: WAMessageKey =
         ko && ko.id ? ko : { remoteJid: jid, id: messageId as string, fromMe: false };
       await this.sock.sendMessage(jid, { react: { text: emoji, key } });
     } catch (e) {
-      // best-effort — não propaga, mas LOGA (antes era catch silencioso → falha invisível).
+      // best-effort — doesn't propagate, but LOGS (it used to be a silent catch → invisible failure).
       console.warn(
         `[baileys] react falhou em ${jid}/${messageId as string}:`,
         (e as Error)?.message ?? e,
@@ -1117,22 +1118,22 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
   }
 
-  // ── REVOKE — "apagar para todos". Best-effort, só o número que enviou. §Envio. ─
+  // ── REVOKE — "delete for everyone". Best-effort, only the number that sent. §Envio. ─
   async revoke(jid: Jid, messageId: MessageId): Promise<void> {
     if (!this.open || !this.sock) return; // best-effort
     try {
-      // fromMe:true — só o número que enviou consegue, dentro da janela de revoke.
+      // fromMe:true — only the number that sent can, within the revoke window.
       const key: WAMessageKey = { remoteJid: jid, id: messageId as string, fromMe: true };
       await this.sock.sendMessage(jid, { delete: key });
     } catch {
-      // best-effort — devolve "o que não deu pra apagar" silenciosamente (void).
+      // best-effort — silently swallows "what couldn't be deleted" (void).
     }
   }
 
-  // ── LEITURAS DE GRUPO (A17) — port LeitorGrupoTransport p/ o roteador-de-convite.
-  //    Só fazem sentido p/ um chip ADMIN do grupo; chip não-admin é rejeitado pelo
-  //    próprio Baileys (groupInviteCode) e o chamador (worker) o trata como
-  //    inelegível. Espelham o guard de socket-aberto do `send`. ──────────────────
+  // ── GROUP READS (A17) — port of GroupReaderTransport for the invite router.
+  //    Only meaningful for a chip that is ADMIN of the group; a non-admin chip is
+  //    rejected by Baileys itself (groupInviteCode) and the caller (worker) treats it
+  //    as ineligible. They mirror `send`'s open-socket guard. ─────────────────────
   async readGroupMetadata(jid: Jid): Promise<GroupMetadata> {
     if (!this.open || !this.sock || this.endedTerminal) {
       throw this.readError("NotConnected", "socket não está open");
@@ -1143,9 +1144,9 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     } catch (e) {
       throw this.readError("ReadFailed", e instanceof Error ? e.message : String(e));
     }
-    // souAdmin pela própria lista de participantes (independe do flag persistido).
-    // `admin` é "admin" | "superadmin" | null na versão pinada. // WIRE-PROD: revalidar
-    // o shape contra a versão pinada da lib (mesma ressalva de integracao-zap.md §Gaps).
+    // amAdmin from the participant list itself (independent of the persisted flag).
+    // `admin` is "admin" | "superadmin" | null on the pinned version. // WIRE-PROD: revalidate
+    // the shape against the lib's pinned version (same caveat as integracao-zap.md §Gaps).
     const amAdmin = deriveAmAdmin(
       md.participants,
       this.sock.user?.id,
@@ -1163,10 +1164,10 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     if (!this.open || !this.sock || this.endedTerminal) {
       throw this.readError("NotConnected", "socket não está open");
     }
-    // groupInviteCode SÓ funciona p/ admin — Baileys rejeita p/ não-admin (403/
-    // "not-authorized"). Mapeamos esse caso p/ NotAdmin; o chamador trata como
-    // "este chip não serve" e tenta o próximo candidato. // WIRE-PROD: confirmar a
-    // string de erro do not-authorized na versão pinada.
+    // groupInviteCode ONLY works for an admin — Baileys rejects it for non-admins (403/
+    // "not-authorized"). We map that case to NotAdmin; the caller treats it as
+    // "this chip won't do" and tries the next candidate. // WIRE-PROD: confirm the
+    // not-authorized error string on the pinned version.
     let code: string | undefined;
     try {
       code = await this.sock.groupInviteCode(jid as string);
@@ -1178,7 +1179,7 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     return code;
   }
 
-  // ── Internos ─────────────────────────────────────────────────────────────────
+  // ── Internals ────────────────────────────────────────────────────────────────
   private error(error: SendError, detail?: string): SendErrorResult {
     return { error, detail };
   }

@@ -1,20 +1,21 @@
-// PRODUCERS §5 — INGESTÃO (handler `onInbound` do grupo de entrada).
+// PRODUCERS §5 — INGESTION (the entry group's `onInbound` handler).
 //
-// Borda do transporte. Dois chips no MESMO grupo de entrada não podem processar
-// a mesma mensagem 2×. Ordem:
+// Transport edge. Two chips in the SAME entry group must not process the same
+// message twice. Order:
 //
-//   1. Echo-guard: msg fromMe que bate em chip_outbound_durable → ignora.
-//   2. Extrai o link Shopee do texto. Sem link → ignora silenciosamente.
-//   3. DEDUP DURÁVEL cross-chip — ingestao_dedup por
-//      (conta × grupo_entrada × messageId), ON CONFLICT DO NOTHING → 1 vencedor.
-//   4. Resolve a campanha-alvo pelo grupoEntradaJid (carrega o snapshot).
-//   5. Abre o link status + react ⌛.
-//   6. Dispara o pipeline (§1).
-//   7. Fecha o status/reação (§2) → ✅/⚠️/❌.
-//   8. Marca ingestao_dedup.entregue_campanha = true.
+//   1. Echo-guard: a fromMe msg matching chip_outbound_durable → ignore.
+//   2. Extract the Shopee link from the text. No link → silently ignore.
+//   3. DURABLE cross-chip DEDUP — ingestion_dedup by
+//      (account × entry_group × messageId), ON CONFLICT DO NOTHING → 1 winner.
+//   4. Resolve the target campaign by entryGroupJid (loads the snapshot).
+//   5. Open the link status + ⌛ react.
+//   6. Fire the pipeline (§1).
+//   7. Close the status/reaction (§2) → ✅/⚠️/❌.
+//   8. Mark ingestion_dedup.delivered_campaign = true.
 //
-// A COLAGEM pula 1–4: a UI chama direto `processarLink` (e opcionalmente abre um
-// link status sem messageId/react). O pipeline (§1) é o mesmo nas duas fontes.
+// PASTE skips 1–4: the UI calls `processLink` directly (and optionally opens a
+// link status without messageId/react). The pipeline (§1) is the same for both
+// sources.
 
 import { withAccount } from "@divulga/db";
 
@@ -30,30 +31,30 @@ import type {
   PipelineDeps,
 } from "./types.js";
 
-/** Regex de URL Shopee BR (longo, slug, afiliado e encurtado s.shopee). */
+/** Shopee BR URL regex (long, slug, affiliate, and shortened s.shopee). */
 const SHOPEE_URL_RE =
   /https?:\/\/(?:[a-z0-9-]+\.)*shopee\.com\.br\/[^\s]+|https?:\/\/s\.shopee\.com\.br\/[^\s]+/i;
 
-/** Extrai o 1º link Shopee do texto, ou `null`. */
+/** Extracts the 1st Shopee link from the text, or `null`. */
 export function extractShopeeLink(text: string): string | null {
   const m = text.match(SHOPEE_URL_RE);
   return m ? m[0] : null;
 }
 
 export interface IngestionDeps extends PipelineDeps {
-  /** resolve a campanha que escuta um grupo de entrada → snapshot completo. */
+  /** resolves the campaign listening on an entry group → full snapshot. */
   loadCampaignByEntryGroup: (
     accountId: string,
     entryGroupJid: string,
   ) => Promise<CampaignSnapshot | null>;
-  /** aplica o react no WhatsApp (best-effort, pós-commit). Opcional. */
+  /** applies the react on WhatsApp (best-effort, post-commit). Optional. */
   applyReact?: (msg: InboundMsg, reaction: "hourglass" | FinalReaction) => Promise<void>;
-  /** confere o echo-guard durável por messageId. Opcional (default: sem guard). */
+  /** checks the durable echo-guard by messageId. Optional (default: no guard). */
   isEcho?: (chipId: string, messageId: string) => Promise<boolean>;
 }
 
 export interface IngestionResult {
-  /** por que o handler terminou. */
+  /** why the handler finished. */
   outcome:
     | "ignored_echo"
     | "ignored_no_link"
@@ -63,7 +64,7 @@ export interface IngestionResult {
   reaction?: FinalReaction | null;
 }
 
-/** §5 — handler de uma mensagem inbound do grupo de entrada. */
+/** §5 — handler for an inbound message from the entry group. */
 export async function onInbound(
   deps: IngestionDeps,
   m: InboundMsg,
@@ -75,13 +76,13 @@ export async function onInbound(
     return { outcome: "ignored_echo" };
   }
 
-  // 2. Extrai o link.
+  // 2. Extract the link.
   const rawLink = extractShopeeLink(m.text);
   if (!rawLink) {
     return { outcome: "ignored_no_link" };
   }
 
-  // 3. DEDUP DURÁVEL cross-chip — exatamente 1 chip vence.
+  // 3. DURABLE cross-chip DEDUP — exactly 1 chip wins.
   const won = await withAccount(
     m.accountId,
     (tx) => tx.$executeRaw`
@@ -97,13 +98,13 @@ export async function onInbound(
     return { outcome: "ignored_duplicate" };
   }
 
-  // 4. Resolve a campanha-alvo.
+  // 4. Resolve the target campaign.
   const campaign = await deps.loadCampaignByEntryGroup(m.accountId, m.entryGroupJid);
   if (!campaign) {
     return { outcome: "ignored_no_campaign" };
   }
 
-  // 5. Abre o link status + react ⌛.
+  // 5. Open the link status + ⌛ react.
   const linkStatusId = await openLinkStatus(deps, {
     accountId: m.accountId,
     campaignId: campaign.campaignId,
@@ -121,10 +122,10 @@ export async function onInbound(
     linkStatusId,
   });
 
-  // 7. SEMEIA a contagem esperada → status nasce `em_andamento`/⌛. O fechamento
-  //    real (✅/⚠️/❌) vem por agregação dos terminais de envio
-  //    (contabilizarTerminalCampanha no handler de runtime). BORDA: se nada
-  //    disparou (0 grupos), fecha já aqui (❌/⚠️) e devolve a reação p/ o react.
+  // 7. SEED the expected count → status is born `in_progress`/⌛. The real close
+  //    (✅/⚠️/❌) comes from aggregating the send terminals
+  //    (countCampaignTerminal in the runtime handler). EDGE: if nothing fired
+  //    (0 groups), close it right here (❌/⚠️) and return the reaction for the react.
   const reaction = await seedLinkStatusCount(
     deps,
     linkStatusId,
@@ -134,7 +135,7 @@ export async function onInbound(
   );
   if (reaction) await deps.applyReact?.(m, reaction);
 
-  // 8. Marca o handoff concluído (telemetria do vencedor).
+  // 8. Mark the handoff complete (winner telemetry).
   await withAccount(
     m.accountId,
     (tx) =>

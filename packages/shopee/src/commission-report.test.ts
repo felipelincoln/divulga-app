@@ -1,6 +1,6 @@
-// Relatório de comissão — montagem do body + parse/paginação do node (REAL, sem
-// rede). O `Transporte` é injetado: provamos que `puxarRelatorioComissao` assina
-// com as chaves da conta, pagina por scrollId e normaliza p/ ConversionShopee.
+// Commission report — body assembly + node parse/pagination (REAL, no network).
+// The `Transport` is injected: we prove that `pullCommissionReport` signs with the
+// account's keys, paginates by scrollId and normalizes to ShopeeConversion.
 
 import { describe, expect, it } from "vitest";
 
@@ -11,15 +11,15 @@ import { TokenBucket } from "./token-bucket.js";
 import type { DnsResolver, Fetcher } from "./anti-ssrf.js";
 
 const CENTRAL = { appId: "CENTRAL", appSecret: "central-secret" };
-const CHAVES_ACCOUNT = { appId: "CONTA", appSecret: "conta-secret" };
+const ACCOUNT_KEYS = { appId: "CONTA", appSecret: "conta-secret" };
 
 const dnsNoop: DnsResolver = async () => ["1.2.3.4"];
 const fetchNoop: Fetcher = async () => ({ status: 200, body: Buffer.from("") });
 
-function clienteComConta(transport: Transport) {
+function clientWithAccount(transport: Transport) {
   return createRealShopeeClient({
     central: CENTRAL,
-    accountKeys: CHAVES_ACCOUNT,
+    accountKeys: ACCOUNT_KEYS,
     accountKeysState: "active",
     transport,
     tokenBucket: new TokenBucket({
@@ -53,7 +53,7 @@ describe("bodyConversionReport / bodyValidatedReport", () => {
     expect(q).toContain("validatedReport");
     expect(q).toContain("limit:500");
     expect(q).toContain("totalCommission");
-    // sem janela de tempo e sem o campo inexistente validatedCommission.
+    // no time window and no nonexistent validatedCommission field.
     expect(q).not.toContain("purchaseTimeStart");
     expect(q).not.toContain("purchaseTimeEnd");
     expect(q).not.toContain("validatedCommission");
@@ -82,7 +82,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
         },
       },
     };
-    const cli = clienteComConta(async () => resp);
+    const cli = clientWithAccount(async () => resp);
     const out = await cli.account!.pullCommissionReport({
       since: new Date(0),
       until: new Date(2_000_000),
@@ -95,7 +95,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
   });
 
   it("segue o scrollId até hasNextPage=false (paginação)", async () => {
-    const paginas: HttpResponse[] = [
+    const pages: HttpResponse[] = [
       {
         status: 200,
         json: {
@@ -121,9 +121,9 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
     ];
     const payloads: string[] = [];
     let i = 0;
-    const cli = clienteComConta(async (_e, _h, payload) => {
+    const cli = clientWithAccount(async (_e, _h, payload) => {
       payloads.push(payload);
-      return paginas[i++]!;
+      return pages[i++]!;
     });
     const out = await cli.account!.pullCommissionReport({
       since: new Date(0),
@@ -131,7 +131,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
       mode: "live",
     });
     expect(out.map((c) => c.conversionId)).toEqual(["a", "b"]);
-    // a 2ª chamada carrega o scrollId da 1ª página.
+    // the 2nd call carries the scrollId from the 1st page.
     expect(payloads[1]).toContain('scrollId:\\"P2\\"');
   });
 
@@ -148,7 +148,7 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
       },
     };
     const payloads: string[] = [];
-    const cli = clienteComConta(async (_e, _h, payload) => {
+    const cli = clientWithAccount(async (_e, _h, payload) => {
       payloads.push(payload);
       return resp;
     });
@@ -158,25 +158,25 @@ describe("puxarRelatorioComissao — parse + paginação", () => {
       mode: "validado",
     });
     expect(out[0]).toMatchObject({ conversionId: "v1", validatedRevenue: 9, liveRevenue: 9 });
-    // o body validado não manda janela de tempo.
+    // the validated body does not send a time window.
     expect(payloads[0]).not.toContain("purchaseTimeStart");
   });
 
   it("assina com as chaves DA CONTA (Authorization carrega o appId da conta)", async () => {
-    const headersVistos: Record<string, string>[] = [];
-    const cli = clienteComConta(async (_e, headers) => {
-      headersVistos.push(headers);
+    const headersSeen: Record<string, string>[] = [];
+    const cli = clientWithAccount(async (_e, headers) => {
+      headersSeen.push(headers);
       return {
         status: 200,
         json: { data: { conversionReport: { nodes: [], pageInfo: { hasNextPage: false } } } },
       };
     });
     await cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "live" });
-    expect(headersVistos[0]!.Authorization).toContain(`Credential=${CHAVES_ACCOUNT.appId}`);
+    expect(headersSeen[0]!.Authorization).toContain(`Credential=${ACCOUNT_KEYS.appId}`);
   });
 
   it("5xx → erro transitório (não falha de chave)", async () => {
-    const cli = clienteComConta(async () => ({ status: 502, json: {} }));
+    const cli = clientWithAccount(async () => ({ status: 502, json: {} }));
     await expect(
       cli.account!.pullCommissionReport({ since: new Date(0), until: new Date(1), mode: "live" }),
     ).rejects.toMatchObject({ kind: "transient_error" });

@@ -1,4 +1,4 @@
-// Atribuidor — núcleo PURO do guloso least-loaded/estável (sem DB). DESIGN §7.
+// Assigner — PURE core of the least-loaded/stable greedy (no DB). DESIGN §7.
 
 import { describe, expect, it } from "vitest";
 
@@ -17,12 +17,12 @@ describe("planejar (least-loaded, forçados, estável)", () => {
       { groupId: "g1", volume: 100, currentPreferred: null, candidates: ["c1", "c2"] },
       { groupId: "g2", volume: 100, currentPreferred: null, candidates: ["c1", "c2"] },
     ]);
-    const preferidos = r.map((x) => x.preferred);
-    expect(new Set(preferidos)).toEqual(new Set(["c1", "c2"]));
+    const preferred = r.map((x) => x.preferred);
+    expect(new Set(preferred)).toEqual(new Set(["c1", "c2"]));
   });
 
   it("forçado primeiro desloca o least-loaded do resto", () => {
-    // g1 forçado a c1 (carga 100). g2 livre entre c1/c2 → vai p/ c2 (menos carga).
+    // g1 forced to c1 (load 100). g2 free between c1/c2 → goes to c2 (less load).
     const r = plan([
       { groupId: "g1", volume: 100, currentPreferred: null, candidates: ["c1"] },
       { groupId: "g2", volume: 10, currentPreferred: null, candidates: ["c1", "c2"] },

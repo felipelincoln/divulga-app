@@ -1,21 +1,22 @@
-// @divulga/domain — módulo PRODUCERS. campanha.md / disparo-rapido.md /
+// @divulga/domain — PRODUCERS module. campanha.md / disparo-rapido.md /
 // ingestao.md / fila-de-envios.md / montagem-do-post.md.
 //
-// A PONTE entre os mecanismos prontos (@divulga/shopee, montagem, @divulga/db) e
-// o substrato @divulga/queue. SÓ ESCREVE: resolve, reserva, monta, grava
-// pedido+outbox. Nunca puxa da fila (isso é o módulo chips). 4 frentes:
+// The BRIDGE between the ready-made mechanisms (@divulga/shopee, assembly,
+// @divulga/db) and the @divulga/queue substrate. WRITE-ONLY: resolves, reserves,
+// assembles, writes job+outbox. Never pulls from the queue (that's the chips
+// module). 5 fronts:
 //
-//  §1 pipeline   — processarLink: resolve → dedup por produto → fan-out por grupo
-//                  (reserva atômica → monta → pedido+outbox na MESMA tx).
-//  §2 link-status— abrirLinkStatus / fecharLinkStatusFanout: reação MONOTÔNICA.
-//  §3 disparo    — dispararRapido: passagem-livre (sem cooldown/política).
-//  §4 relay      — drenarOutbox / iniciarRelay: outbox→fila at-least-once.
-//  §5 ingestao   — onInbound: echo-guard → dedup cross-chip → pipeline → reação.
+//  §1 pipeline   — processLink: resolve → dedup by product → fan-out by group
+//                  (atomic reservation → assemble → job+outbox in the SAME tx).
+//  §2 link-status— openLinkStatus / closeLinkStatusFanout: MONOTONIC reaction.
+//  §3 blast      — blastQuick: free passage (no cooldown/policy).
+//  §4 relay      — drainOutbox / startRelay: outbox→queue at-least-once.
+//  §5 ingestion  — onInbound: echo-guard → cross-chip dedup → pipeline → reaction.
 //
-// Garantias: id_pedido determinístico (campanha/disparo); reserva de cooldown
-// atômica (ON CONFLICT DO NOTHING) e idempotente por ciclo; dedup por produto
-// canônico e por ingestao_dedup; pedido+outbox na mesma tx; relay idempotente
-// respeitando tombstone; reação monotônica.
+// Guarantees: deterministic job_id (campaign/blast); atomic cooldown reservation
+// (ON CONFLICT DO NOTHING) idempotent per cycle; dedup by canonical product and
+// by ingestion_dedup; job+outbox in the same tx; idempotent relay respecting the
+// tombstone; monotonic reaction.
 
 export { campaignJobId, blastJobId, cooldownCycle } from "./ids.js";
 

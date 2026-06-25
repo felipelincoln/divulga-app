@@ -1,17 +1,17 @@
-// @divulga/contracts — a FONTE ÚNICA de contratos.
+// @divulga/contracts — the SINGLE SOURCE of contracts.
 //
-// Tudo depende deste package: producers (campanha, disparo rápido), fila,
-// chips e transporte importam daqui. TS puro + Zod, ZERO I/O.
+// Everything depends on this package: producers (campaign, quick blast), queue,
+// chips and transport import from here. Pure TS + Zod, ZERO I/O.
 //
-// Mapa dos módulos:
-//  - ids        : chaves de identidade branded (id_pedido, conta_id, grupo_id, ...)
-//  - enums      : status compartilhados (estado terminal, status por grupo, ...)
-//  - post       : o post renderizado (carga opaca do pedido)
-//  - origem     : união discriminada {campanha | disparo_rapido}
-//  - politica   : rate_key + política de disparo (janela/intervalo)
-//  - pedido     : o ENVELOPE DO PEDIDO (contrato dono da arquitetura) + outbox
-//  - feedback   : feedback terminal chip↔fila, fila→producer, despacho, cancel
-//  - transport  : a interface Transport (hooks crus) + payloads dos hooks
+// Map of the modules:
+//  - ids        : branded identity keys (id_pedido, conta_id, grupo_id, ...)
+//  - enums      : shared statuses (terminal state, per-group status, ...)
+//  - post       : the rendered post (the job's opaque payload)
+//  - source     : discriminated union {campanha | disparo_rapido}
+//  - policy     : rate_key + blast policy (window/interval)
+//  - job        : the JOB ENVELOPE (the contract that owns the architecture) + outbox
+//  - feedback   : terminal feedback chip↔queue, queue→producer, dispatch, cancel
+//  - transport  : the Transport interface (raw hooks) + the hooks' payloads
 
 export const PACKAGE_NAME = "@divulga/contracts";
 

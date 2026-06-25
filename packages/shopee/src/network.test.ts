@@ -1,21 +1,21 @@
-// rede.ts — implementações REAIS de rede, exercitadas com `fetch` INJETADO
-// (sem rede real). Prova: o transporte envia o payload byte-a-byte com os
-// headers assinados; o resolvedor de encurtado segue 3xx e extrai o par; o
-// fetcher de imagem lê corpo/headers e devolve Location em 3xx.
+// network.ts — REAL network implementations, exercised with an INJECTED `fetch`
+// (no real network). Proves: the transport sends the payload byte-for-byte with
+// the signed headers; the shortlink resolver follows 3xx and extracts the pair;
+// the image fetcher reads body/headers and returns Location on 3xx.
 
 import { describe, expect, it, vi } from "vitest";
 
 import { ENDPOINT_BR } from "./graphql.js";
 import { imageFetcher, secureShortlinkResolver, transportFetch } from "./network.js";
 
-function resposta(status: number, body: string, headers: Record<string, string> = {}): Response {
+function response(status: number, body: string, headers: Record<string, string> = {}): Response {
   return new Response(body, { status, headers });
 }
 
 describe("transporteFetch", () => {
   it("faz POST no endpoint com headers + payload byte-a-byte", async () => {
     const fetchImpl = vi.fn(async () =>
-      resposta(200, JSON.stringify({ data: { productOfferV2: { nodes: [] } } })),
+      response(200, JSON.stringify({ data: { productOfferV2: { nodes: [] } } })),
     );
     const t = transportFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
 
@@ -28,13 +28,13 @@ describe("transporteFetch", () => {
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(url).toBe(ENDPOINT_BR);
     expect(init!.method).toBe("POST");
-    // payload EXATO (anti "Invalid Signature" por re-serialização).
+    // EXACT payload (anti "Invalid Signature" from re-serialization).
     expect(init!.body).toBe(payload);
     expect(init!.headers).toBe(headers);
   });
 
   it("corpo não-JSON (5xx HTML) → json={} e status preservado", async () => {
-    const fetchImpl = vi.fn(async () => resposta(503, "<html>oops</html>"));
+    const fetchImpl = vi.fn(async () => response(503, "<html>oops</html>"));
     const t = transportFetch({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await t(ENDPOINT_BR, {}, "{}");
     expect(r.status).toBe(503);
@@ -53,7 +53,7 @@ describe("transporteFetch", () => {
 describe("fetcherImagem (um hop)", () => {
   it("3xx → devolve só o Location (não lê corpo)", async () => {
     const fetchImpl = vi.fn(async () =>
-      resposta(302, "", { location: "https://shopee.com.br/product/1/2" }),
+      response(302, "", { location: "https://shopee.com.br/product/1/2" }),
     );
     const f = imageFetcher({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await f("https://s.shopee.com.br/abc", "1.2.3.4", 5000);
@@ -64,7 +64,7 @@ describe("fetcherImagem (um hop)", () => {
 
   it("200 → lê content-type + body", async () => {
     const fetchImpl = vi.fn(async () =>
-      resposta(200, "JPEGBYTES", { "content-type": "image/jpeg" }),
+      response(200, "JPEGBYTES", { "content-type": "image/jpeg" }),
     );
     const f = imageFetcher({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const r = await f("https://cf.shopee.com.br/x.jpg", "1.2.3.4", 5000);
@@ -75,17 +75,17 @@ describe("fetcherImagem (um hop)", () => {
 });
 
 describe("resolvedorEncurtadoSeguro", () => {
-  const dnsPublico = async () => ["1.2.3.4"];
+  const publicDns = async () => ["1.2.3.4"];
 
   it("segue o 302 do encurtado e extrai (shopId, itemId)", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.includes("s.shopee.com.br")) {
-        return resposta(302, "", { location: "https://shopee.com.br/product/789/1011" });
+        return response(302, "", { location: "https://shopee.com.br/product/789/1011" });
       }
-      return resposta(200, "");
+      return response(200, "");
     });
     const r = secureShortlinkResolver(
-      dnsPublico,
+      publicDns,
       imageFetcher({ fetchImpl: fetchImpl as unknown as typeof fetch }),
     );
     const pair = await r("https://s.shopee.com.br/AbCdEf");
@@ -93,13 +93,13 @@ describe("resolvedorEncurtadoSeguro", () => {
   });
 
   it("recusa host fora da allowlist (anti-SSRF)", async () => {
-    const r = secureShortlinkResolver(dnsPublico, imageFetcher({ fetchImpl: (async () => resposta(200, "")) as unknown as typeof fetch }));
+    const r = secureShortlinkResolver(publicDns, imageFetcher({ fetchImpl: (async () => response(200, "")) as unknown as typeof fetch }));
     await expect(r("https://evil.example.com/x")).rejects.toThrow(/allowlist/);
   });
 
   it("recusa quando o host resolve pra IP privado (anti-SSRF)", async () => {
-    const dnsPrivado = async () => ["169.254.169.254"]; // metadata
-    const r = secureShortlinkResolver(dnsPrivado, imageFetcher({ fetchImpl: (async () => resposta(200, "")) as unknown as typeof fetch }));
+    const privateDns = async () => ["169.254.169.254"]; // metadata
+    const r = secureShortlinkResolver(privateDns, imageFetcher({ fetchImpl: (async () => response(200, "")) as unknown as typeof fetch }));
     await expect(r("https://s.shopee.com.br/AbCdEf")).rejects.toThrow(/privado/);
   });
 });

@@ -19,10 +19,11 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { createClientWithKey } from './idempotency-client'
 
-// FORÇAR ENVIO — override explícito e auditado, por LINK (controles.md). Fura o
-// cooldown/dedup da campanha p/ um link específico, opcionalmente restrito a um
-// subconjunto de grupos. É efeitoExternoProcedure: precisa de Idempotency-Key
-// (a ação de forçar). Double-click na mesma chave = mesmo forçado_seq (no-op).
+// FORCE SEND — explicit, audited override, per LINK (controles.md). Punches
+// through the campaign's cooldown/dedup for a specific link, optionally restricted
+// to a subset of groups. It's an externalEffectProcedure: requires an
+// Idempotency-Key (the force action). Double-click on the same key = same
+// forced_seq (no-op).
 export function ForceDialog({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -44,7 +45,7 @@ export function ForceDialog({ campaignId }: { campaignId: string }) {
       link: string
       groupIds?: string[]
     }) => {
-      // chave nova por clique de Forçar (auditoria distinta por ação).
+      // new key per Force click (distinct audit trail per action).
       const client = createClientWithKey(crypto.randomUUID())
       return client.campaigns.force.mutate({
         id: campaignId,

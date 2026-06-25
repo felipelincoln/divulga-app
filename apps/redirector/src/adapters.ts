@@ -1,13 +1,13 @@
-// REDIRECTOR — adapters Prisma das portas do domínio (sob RLS withConta).
+// REDIRECTOR — Prisma adapters for the domain ports (under RLS withAccount).
 //
-// Cada adapter abre sua transação por chamada (stateless). A RLS exige
-// `app.account_id` setado, mas o redirector é PÚBLICO: o clicante não traz conta.
-// A conta vem dos próprios registros — resolvemos o wrapper/link primeiro num
-// contexto que enxergue TODAS as contas (não há multi-tenant de leitura aqui:
-// o slug/par é global). Decisão: para a leitura de resolução usamos o prisma
-// cru (sem withConta) — são tabelas de tracking append-only, sem segredo de
-// negócio, e a chave já é única globalmente. A GRAVAÇÃO do evento roda dentro de
-// withConta(conta_resolvida) p/ respeitar a policy de INSERT.
+// Each adapter opens its own transaction per call (stateless). RLS requires
+// `app.account_id` to be set, but the redirector is PUBLIC: the clicker carries
+// no account. The account comes from the records themselves — we resolve the
+// wrapper/link first in a context that can see ALL accounts (there's no read
+// multi-tenancy here: the slug/pair is global). Decision: for the resolution read
+// we use raw prisma (no withAccount) — these are append-only tracking tables, no
+// business secret, and the key is already globally unique. WRITING the event runs
+// inside withAccount(resolved_account) to honor the INSERT policy.
 
 import { prisma, withAccount, type PrismaClient } from "@divulga/db";
 import type { ClickPort, WrapperPort } from "@divulga/domain/redirect";
@@ -16,9 +16,9 @@ import { Router, type InviteTransportReader } from "@divulga/domain";
 export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
   return {
     async resolve(slug) {
-      // Resolução PÚBLICA pelo slug (= id, PK). Prisma cru (sem withConta): o
-      // clicante não traz conta e o slug é global/inadivinhável — seguindo o
-      // mesmo padrão de resolverContaDoLink. A conta sai do próprio wrapper.
+      // PUBLIC resolution by slug (= id, PK). Raw Prisma (no withAccount): the
+      // clicker carries no account and the slug is global/unguessable — following
+      // the same pattern as resolverContaDoLink. The account comes from the wrapper.
       const w = await db.redirectWrapper.findUnique({
         where: { id: slug },
         select: { accountId: true, batchId: true, groupId: true, destination: true },
@@ -31,7 +31,7 @@ export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
 export function cliqueAdapter(db: PrismaClient = prisma): ClickPort {
   return {
     async saveProduct(ev) {
-      // APPEND-ONLY: create puro (nunca upsert) → 2 cliques = 2 linhas.
+      // APPEND-ONLY: pure create (never upsert) → 2 clicks = 2 rows.
       await withAccount(
         ev.accountId,
         (tx) =>
@@ -46,33 +46,34 @@ export function cliqueAdapter(db: PrismaClient = prisma): ClickPort {
           }),
         db,
       );
-      // ua/ip hash: o schema atual de clique_evento não carrega colunas de
-      // ua/ip (01-data-model mantém o evento mínimo: batch_id, grupo_id, ts,
-      // tipo). Os hashes chegam até aqui (port) p/ quando a coluna existir; por
-      // ora não são persistidos — sinalizado para não dar a impressão de perda.
+      // ua/ip hash: the current clique_evento schema carries no ua/ip columns
+      // (01-data-model keeps the event minimal: batch_id, grupo_id, ts, tipo).
+      // The hashes reach this far (the port) for when the column exists; for now
+      // they aren't persisted — flagged so it doesn't look like data is lost.
     },
   };
 }
 
-// NOTA: o antigo `conviteAdapter` (ConvitePort read-only: escolherConvite por
-// findMany ordenado, sem reserva) foi SUBSTITUÍDO pelo Roteador real abaixo —
-// reserva otimista + decremento + re-rota + registro do clique (DesfechoRoteamento).
-// O handler de domínio `registrarCliqueConvite`/`ConvitePort` segue em
-// @divulga/domain/redirect p/ quem quiser a borda pura; o redirector chama o
-// Roteador direto na rota /c (server.ts).
+// NOTE: the old `conviteAdapter` (read-only ConvitePort: chooseInvite via ordered
+// findMany, no reservation) was REPLACED by the real Router below — optimistic
+// reservation + decrement + re-route + click recording (RoutingOutcome). The
+// domain handler `registrarCliqueConvite`/`ConvitePort` still lives in
+// @divulga/domain/redirect for anyone wanting the pure edge; the redirector calls
+// the Router directly on the /c route (server.ts).
 
-// ─── ROTEADOR REAL (C14b) ────────────────────────────────────────────────────
+// ─── REAL ROUTER (C14b) ──────────────────────────────────────────────────────
 //
-// O redirector é PÚBLICO e stateless — NÃO tem registry de chips vivos, então
-// nunca pode abrir socket Baileys p/ ler invite code. Por isso o Roteador roda
-// aqui CACHE-ONLY: lê só `grupo_invite_cache` (populado pelo scheduler C14a no
-// worker); o leitor ao-vivo SEMPRE rejeita → quando o cache falta/expira, o grupo
-// vira inelegível e o roteador re-rota p/ o próximo (comportamento correto:
-// capacidade só conta com code fresco). A reserva otimista (decremento atômico) e
-// o registro do clique ficam no próprio Roteador. (DESIGN C14b)
+// The redirector is PUBLIC and stateless — it has NO registry of live chips, so
+// it can never open a Baileys socket to read an invite code. So the Router runs
+// here CACHE-ONLY: it reads only `grupo_invite_cache` (populated by the C14a
+// scheduler in the worker); the live reader ALWAYS rejects → when the cache is
+// missing/expired, the group becomes ineligible and the router re-routes to the
+// next (correct behavior: capacity only counts with a fresh code). The optimistic
+// reservation (atomic decrement) and the click recording stay in the Router
+// itself. (DESIGN C14b)
 
-/** Leitor que NÃO fala com o zap (redirector público). Força inelegível no miss. */
-const leitorCacheOnly: InviteTransportReader = {
+/** Reader that does NOT talk to WhatsApp (public redirector). Forces ineligible on a miss. */
+const cacheOnlyReader: InviteTransportReader = {
   async readInviteCode() {
     throw new Error("redirector é cache-only (sem chip admin no processo público)");
   },
@@ -82,24 +83,25 @@ const leitorCacheOnly: InviteTransportReader = {
 };
 
 /**
- * Roteador cache-only do redirector. `inviteTtlMs` alinhado ao scheduler C14a
- * (24h): o clique normalmente acerta o cache e nunca chama o leitor ao-vivo.
+ * Cache-only router for the redirector. `inviteTtlMs` aligned with the C14a
+ * scheduler (24h): the click normally hits the cache and never calls the live
+ * reader.
  */
 export function criarRoteador(db: PrismaClient = prisma): Router {
   return new Router({
     db,
-    transport: leitorCacheOnly,
+    transport: cacheOnlyReader,
     inviteTtlMs: 24 * 60 * 60 * 1000,
   });
 }
 
 /**
- * Resolve a conta + estado de um convite_link com PRISMA CRU (sem withConta): o
- * clicante não traz conta, e o slug é global. O `Roteador.rotear` abre o
- * `withConta(contaId)` por dentro p/ a reserva + INSERT do clique sob RLS.
- * // WIRE-PROD: confirmar que a policy de convite_link_grupo/grupo_invite_cache
- * permite o `SELECT ... FOR UPDATE` sob app.account_id=contaId (a reserva otimista
- * depende do row-lock funcionar sob RLS).
+ * Resolves the account + state of an invite_link with RAW PRISMA (no withAccount):
+ * the clicker carries no account, and the slug is global. `Router.route` opens the
+ * `withAccount(accountId)` internally for the reservation + click INSERT under RLS.
+ * // WIRE-PROD: confirm that the convite_link_grupo/grupo_invite_cache policy
+ * allows the `SELECT ... FOR UPDATE` under app.account_id=accountId (the optimistic
+ * reservation depends on the row-lock working under RLS).
  */
 export async function resolverContaDoLink(
   inviteLinkId: string,

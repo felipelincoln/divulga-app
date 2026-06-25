@@ -1,28 +1,29 @@
-// @divulga/api — ENTRY DEV all-in-one. NÃO importado em prod.
+// @divulga/api — DEV all-in-one ENTRY. NOT imported in prod.
 //
-// Sobe Fastify + os loops dos workers no MESMO processo → SseBus compartilhado
-// em memória (sem Redis): o worker publica em `bus.publicar(...)` e a conexão
-// SSE aberta no Fastify recebe, porque os dois vivem no mesmo heap.
+// Brings up Fastify + the worker loops in the SAME process → an in-memory shared
+// SseBus (no Redis): the worker publishes to `bus.publish(...)` and the SSE
+// connection open in Fastify receives it, because both live in the same heap.
 //
-// Em PROD estes são 2+ processos (apps/api/src/index.ts = só Fastify, N réplicas;
-// apps/workers/src/index.ts = só loops, 1 réplica singleton) e o SseBus vira um
-// adaptador sobre Redis pub/sub (// WIRE-PROD). A escolha new SseBus() vs
-// new SseBusRedis() seria por process.env.REDIS_URL aqui.
+// In PROD these are 2+ processes (apps/api/src/index.ts = Fastify only, N
+// replicas; apps/workers/src/index.ts = loops only, 1 singleton replica) and the
+// SseBus becomes an adapter over Redis pub/sub (// WIRE-PROD). The new SseBus()
+// vs new SseBusRedis() choice would key off process.env.REDIS_URL here.
 //
-// A ponte `criarPublicadorSse` é o ÚNICO ponto que conhece `bus`+`Topicos`; o
-// worker depende só do contrato `PublicadorSse` (@divulga/workers), nunca de
-// @divulga/api — a dependência fica num sentido só (api → workers em dev).
+// The `createSsePublisher` bridge is the ONLY point that knows `bus`+`Topics`;
+// the worker depends only on the `SsePublisher` contract (@divulga/workers),
+// never on @divulga/api — the dependency stays one-directional (api → workers in
+// dev).
 //
-// REDIRECTOR / e2e de CONVITE (C14b): este all-in-one sobe api + loops, mas NÃO
-// o redirector — ele é um app/réplica PRÓPRIA (apps/redirector, porta 8080),
-// stateless e de alto RPS, e fica assim também em dev p/ ser fiel a prod (opção
-// (B) do DESIGN). Para o fluxo de convite ponta-a-ponta, suba os DOIS em
-// paralelo: `pnpm dev` (raiz) roda @divulga/api + @divulga/redirector juntos.
-// O clique `/c/:slug` é servido pelo redirector (8080); o `grupo_invite_cache`
-// que ele lê é populado pelo scheduler C14a, que roda nos LOOPS deste processo
-// (iniciarOrquestracao). Sem o C14a ter rodado ≥1× (chip admin online + leitura),
-// todo clique cai em `sem_grupo` → página de espera (capacidade esgotada honesta,
-// não bug). // WIRE-PROD: em prod redirector e worker são processos separados.
+// REDIRECTOR / INVITE e2e (C14b): this all-in-one brings up api + loops, but NOT
+// the redirector — it's its OWN app/replica (apps/redirector, port 8080),
+// stateless and high-RPS, and stays so in dev too to be faithful to prod (option
+// (B) of the DESIGN). For the end-to-end invite flow, bring up BOTH in parallel:
+// `pnpm dev` (root) runs @divulga/api + @divulga/redirector together. The
+// `/c/:slug` click is served by the redirector (8080); the `grupo_invite_cache`
+// it reads is populated by the C14a scheduler, which runs in THIS process's LOOPS
+// (startOrchestration). Without C14a having run ≥1× (admin chip online + read),
+// every click falls into `sem_grupo` → waiting page (honest capacity-exhausted,
+// not a bug). // WIRE-PROD: in prod redirector and worker are separate processes.
 
 import { createServer } from "./server.js";
 import { SseBus, Topics } from "./sse.js";
@@ -30,22 +31,22 @@ import { startOrchestration, type SsePublisher } from "@divulga/workers";
 
 export const APP_NAME = "@divulga/api[dev]";
 
-/** Ponte fina PublicadorSse → SseBus + Topicos (a borda de runtime). */
+/** Thin SsePublisher → SseBus + Topics bridge (the runtime edge). */
 export function createSsePublisher(bus: SseBus): SsePublisher {
   return {
     session(chipId, event, data) {
-      // canal por-chip (/stream/chips/:id/session): QR/open/logged_out/estacionado.
+      // per-chip channel (/stream/chips/:id/session): QR/open/logged_out/parked.
       bus.publish(Topics.chipSession(chipId), event, data);
-      // canal global (/stream/chips): status de sessão de TODOS.
+      // global channel (/stream/chips): session status of ALL.
       bus.publish(Topics.chipsAll(), "sessao", { chipId, event, data });
     },
     balance(chipId, remaining, day) {
-      // débito de saldo ao vivo (/stream/chips).
+      // live balance debit (/stream/chips).
       bus.publish(Topics.chipsAll(), "saldo", { chipId, remaining, day });
     },
     blastTerminal(blastId, groupId, status) {
-      // status terminal por grupo do disparo rápido (/stream/disparos/:id). O
-      // cliente agrega N/M.
+      // per-group terminal status of the quick blast (/stream/disparos/:id). The
+      // client aggregates N/M.
       bus.publish(Topics.blast(blastId), "grupo", { groupId, status });
     },
   };
@@ -55,8 +56,8 @@ export async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? 3000);
   const host = process.env.HOST ?? "0.0.0.0";
 
-  const bus = new SseBus(); // a MESMA instância p/ api e workers (in-memory).
-  const ac = new AbortController(); // AbortController RAIZ do shutdown.
+  const bus = new SseBus(); // the SAME instance for api and workers (in-memory).
+  const ac = new AbortController(); // the ROOT shutdown AbortController.
 
   const app = await createServer({ bus, logger: true });
   await app.listen({ port, host });
@@ -71,8 +72,8 @@ export async function main(): Promise<void> {
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    ac.abort(); // cancela todos os while(!sinal.aborted) + sleeps.
-    await orq.stop(); // para na ordem inversa do boot.
+    ac.abort(); // cancels all while(!signal.aborted) + sleeps.
+    await orq.stop(); // stops in the reverse order of boot.
     await app.close();
     process.exit(0);
   };

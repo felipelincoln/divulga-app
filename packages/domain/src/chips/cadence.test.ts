@@ -1,4 +1,4 @@
-// Cadência — piso + jitter, sem busy-wait (sem DB). DESIGN §6.
+// Cadence — floor + jitter, no busy-wait (no DB). DESIGN §6.
 
 import { describe, expect, it } from "vitest";
 
@@ -15,8 +15,8 @@ describe("pisoMs", () => {
 
   it("janela menor → piso maior (mesmo limite)", () => {
     const day = floorMs({ activeWindowHours: 24, effectiveDayLimit: 100 });
-    const meio = floorMs({ activeWindowHours: 12, effectiveDayLimit: 100 });
-    expect(meio).toBeLessThan(day);
+    const half = floorMs({ activeWindowHours: 12, effectiveDayLimit: 100 });
+    expect(half).toBeLessThan(day);
   });
 
   it("limite 0 → piso = janela inteira (não envia)", () => {
@@ -32,13 +32,13 @@ describe("Cadencia", () => {
   });
 
   it("registrarEnvio agenda próximo = now + INTERVALO (jitter), sem o piso janela/limite", () => {
-    const c = new Cadence(() => 0); // rng=0 → intervalo = jitterMin
+    const c = new Cadence(() => 0); // rng=0 → interval = jitterMin
     c.configure(CHIP, { activeWindowHours: 24, effectiveDayLimit: 200, jitterMinMs: 5000, jitterMaxMs: 15000 });
     const t0 = new Date("2026-06-23T12:00:00.000Z");
     c.registerSend(CHIP, t0);
-    // espera = intervalo (jitterMin), NÃO mais 24h/200. O volume do dia é do saldo.
+    // wait = interval (jitterMin), NOT 24h/200 anymore. The day's volume is the balance's.
     expect(c.waitMs(CHIP, t0)).toBe(5000);
-    // após o intervalo, liberado.
+    // after the interval, released.
     const t1 = new Date(t0.getTime() + 6000);
     expect(c.waitMs(CHIP, t1)).toBeLessThanOrEqual(0);
   });

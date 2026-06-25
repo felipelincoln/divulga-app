@@ -1,9 +1,9 @@
-// REDIRECTOR — montagem do Fastify (separada de index.ts p/ ser importável em
-// testes de integração sem subir a porta).
+// REDIRECTOR — Fastify assembly (split from index.ts so it's importable in
+// integration tests without binding the port).
 //
-// As rotas são finas: parseiam o caminho, hasheiam ua/ip (pseudônimo, LGPD —
-// nunca guardar o IP cru), chamam o handler puro do domínio e traduzem o
-// Resultado em resposta HTTP (302/404). Toda a decisão mora no domínio.
+// The routes are thin: they parse the path, hash ua/ip (pseudonym, LGPD — never
+// store the raw IP), call the pure domain handler and translate the Result into an
+// HTTP response (302/404). All the decision lives in the domain.
 
 import { createHash } from "node:crypto";
 
@@ -21,13 +21,13 @@ import {
   wrapperAdapter,
 } from "./adapters.js";
 
-function exigirEnv(name: string): string {
+function requireEnv(name: string): string {
   const v = process.env[name];
   if (!v) throw new Error(`env ${name} obrigatória para o redirector`);
   return v;
 }
 
-/** Hash pseudônimo estável (com sal de servidor) — nunca o valor cru. */
+/** Stable pseudonymous hash (with a server-side salt) — never the raw value. */
 function hashPseudonym(sal: string, value: string | undefined): string | null {
   if (!value) return null;
   return createHash("sha256").update(`${sal} ${value}`, "utf8").digest("hex").slice(0, 32);
@@ -38,14 +38,14 @@ export interface ServerOpts {
   salHash?: string;
   waitPage?: string;
   produtoDeps?: Partial<ProductClickDeps>;
-  /** Roteador-de-convite (cache-only). Override p/ testes; default = real. */
+  /** Invite router (cache-only). Override for tests; default = real. */
   router?: Router;
 }
 
 export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: true, disableRequestLogging: false });
 
-  const segredoToken = opts.segredoToken ?? exigirEnv("REDIRECT_TOKEN_SECRET");
+  const segredoToken = opts.segredoToken ?? requireEnv("REDIRECT_TOKEN_SECRET");
   const salHash = opts.salHash ?? process.env.REDIRECT_HASH_SALT ?? segredoToken;
   const waitPage =
     opts.waitPage ??
@@ -60,11 +60,11 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
 
   const router = opts.router ?? criarRoteador();
 
-  // Liveness — alto RPS, sem I/O.
+  // Liveness — high RPS, no I/O.
   app.get("/health", async () => ({ ok: true }));
 
-  // ─── /r/:slug — clique de PRODUTO ───
-  // O slug curto (= id do wrapper) é a chave inadivinhável; sem wrapper → 404.
+  // ─── /r/:slug — PRODUCT click ───
+  // The short slug (= wrapper id) is the unguessable key; no wrapper → 404.
   app.get<{ Params: { slug: string } }>(
     "/r/:slug",
     async (req, reply) => {
@@ -78,18 +78,19 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
       if (r.type === "not_found") {
         return reply.code(404).send({ error: "not_found" });
       }
-      // 302 = found/redirect temporário (link de tracking não deve ser cacheado).
+      // 302 = found/temporary redirect (a tracking link must not be cached).
       return reply.header("cache-control", "no-store").redirect(r.location, 302);
     },
   );
 
-  // ─── /c/:convite_link/:origem? — clique de CAPTAÇÃO ───
+  // ─── /c/:convite_link/:origem? — CAPTURE click ───
   //
-  // Roteia pelo ROTEADOR REAL (reserva otimista + re-rota + registro do clique),
-  // cache-only (sem chip admin no processo público — o cache é populado pelo
-  // scheduler C14a no worker). A conta é resolvida com prisma cru ANTES (o
-  // clicante não traz conta); o Roteador abre o withConta(contaId) por dentro.
-  const conviteHandler = async (
+  // Routes through the REAL Router (optimistic reservation + re-route + click
+  // recording), cache-only (no admin chip in the public process — the cache is
+  // populated by the C14a scheduler in the worker). The account is resolved with
+  // raw prisma BEFORE (the clicker carries no account); the Router opens
+  // withConta(accountId) internally.
+  const inviteHandler = async (
     req: { params: { convite_link: string; source?: string } },
     reply: import("fastify").FastifyReply,
   ) => {
@@ -114,12 +115,12 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
 
   app.get<{ Params: { convite_link: string; source: string } }>(
     "/c/:convite_link/:origem",
-    conviteHandler,
+    inviteHandler,
   );
-  // origem é opcional no contrato (rótulo capturado da URL pode faltar).
+  // origem is optional in the contract (the label captured from the URL may be absent).
   app.get<{ Params: { convite_link: string } }>(
     "/c/:convite_link",
-    (req, reply) => conviteHandler({ params: req.params }, reply),
+    (req, reply) => inviteHandler({ params: req.params }, reply),
   );
 
   return app;

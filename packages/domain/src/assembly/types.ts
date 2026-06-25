@@ -1,64 +1,64 @@
-// MONTAGEM — tipos de entrada/saída (TS puro, ZERO I/O). montagem-do-post.md.
+// ASSEMBLY — input/output types (pure TS, ZERO I/O). montagem-do-post.md.
 //
-// A montagem é uma função pura: recebe os ingredientes JÁ resolvidos pela
-// camada de cima (produto canônico, link pronto, cupom?, template, variáveis)
-// e devolve o `Post` de @divulga/contracts. Não toca banco, não valida link,
-// não decide afiliação, não re-comprime imagem — só calcula valores e preenche
-// o template.
+// Assembly is a pure function: it takes the ingredients ALREADY resolved by the
+// layer above (canonical product, ready link, coupon?, template, variables) and
+// returns the `Post` from @divulga/contracts. It doesn't touch the database,
+// validate the link, decide affiliation, or re-compress the image — it only
+// computes values and fills the template.
 //
-// Preços são `number` (reais, ex. 99.9) — a aritmética de cupom mora aqui e é
-// arredondada a 2 casas (centavos). A camada de persistência traduz de/para
-// Prisma `Decimal` na borda; a montagem permanece pura e determinística.
+// Prices are `number` (reais, e.g. 99.9) — the coupon arithmetic lives here and
+// is rounded to 2 decimals (cents). The persistence layer translates to/from
+// Prisma `Decimal` at the edge; assembly stays pure and deterministic.
 
 import type { Post } from "@divulga/contracts";
 
 // ───────────────────────────────────────────────────────────────────────────
-// PRODUTO CANÔNICO (snapshot já resolvido pela Integração Shopee).
-// `imagemSegura` é a fonte normalizada/comprimida entregue por ela; a montagem
-// só COMPÕE o quadro do card sobre ela (não re-comprime/re-valida).
-// `degradado` = item fora do programa → card genérico (decidido na resolução).
+// CANONICAL PRODUCT (snapshot already resolved by the Shopee Integration).
+// `safeImage` is the normalized/compressed source it delivers; assembly only
+// COMPOSES the card frame over it (no re-compress/re-validate).
+// `degraded` = item outside the program → generic card (decided at resolution).
 // ───────────────────────────────────────────────────────────────────────────
 export interface CanonicalProduct {
-  /** par canônico (shop × item) — identidade do produto. */
+  /** canonical pair (shop × item) — the product's identity. */
   readonly shopId: bigint | number;
   readonly itemId: bigint | number;
   readonly name: string | null;
-  /** preço base em reais; null = sem preço (não calcula desconto). */
+  /** base price in reais; null = no price (no discount computed). */
   readonly price: number | null;
-  /** ref/URL opaca da imagem segura já normalizada; null = sem card. */
+  /** opaque ref/URL of the already-normalized safe image; null = no card. */
   readonly safeImage: string | null;
-  /** item fora do programa → card cai pro genérico (resolução decide). */
+  /** item outside the program → card falls back to generic (resolution decides). */
   readonly degraded: boolean;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// CUPOM (biblioteca manual; entra só se aplicável). Campos = data-model §6.
-// `validade` é o par início/fim (null = sem limite daquele lado).
+// COUPON (manual library; applied only if applicable). Fields = data-model §6.
+// validity is the start/end pair (null = no bound on that side).
 // ───────────────────────────────────────────────────────────────────────────
 export type CouponType = "fixed_reais" | "percentage";
 
 export interface Coupon {
   readonly type: CouponType;
-  /** R$ no fixo; pontos percentuais (0–100) no percentual. */
+  /** R$ for fixed; percentage points (0–100) for percentage. */
   readonly value: number;
-  /** teto de desconto em R$ — OBRIGATÓRIO no percentual. */
+  /** discount cap in R$ — REQUIRED for percentage. */
   readonly discountCap: number | null;
   readonly code: string;
-  /** restrição de loja: só aplica se casar com o shopId do produto. */
+  /** shop restriction: applies only if it matches the product's shopId. */
   readonly shopIdRestriction: bigint | number | null;
-  /** mínimo de compra em R$ — preço deve alcançar. */
+  /** minimum purchase in R$ — price must reach it. */
   readonly minPurchase: number | null;
   readonly validFrom: Date | null;
   readonly validUntil: Date | null;
-  /** status manual (ativo/inativo) — inativo não entra. */
+  /** manual status (active/inactive) — inactive doesn't apply. */
   readonly active: boolean;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// VARIÁVEIS — biblioteca por-tenant de textos alternados. Cada slug tem N
-// valores; UM é sorteado por post de forma DETERMINÍSTICA por id_pedido.
-// Lista vazia → resolve vazio (o sorteio nunca falha).
-// O `slug` é sem o `$` (ex. "saudacao"); o template usa `$saudacao`.
+// VARIABLES — per-tenant library of alternating texts. Each slug has N values;
+// ONE is drawn per post DETERMINISTICALLY by id_pedido. Empty list → resolves to
+// empty (the draw never fails).
+// The `slug` omits the `$` (e.g. "saudacao"); the template uses `$saudacao`.
 // ───────────────────────────────────────────────────────────────────────────
 export interface VariableLib {
   readonly slug: string;
@@ -66,19 +66,19 @@ export interface VariableLib {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// CONTROLES DE PRÉVIA do card (config da campanha). campanha.md / data-model §3.
-// Defaults: título on · descrição on · imagem original · fundo #ffffff.
+// Card PREVIEW CONTROLS (campaign config). campanha.md / data-model §3.
+// Defaults: title on · description on · original image · #ffffff background.
 // ───────────────────────────────────────────────────────────────────────────
 export type PreviewImage = "original" | "landscape";
 
 export interface PreviewConfig {
-  /** card mostra o nome do produto. */
+  /** card shows the product name. */
   readonly title: boolean;
-  /** card mostra o preço. */
+  /** card shows the price. */
   readonly description: boolean;
-  /** original (proporção nativa) ou paisagem (quadro 1200×630 → card grande). */
+  /** original (native ratio) or landscape (1200×630 frame → large card). */
   readonly image: PreviewImage;
-  /** cor de fundo do quadro paisagem, hex #rrggbb (só usada em paisagem). */
+  /** landscape frame background color, hex #rrggbb (only used in landscape). */
   readonly backgroundColor: string;
 }
 
@@ -90,11 +90,11 @@ export const PREVIEW_DEFAULT: PreviewConfig = {
 };
 
 // ───────────────────────────────────────────────────────────────────────────
-// ENTRADA da montagem — o que a campanha junta e passa.
-//   - `idPedido`  : semente determinística do sorteio de variável (render 1×).
-//   - `template`  : corpo + version (já validado na edição; aqui revalidamos).
-//   - `link`      : JÁ pronto/validado pela camada de cima (genérico/afiliado).
-//   - `modo`      : card (preview de link) vs mídia (arquivo de imagem).
+// Assembly INPUT — what the campaign gathers and passes in.
+//   - `jobId`     : deterministic seed for the variable draw (render 1×).
+//   - `template`  : body + version (already validated on edit; revalidated here).
+//   - `link`      : ALREADY ready/validated by the layer above (generic/affiliate).
+//   - `mode`      : card (link preview) vs media (image file).
 // ───────────────────────────────────────────────────────────────────────────
 export interface TemplateRef {
   readonly body: string;
@@ -106,7 +106,7 @@ export type PostMode = "card" | "media";
 export interface AssemblyInput {
   readonly jobId: string;
   readonly product: CanonicalProduct;
-  /** link de produto JÁ resolvido (genérico ou afiliado) — só é inserido. */
+  /** product link ALREADY resolved (generic or affiliate) — only inserted. */
   readonly link: string;
   readonly template: TemplateRef;
   readonly variables: readonly VariableLib[];
@@ -116,15 +116,15 @@ export interface AssemblyInput {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// SAÍDA — o Post de contracts + o template_version que viaja no pedido.
+// OUTPUT — the contracts Post + the template_version that travels on the job.
 // ───────────────────────────────────────────────────────────────────────────
 export interface AssemblyResult {
   readonly post: Post;
   readonly templateVersion: number;
 }
 
-// Ramo degradado: produto inválido → a montagem RECUSA montar (bloqueia, não
-// renderiza link vazio). Lançada por `montarPost`.
+// Degraded branch: invalid product → assembly REFUSES to build (blocks, doesn't
+// render an empty link). Thrown by `buildPost`.
 export class InvalidProductError extends Error {
   constructor(reason: string) {
     super(`montagem recusada: ${reason}`);
@@ -132,7 +132,7 @@ export class InvalidProductError extends Error {
   }
 }
 
-// Template mal-formado (bloco não-balanceado). Lançada pelo parser.
+// Malformed template (unbalanced block). Thrown by the parser.
 export class MalformedTemplateError extends Error {
   constructor(reason: string) {
     super(`template mal-formado: ${reason}`);

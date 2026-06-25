@@ -23,20 +23,20 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      // O front chama o caminho relativo `/trpc`; aqui redirecionamos p/ a API
-      // (apps/api em :3000), evitando CORS no dev.
+      // The front calls the relative path `/trpc`; here we redirect it to the API
+      // (apps/api on :3000), avoiding CORS in dev.
       '/trpc': {
         target: 'http://localhost:3000',
         changeOrigin: true,
       },
-      // SSE: streams ao vivo (QR de sessão, saldo, status de disparo). O
-      // EventSource do client abre `/stream/...` relativo; o proxy encaminha p/
-      // a API. http-proxy faz streaming por padrão; desligamos qualquer timeout
-      // para não derrubar a conexão de longa duração.
+      // SSE: live streams (session QR, balance, blast status). The client's
+      // EventSource opens a relative `/stream/...`; the proxy forwards it to the
+      // API. http-proxy streams by default; we disable any timeout so the
+      // long-lived connection isn't dropped.
       '/stream': {
         target: 'http://localhost:3000',
         changeOrigin: true,
-        // sem timeout: o canal SSE fica aberto (heartbeat a cada 25s).
+        // no timeout: the SSE channel stays open (heartbeat every 25s).
         timeout: 0,
         proxyTimeout: 0,
       },

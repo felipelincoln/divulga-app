@@ -1,5 +1,5 @@
-// C4 — cálculo do intervalo_seg por rate_key (predicado PURO que espelha a
-// cláusula SQL do tickGating).
+// C4 — interval_sec computation per rate_key (PURE predicate mirroring the SQL
+// clause of tickGating).
 
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +14,7 @@ describe("intervaloLiberado — enforce do intervalo_seg por rate_key", () => {
   });
 
   it("dentro do intervalo desde a última liberação → NÃO libera", () => {
-    // última às 1000s, intervalo 60s, agora 1030s → ainda dentro.
+    // last at 1000s, interval 60s, now 1030s → still inside.
     expect(intervalReleased(T(1_000_000), 60, T(1_030_000))).toBe(false);
   });
 

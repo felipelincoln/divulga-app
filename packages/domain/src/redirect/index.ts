@@ -1,7 +1,7 @@
-// @divulga/domain — REDIRECT (lógica de clique do redirector).
+// @divulga/domain — REDIRECT (the redirector's click logic).
 //
-// Barrel PRÓPRIO deste subdiretório (o index.ts raiz do domain é fiado depois,
-// fora deste track). A borda apps/redirector importa daqui via subpath.
+// OWN barrel for this subdirectory (the domain's root index.ts is wired up later,
+// outside this track). The apps/redirector edge imports from here via subpath.
 
 export {
   registerProductClick,

@@ -1,26 +1,26 @@
-// MONTAGEM §1 — parser de template → AST. montagem-do-post.md §Template.
+// ASSEMBLY §1 — template parser → AST. montagem-do-post.md §Template.
 //
-// Gramática (mínima, suficiente p/ o doc):
-//   corpo   := node*
-//   node    := texto | tag | bloco
-//   tag     := "$" slug                         (ex. $nome_produto, $preco)
-//   bloco   := "{{" slug "}}" node* "{{/" slug "}}"   (positivo)
-//            | "{{^" slug "}}" node* "{{/" slug "}}"  (negativo)
-//   texto   := qualquer caractere literal
+// Grammar (minimal, enough for the doc):
+//   body    := node*
+//   node    := text | tag | block
+//   tag     := "$" slug                         (e.g. $nome_produto, $preco)
+//   block   := "{{" slug "}}" node* "{{/" slug "}}"   (positive)
+//            | "{{^" slug "}}" node* "{{/" slug "}}"  (negative)
+//   text    := any literal character
 //
-// Render HERMÉTICA: o parse acontece UMA vez sobre o TEMPLATE; os valores
-// resolvidos (nome do produto, $variável, cupom) entram como TEXTO LITERAL na
-// fase de render — nunca são re-parseados. Um `$` ou `{{` dentro de um nome de
-// produto sai como texto, porque ele nem passa pelo parser.
+// HERMETIC render: parsing happens ONCE over the TEMPLATE; the resolved values
+// (product name, $variable, coupon) enter as LITERAL TEXT in the render phase —
+// they're never re-parsed. A `$` or `{{` inside a product name comes out as text,
+// because it never goes through the parser.
 //
-// Validação: blocos têm de fechar (par {{tag}}…{{/tag}}); {{/tag}} órfão ou
-// {{tag}} sem fecho → TemplateMalFormadoError. O fecho casa pelo slug
-// ({{/preco}} fecha {{preco}} ou {{^preco}}); aninhamento é permitido e o
-// casamento é por pilha (LIFO).
+// Validation: blocks must close (the {{tag}}…{{/tag}} pair); an orphan {{/tag}}
+// or an unclosed {{tag}} → MalformedTemplateError. The close matches by slug
+// ({{/preco}} closes {{preco}} or {{^preco}}); nesting is allowed and matching is
+// stack-based (LIFO).
 
 import { MalformedTemplateError } from "./types.js";
 
-// `slug` válido: [a-z0-9_]+ (tags do sistema e $variáveis do usuário).
+// valid `slug`: [a-z0-9_]+ (system tags and the user's $variables).
 const SLUG = "[a-zA-Z0-9_]+";
 
 export type Node =
@@ -33,17 +33,17 @@ export type Node =
       readonly children: readonly Node[];
     };
 
-// Token interno do scanner (achata o corpo antes de montar a árvore).
+// Internal scanner token (flattens the body before building the tree).
 type Token =
   | { kind: "texto"; value: string }
   | { kind: "tag"; slug: string }
   | { kind: "open"; slug: string; negated: boolean }
   | { kind: "close"; slug: string };
 
-// Reconhece, na posição `i`, um marcador de bloco ou uma tag. Devolve o token e
-// o nº de chars consumidos, ou null se ali começa texto literal.
-const RE_ABRE = new RegExp(`^\\{\\{(\\^?)(${SLUG})\\}\\}`);
-const RE_FECHA = new RegExp(`^\\{\\{/(${SLUG})\\}\\}`);
+// Recognizes, at position `i`, a block marker or a tag. Returns the token and the
+// number of chars consumed, or null if literal text starts there.
+const RE_OPEN = new RegExp(`^\\{\\{(\\^?)(${SLUG})\\}\\}`);
+const RE_CLOSE = new RegExp(`^\\{\\{/(${SLUG})\\}\\}`);
 const RE_TAG = new RegExp(`^\\$(${SLUG})`);
 
 function lex(body: string): Token[] {
@@ -61,20 +61,20 @@ function lex(body: string): Token[] {
   while (i < body.length) {
     const rest = body.slice(i);
 
-    // Ordem importa: {{/ antes de {{ (senão `/slug` viraria slug inválido).
-    const mFecha = RE_FECHA.exec(rest);
-    if (mFecha) {
+    // Order matters: {{/ before {{ (otherwise `/slug` would become an invalid slug).
+    const mClose = RE_CLOSE.exec(rest);
+    if (mClose) {
       flush();
-      tokens.push({ kind: "close", slug: mFecha[1]! });
-      i += mFecha[0].length;
+      tokens.push({ kind: "close", slug: mClose[1]! });
+      i += mClose[0].length;
       continue;
     }
 
-    const mAbre = RE_ABRE.exec(rest);
-    if (mAbre) {
+    const mOpen = RE_OPEN.exec(rest);
+    if (mOpen) {
       flush();
-      tokens.push({ kind: "open", slug: mAbre[2]!, negated: mAbre[1] === "^" });
-      i += mAbre[0].length;
+      tokens.push({ kind: "open", slug: mOpen[2]!, negated: mOpen[1] === "^" });
+      i += mOpen[0].length;
       continue;
     }
 
@@ -86,7 +86,7 @@ function lex(body: string): Token[] {
       continue;
     }
 
-    // Caractere literal — acumula no buffer de texto.
+    // Literal character — accumulate in the text buffer.
     buffer += body[i];
     i += 1;
   }
@@ -95,7 +95,7 @@ function lex(body: string): Token[] {
   return tokens;
 }
 
-// Constrói a árvore a partir dos tokens, validando o balanceamento por pilha.
+// Builds the tree from the tokens, validating balance via a stack.
 function buildTree(tokens: readonly Token[]): Node[] {
   interface Frame {
     slug: string;
@@ -148,14 +148,14 @@ function buildTree(tokens: readonly Token[]): Node[] {
   return root;
 }
 
-/** Parseia o corpo do template em AST; rejeita blocos não-balanceados. */
+/** Parses the template body into an AST; rejects unbalanced blocks. */
 export function parseTemplate(body: string): Node[] {
   return buildTree(lex(body));
 }
 
 /**
- * Valida o corpo sem produzir a árvore (p/ o editor: salvar só se válido).
- * Devolve `{ valido: true }` ou `{ valido: false, motivo }`.
+ * Validates the body without producing the tree (for the editor: save only if
+ * valid). Returns `{ valid: true }` or `{ valid: false, reason }`.
  */
 export function validateTemplate(
   body: string,

@@ -1,24 +1,24 @@
-// Parsing/reconstrução de URL Shopee BR — par canônico (shopId, itemId).
+// Shopee BR URL parsing/reconstruction — canonical pair (shopId, itemId).
 //
-// O link postado é SEMPRE reconstruído do par canônico (link limpo), NUNCA o
-// `originUrl` colado — assim nenhum subId/afiliado de terceiro embutido no link
-// de entrada vaza pro post. (integracao-shopee §Conversão.)
+// The posted link is ALWAYS reconstructed from the canonical pair (clean link),
+// NEVER the pasted `originUrl` — so no third-party subId/affiliate embedded in
+// the input link leaks into the post. (integracao-shopee §Conversão.)
 //
-// Formatos BR confirmados (integracao-shopee §Confirmado):
-//   - path:  /product/{shop}/{item}  ou  /user/{shop}/{item}
+// Confirmed BR formats (integracao-shopee §Confirmado):
+//   - path:  /product/{shop}/{item}  or  /user/{shop}/{item}
 //   - slug:  ...-i.{shop}.{item}
-//   - afiliado: /{username}/{shop}/{item}
-//   - s.shopee.com.br/<code>  → ENCURTADO: exige seguir o redirect (anti-SSRF)
-//     pra aterrissar no formato acima e extrair (shop, item).
+//   - affiliate: /{username}/{shop}/{item}
+//   - s.shopee.com.br/<code>  → SHORTENED: requires following the redirect
+//     (anti-SSRF) to land on the format above and extract (shop, item).
 
 import type { CanonicalPair } from "./types.js";
 
-/** Host base pra reconstruir o link limpo do produto. */
+/** Base host to reconstruct the product's clean link. */
 export const SHOPEE_HOST_BR = "shopee.com.br";
 
 /**
- * Sufixos de host permitidos no fetch remoto (allowlist). Só estes (e só
- * http(s)) passam pelo anti-SSRF. (integracao-shopee §Anti-SSRF "Allowlist de
+ * Host suffixes allowed in the remote fetch (allowlist). Only these (and only
+ * http(s)) pass the anti-SSRF. (integracao-shopee §Anti-SSRF "Allowlist de
  * host por sufixo (Shopee / CDN)".)
  */
 export const HOST_ALLOWLIST: readonly string[] = [
@@ -30,18 +30,18 @@ export const HOST_ALLOWLIST: readonly string[] = [
   "deo.shopeemobile.com",
 ];
 
-/** Hosts de link encurtado que exigem seguir o redirect pra resolver. */
+/** Shortened-link hosts that require following the redirect to resolve. */
 export const SHORTLINK_HOSTS: readonly string[] = ["s.shopee.com.br"];
 
-/** Reconstrói o link LIMPO/genérico do produto a partir do par canônico. */
+/** Reconstructs the CLEAN/generic product link from the canonical pair. */
 export function rebuildProductLink(pair: CanonicalPair): string {
   return `https://${SHOPEE_HOST_BR}/product/${pair.shopId.toString()}/${pair.itemId.toString()}`;
 }
 
 /**
- * Tenta extrair o par canônico (shopId, itemId) de uma URL Shopee BR já no
- * formato longo. Retorna `null` se não casar nenhum formato conhecido (ex.:
- * link encurtado `s.shopee.com.br/<code>`, que precisa seguir redirect antes).
+ * Attempts to extract the canonical pair (shopId, itemId) from a Shopee BR URL
+ * already in the long format. Returns `null` if it matches no known format (e.g.
+ * a shortened link `s.shopee.com.br/<code>`, which needs a redirect first).
  */
 export function extractCanonicalPair(url: string): CanonicalPair | null {
   let u: URL;
@@ -81,7 +81,7 @@ function pairFromStrings(shop: string, item: string): CanonicalPair | null {
   }
 }
 
-/** `true` se o link é de um host encurtado (precisa seguir redirect). */
+/** `true` if the link is from a shortened host (needs to follow the redirect). */
 export function isShortlink(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();

@@ -1,23 +1,23 @@
-// @divulga/api — router CONFIG (conta / workspace).
+// @divulga/api — CONFIG router (account / workspace).
 //
-// 03-api-contratos §10. Segue o PADRÃO dos exemplares (campanhas/chips):
-//  - conta_id NUNCA vem do input — sai de ctx.contaId (single-workspace).
-//  - toda query de domínio roda sob withConta (RLS por conta).
-//  - CRUD simples = Prisma direto sob withConta; nada de reconstruir deps.
+// 03-api-contratos §10. Follows the PATTERN of the exemplars (campaigns/chips):
+//  - account_id NEVER comes from the input — it comes from ctx.accountId (single-workspace).
+//  - every domain query runs under withAccount (per-account RLS).
+//  - simple CRUD = Prisma directly under withAccount; no rebuilding deps.
 //
-// Áreas:
-//   get        → { fuso_horario, cooldown_duracao_seg, janela_ativa_padrao?,
-//                  redirector_dominio? }  (lê a Conta da CONTA_PADRAO).
-//   update     → PATCH (fuso define reset diário dos limites; cooldown em seg).
-//   shopee.get        → { estado, ultima_verificacao }  (NUNCA devolve o secret).
-//   shopee.put        → { app_id, app_secret } — envelope encryption no back
-//                       (@divulga/crypto); o app_secret é WRITE-ONLY.
-//   shopee.healthCheck→ revalida (dispara sinal de chaves).
-//   shopee.remove     → DELETE (descarta o handle cifrado + zera estado).
+// Areas:
+//   get        → { timezone, cooldown_duration_sec, default_active_window?,
+//                  redirector_domain? }  (reads the Account of the DEFAULT_ACCOUNT).
+//   update     → PATCH (timezone defines the daily reset of the limits; cooldown in sec).
+//   shopee.get        → { state, last_verification }  (NEVER returns the secret).
+//   shopee.put        → { app_id, app_secret } — envelope encryption on the back
+//                       (@divulga/crypto); app_secret is WRITE-ONLY.
+//   shopee.healthCheck→ revalidates (fires the keys signal).
+//   shopee.remove     → DELETE (discards the encrypted handle + zeroes state).
 //
-// SEGREDO: o app_secret é write-only. ChaveShopeeConta só guarda
-// `appSecretRef` (o EncryptedBlob serializado, handle do envelope KMS); o GET
-// nunca devolve o secret nem o ref.
+// SECRET: app_secret is write-only. AccountShopeeKey only stores `appSecretRef`
+// (the serialized EncryptedBlob, the KMS envelope handle); GET never returns the
+// secret nor the ref.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -53,15 +53,15 @@ const putShopeeKeysInput = z.object({
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Resolve o KeyProvider do envelope (KMS via env). Lazy: só é exigido quando há
- * de fato um segredo a cifrar (PUT das chaves) — assim o GET/PATCH da config não
- * dependem das chaves KMS estarem configuradas.
+ * Resolves the envelope KeyProvider (KMS via env). Lazy: only required when there
+ * is actually a secret to encrypt (the keys PUT) — so the config GET/PATCH don't
+ * depend on the KMS keys being configured.
  */
 function keyProvider(): KeyProvider {
   return keyProviderFromEnv();
 }
 
-/** Achata a janela ativa (jsonb {hora_ini,hora_fim}) → { inicio, fim } HH:MM. */
+/** Flattens the active window (jsonb {hour_start,hour_end}) → { start, end } HH:MM. */
 function windowToContract(
   raw: unknown,
 ): { start: string; end: string } | undefined {
@@ -74,7 +74,7 @@ function windowToContract(
   return { start: hh(hourStart), end: hh(hourEnd) };
 }
 
-/** "HH:MM" → hora inteira (jsonb da Conta guarda hora_ini/hora_fim em horas). */
+/** "HH:MM" → whole hour (the Account jsonb stores hour_start/hour_end in hours). */
 function hourOf(hhmm: string): number {
   return Number(hhmm.slice(0, 2));
 }
@@ -84,7 +84,7 @@ function hourOf(hhmm: string): number {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const configRouter = router({
-  // ── GET CONFIG DA CONTA ──────────────────────────────────────────────────────
+  // ── GET ACCOUNT CONFIG ───────────────────────────────────────────────────────
   get: publicProcedure.query(async ({ ctx }) => {
     const account = await withAccount(
       ctx.accountId,
@@ -96,13 +96,14 @@ export const configRouter = router({
       timezone: account.timezone,
       cooldownDurationSec: Math.round(account.cooldownDurationMs / 1000),
       defaultActiveWindow: windowToContract(account.chipsActiveWindow),
-      // redirector_dominio não é modelado na Conta hoje (vem da camada redirect);
-      // mantemos o campo no contrato como null até a frente SHOPEE/redirect modelar.
+      // redirector_domain is not modeled on the Account today (it comes from the
+      // redirect layer); we keep the field in the contract as null until the
+      // SHOPEE/redirect track models it.
       redirectorDomain: null as string | null,
     };
   }),
 
-  // ── PATCH CONFIG (fuso reseta limites diários; cooldown em seg) ──────────────
+  // ── PATCH CONFIG (timezone resets daily limits; cooldown in sec) ─────────────
   update: publicProcedure.input(editConfigInput).mutation(async ({ ctx, input }) => {
     const account = await withAccount(
       ctx.accountId,
@@ -132,9 +133,9 @@ export const configRouter = router({
     };
   }),
 
-  // ── CHAVES SHOPEE (ciclo de vida — integracao-shopee) ───────────────────────
+  // ── SHOPEE KEYS (lifecycle — integracao-shopee) ─────────────────────────────
   shopee: router({
-    // GET — status só; NUNCA devolve app_secret nem o handle cifrado.
+    // GET — status only; NEVER returns app_secret nor the encrypted handle.
     get: publicProcedure.query(async ({ ctx }) => {
       const key = await withAccount(
         ctx.accountId,
@@ -154,21 +155,22 @@ export const configRouter = router({
       }
       return {
         state: key.state,
-        // app_id NÃO é segredo (identificador público do app); o secret nunca sai.
+        // app_id is NOT a secret (the app's public identifier); the secret never leaves.
         appId: key.appId,
         lastVerification: key.healthCheckAt,
       };
     }),
 
-    // PUT — write-only do par (app_id, app_secret). Cifra o secret via envelope
-    // encryption (@divulga/crypto) e guarda o blob serializado em appSecretRef.
-    // Upsert por conta: substitui o par anterior (uma chave Shopee ativa/conta).
+    // PUT — write-only of the (app_id, app_secret) pair. Encrypts the secret via
+    // envelope encryption (@divulga/crypto) and stores the serialized blob in
+    // appSecretRef. Upsert per account: replaces the previous pair (one active
+    // Shopee key per account).
     put: publicProcedure.input(putShopeeKeysInput).mutation(async ({ ctx, input }) => {
       let blob: ReturnType<typeof encrypt>;
       try {
         blob = encrypt(input.appSecret, keyProvider());
       } catch (err) {
-        // KMS não configurado → erro de servidor explícito (não vaza o secret).
+        // KMS not configured → explicit server error (does not leak the secret).
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message:
@@ -185,8 +187,8 @@ export const configRouter = router({
             where: { accountId: ctx.accountId },
             orderBy: { createdAt: "desc" },
           });
-          // Estado volta a `sem_acesso` ao gravar — vira `ativa` só após o
-          // health-check confirmar (PUT só persiste; a revalidação é o passo 2).
+          // State reverts to `no_access` on write — becomes `active` only after
+          // the health-check confirms (PUT only persists; revalidation is step 2).
           if (existing) {
             return tx.accountShopeeKey.update({
               where: { id: existing.id },
@@ -212,8 +214,8 @@ export const configRouter = router({
       return { id: key.id, state: key.state, appId: key.appId };
     }),
 
-    // HEALTH-CHECK — sonda REAL assinada com as chaves DA CONTA, deriva o estado
-    // real e dispara o sinal de chaves. (integracao-shopee §Ciclo de vida.)
+    // HEALTH-CHECK — a REAL probe signed with the ACCOUNT's keys, derives the real
+    // state and fires the keys signal. (integracao-shopee §Ciclo de vida.)
     healthCheck: publicProcedure.mutation(async ({ ctx }) => {
       const key = await withAccount(
         ctx.accountId,
@@ -231,12 +233,12 @@ export const configRouter = router({
         });
       }
 
-      // (1) DECIFRA o appSecret em memória (nunca persistido/logado).
+      // (1) DECRYPT the appSecret in memory (never persisted/logged).
       const blob = JSON.parse(key.appSecretRef) as EncryptedBlob;
       const appSecret = decrypt(blob, keyProvider()).toString("utf8");
 
-      // (2) SONDA real assinada com as chaves da conta. `null` = transitório
-      //     (5xx/rede): NÃO rebaixa — só carimba a verificação, mantém o estado.
+      // (2) Real PROBE signed with the account's keys. `null` = transient
+      //     (5xx/network): does NOT demote — just stamps the verification, keeps the state.
       const realState = await probeAccountKeys(
         { appId: key.appId, appSecret },
         transportFetch(),
@@ -254,13 +256,13 @@ export const configRouter = router({
         ctx.db,
       );
 
-      // O ShopeeClient memoizado da conta pode ter ficado obsoleto (estado mudou):
-      // invalida p/ a próxima conversão refletir o estado novo.
+      // The account's memoized ShopeeClient may have gone stale (state changed):
+      // invalidate so the next conversion reflects the new state.
       invalidateShopeeAccount(ctx.accountId);
 
-      // (3) TRANSIÇÃO ativa → não-ativa EM OPERAÇÃO → pausa + notifica
-      //     ("reconecte suas chaves"). sem-acesso-desde-sempre é silencioso
-      //     (caminho default genérico). (integracao-shopee §Ciclo de vida.)
+      // (3) TRANSITION active → non-active WHILE IN OPERATION → pauses + notifies
+      //     ("reconnect your keys"). never-had-access is silent (generic default
+      //     path). (integracao-shopee §Ciclo de vida.)
       if (key.state === "active" && newState !== "active") {
         await ctx.notif.emit({
           type: "shopee_keys_failed",
@@ -274,7 +276,7 @@ export const configRouter = router({
       };
     }),
 
-    // DELETE — descarta o handle cifrado e zera o acesso da conta.
+    // DELETE — discards the encrypted handle and zeroes the account's access.
     remove: publicProcedure.mutation(async ({ ctx }) => {
       await withAccount(
         ctx.accountId,

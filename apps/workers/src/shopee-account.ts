@@ -1,15 +1,15 @@
-// Borda: chaves Shopee DA CONTA — decifra o appSecret (em memória) e monta o
-// ShopeeClient REAL já com as chaves da conta injetadas.
+// Edge: the ACCOUNT's Shopee keys — decrypts the appSecret (in memory) and builds
+// the REAL ShopeeClient already with the account's keys injected.
 //
-// A decifragem mora AQUI (borda api/workers, que já importam @divulga/crypto) e
-// NÃO em @divulga/shopee — inverter a direção de deps (shopee→crypto) é proibido.
-// O resultado em claro é passado p/ `criarShopeeDoEnv({chavesConta, estado})`,
-// que já aceita esses params. (integracao-shopee §Segredos "decifrado só no
-// worker de assinatura, em memória, nunca persistido decifrado".)
+// The decryption lives HERE (api/workers edge, which already import @divulga/crypto)
+// and NOT in @divulga/shopee — inverting the dep direction (shopee→crypto) is
+// forbidden. The plaintext result is passed to `createShopeeFromEnv({accountKeys,
+// state})`, which already accepts these params. (integracao-shopee §Segredos
+// "decifrado só no worker de assinatura, em memória, nunca persistido decifrado".)
 //
-// MEMOIZA o ShopeeClient por contaId (TTL curto) p/ não decifrar+montar a cada
-// link/mensagem; `invalidarShopeeConta` zera o cache (chamado pelo health-check
-// quando o estado da chave muda).
+// MEMOIZES the ShopeeClient per accountId (short TTL) to avoid decrypting+building
+// on every link/message; `invalidateShopeeAccount` clears the cache (called by the
+// health-check when the key state changes).
 
 import { prisma, withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -18,19 +18,19 @@ import type { EncryptedBlob } from "@divulga/crypto";
 import { createShopeeFromEnv } from "@divulga/shopee";
 import type { AccountKeys, ShopeeClient } from "@divulga/shopee";
 
-/** Estado de vida da chave Shopee da conta (espelha ChaveShopeeEstado). */
+/** Lifecycle state of the account's Shopee key (mirrors ChaveShopeeEstado). */
 export type AccountKeyState = "active" | "invalid" | "revoked" | "no_access";
 
 export interface DecryptedAccountKeys {
   readonly keys: AccountKeys;
   readonly state: AccountKeyState;
-  /** id da linha chave_shopee_conta (p/ o health-check atualizar). */
+  /** id of the account_shopee_key row (for the health-check to update). */
   readonly id: string;
 }
 
 /**
- * Decifra o appSecret da ChaveShopeeConta mais recente da conta (em memória —
- * nunca persistido/logado). `null` quando a conta não tem chave cadastrada.
+ * Decrypts the appSecret of the account's most recent AccountShopeeKey (in memory —
+ * never persisted/logged). `null` when the account has no registered key.
  */
 export async function decryptedAccountKeys(
   accountId: string,
@@ -56,7 +56,7 @@ export async function decryptedAccountKeys(
   };
 }
 
-// ── Cache de processo por contaId (TTL curto) ────────────────────────────────
+// ── Process cache per accountId (short TTL) ──────────────────────────────────
 
 interface CacheEntry {
   client: ShopeeClient;
@@ -65,15 +65,15 @@ interface CacheEntry {
 const CACHE = new Map<string, CacheEntry>();
 const TTL_MS = 60_000;
 
-/** Invalida o cache do ShopeeClient de uma conta (ex.: após health-check). */
+/** Invalidates an account's ShopeeClient cache (e.g. after a health-check). */
 export function invalidateShopeeAccount(accountId: string): void {
   CACHE.delete(accountId);
 }
 
 /**
- * Constrói (memoizado) o ShopeeClient REAL JÁ com as chaves da conta. Quando há
- * chaves E estado=`ativa`, `client.conta` fica exposto → `converterAfiliado`
- * gera link real. Sem chaves / estado ≠ ativa → fachada só-central (genérico).
+ * Builds (memoized) the REAL ShopeeClient ALREADY with the account's keys. When
+ * there are keys AND state=`active`, `client.account` is exposed → `convertAffiliate`
+ * generates a real link. No keys / state ≠ active → central-only facade (generic).
  */
 export async function shopeeForAccount(
   accountId: string,

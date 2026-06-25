@@ -1,45 +1,46 @@
-// CADÊNCIA — piso de espaçamento por chip + jitter, sem busy-wait. DESIGN §6.
+// CADENCE — per-chip spacing floor + jitter, no busy-wait. DESIGN §6.
 //
-// O piso de cadência é o anti-ban CENTRAL: dilui o volume do dia ao longo da
-// janela ativa da conta. O loop do ChipRunner ESPERA (await sleep) até o próximo
-// envio permitido — nunca busy-wait, nunca puxa antes da hora.
+// The cadence floor is the CENTRAL anti-ban: it spreads the day's volume across
+// the account's active window. The ChipRunner loop WAITS (await sleep) until the
+// next allowed send — never busy-waits, never pulls early.
 //
-//   piso_ms = ceil( janela_ativa_horas * 3600 / limite_efetivo_do_dia ) * 1000
+//   floor_ms = ceil( active_window_hours * 3600 / effective_day_limit ) * 1000
 //
-// - limite_efetivo_do_dia = saldo_diario.limite_efetivo (NÃO o saldo restante —
-//   saldo parcial não comprime o espaçamento). Durante warmup é o limite da rampa.
-// - jitter (chip.jitterMinMs/MaxMs) é somado EM VOLTA do piso (anti-fingerprint),
-//   não substitui o piso.
+// - effective_day_limit = daily_balance.effective_limit (NOT the remaining
+//   balance — a partial balance does not compress the spacing). During warmup
+//   it's the ramp limit.
+// - jitter (chip.jitterMinMs/MaxMs) is added AROUND the floor (anti-fingerprint),
+//   it does not replace the floor.
 //
-// Estado em memória do runner (proximo_envio_permitido_em). Crash-safety: após
-// restart o chip recomeça respeitando o piso a partir do próximo envio (no pior
-// caso envia um pouco mais cedo — aceitável, o piso ainda dilui o volume).
+// In-memory runner state (next_send_allowed_at). Crash-safety: after a restart
+// the chip resumes respecting the floor from the next send (worst case it sends
+// a bit early — acceptable, the floor still spreads the volume).
 
 import type { ChipId } from "@divulga/queue";
 
 export interface CadenceConfig {
-  /** Horas da janela ativa dos chips no dia (base do piso). 24 = dia inteiro. */
+  /** Hours of the chips' active window in the day (basis of the floor). 24 = whole day. */
   activeWindowHours: number;
-  /** Limite efetivo do dia (saldo_diario.limite_efetivo). */
+  /** Effective day limit (daily_balance.effective_limit). */
   effectiveDayLimit: number;
-  /** Jitter mínimo somado em volta do piso (ms). */
+  /** Minimum jitter added around the floor (ms). */
   jitterMinMs: number;
-  /** Jitter máximo somado em volta do piso (ms). */
+  /** Maximum jitter added around the floor (ms). */
   jitterMaxMs: number;
 }
 
-/** Gerador de aleatório injetável (testes determinísticos). */
+/** Injectable random generator (deterministic tests). */
 export type Rng = () => number;
 
 function randInt(min: number, max: number, rng: Rng): number {
   if (max <= min) return min;
-  // clamp: rng() é [0,1); o Math.min protege o caso-limite rng()===1.
+  // clamp: rng() is [0,1); the Math.min guards the edge case rng()===1.
   return Math.min(max, min + Math.floor(rng() * (max - min + 1)));
 }
 
 /**
- * Piso de cadência (ms) p/ um limite efetivo numa janela. Limite 0 → piso = a
- * janela inteira (sem envios; o gate de saldo trata o chip lotado antes disso).
+ * Cadence floor (ms) for an effective limit within a window. Limit 0 → floor =
+ * the whole window (no sends; the balance gate handles the full chip before then).
  */
 export function floorMs(cfg: { activeWindowHours: number; effectiveDayLimit: number }): number {
   const windowSec = cfg.activeWindowHours * 3600;
@@ -48,8 +49,8 @@ export function floorMs(cfg: { activeWindowHours: number; effectiveDayLimit: num
 }
 
 /**
- * Estado de cadência por chip (in-memory do runner). `proximo[chip]` é o epoch-ms
- * a partir do qual o chip pode enviar de novo.
+ * Per-chip cadence state (in-memory in the runner). `next[chip]` is the epoch-ms
+ * from which the chip may send again.
  */
 export class Cadence {
   private readonly next = new Map<string, number>();
@@ -60,7 +61,7 @@ export class Cadence {
     this.rng = rng;
   }
 
-  /** Recomputa quando o limite muda (passo da rampa, reset diário). */
+  /** Recomputes when the limit changes (ramp step, daily reset). */
   configure(chipId: ChipId, cfg: CadenceConfig): void {
     this.configs.set(chipId, cfg);
   }
@@ -72,14 +73,14 @@ export class Cadence {
   }
 
   /**
-   * Após um envio: agenda o próximo = now + INTERVALO randomizado (jitter).
+   * After a send: schedules the next = now + randomized INTERVAL (jitter).
    *
-   * O intervalo entre envios é o anti-ban por RATE (+ anti-fingerprint). NÃO
-   * somamos mais o "piso janela/limite": espalhar o volume do dia pela janela
-   * inteira (ex.: 200/dia em 24h ≈ 7min/msg) é lento demais para uso real
-   * (broadcast de achadinho é em rajada). O VOLUME diário continua limitado pelo
-   * GATE DE SALDO (limite_efetivo), não pelo espaçamento. A segurança do rate é
-   * ajustada pelo intervalo `chip.jitterMin/MaxMs` (ex.: 10–30s em produção).
+   * The interval between sends is the RATE anti-ban (+ anti-fingerprint). We no
+   * longer add the "window/limit floor": spreading the day's volume across the
+   * whole window (e.g. 200/day over 24h ≈ 7min/msg) is too slow for real use (a
+   * deals broadcast goes out in bursts). Daily VOLUME stays capped by the BALANCE
+   * GATE (effective_limit), not by the spacing. Rate safety is tuned by the
+   * `chip.jitterMin/MaxMs` interval (e.g. 10–30s in production).
    */
   registerSend(chipId: ChipId, now: Date): void {
     const cfg = this.configs.get(chipId);
@@ -87,12 +88,12 @@ export class Cadence {
     this.next.set(chipId, now.getTime() + interval);
   }
 
-  /** Epoch-ms do próximo envio permitido (0 = pode enviar já). */
+  /** Epoch-ms of the next allowed send (0 = may send now). */
   nextSendAllowedAt(chipId: ChipId): number {
     return this.next.get(chipId) ?? 0;
   }
 
-  /** Quanto falta (ms) p/ o próximo envio; <=0 = já liberado. */
+  /** How much remains (ms) until the next send; <=0 = already allowed. */
   waitMs(chipId: ChipId, now: Date): number {
     return this.nextSendAllowedAt(chipId) - now.getTime();
   }

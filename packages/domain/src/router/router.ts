@@ -1,23 +1,25 @@
-// ROTEADOR — ao acessar um convite_link, escolhe o MELHOR grupo entre os atendidos
-// (critério menos_cheio) com RESERVA OTIMISTA e re-rota se o grupo escolhido falhar.
+// ROUTER — on a hit to an invite_link, picks the BEST group among those served
+// (least_full criterion) with OPTIMISTIC RESERVATION and re-routes if the chosen
+// group fails.
 //
-// RESERVA OTIMISTA (o ponto central): convite_link_grupo.espaco_estimado é o nº de
-// vagas estimadas daquele grupo PARA ESTE LINK. A escolha do melhor grupo é um
-// UPDATE atômico guardado:
+// OPTIMISTIC RESERVATION (the crux): invite_link_group.estimated_space is the
+// estimated number of slots that group has FOR THIS LINK. Picking the best group
+// is a single guarded atomic UPDATE:
 //
-//     UPDATE convite_link_grupo SET espaco_estimado = espaco_estimado - 1
-//      WHERE (link, grupo) = (melhor candidato com espaco_estimado > 0)
-//      RETURNING grupo
+//     UPDATE invite_link_group SET estimated_space = estimated_space - 1
+//      WHERE (link, group) = (best candidate with estimated_space > 0)
+//      RETURNING group
 //
-// Como o decremento e a escolha são UMA instrução com guarda `> 0`, dois cliques
-// concorrentes NÃO convergem no mesmo grupo mais vazio nem estouram o limite: o 2º
-// clique vê o espaço já decrementado (lock de linha do Postgres serializa o UPDATE)
-// e cai no próximo grupo com espaço. Quando o snapshot de membros está obsoleto, o
-// envio real pode falhar por "grupo cheio" → re-rotamos zerando aquele grupo.
+// Since the decrement and the choice are ONE statement with a `> 0` guard, two
+// concurrent hits do NOT converge on the same emptiest group nor blow past the
+// limit: the 2nd hit sees the space already decremented (Postgres row lock
+// serializes the UPDATE) and falls through to the next group with space. When the
+// member snapshot is stale, the real send may fail with "group full" → we re-route
+// after zeroing that group.
 //
-// O espaco_estimado é (re)semeado a partir da contagem de membros cacheada (TTL):
-// limite - membros. Cada clique servido o decrementa; o reseed periódico reconcilia
-// com a verdade do groupMetadata.
+// estimated_space is (re)seeded from the cached member count (TTL): limit - members.
+// Each served hit decrements it; the periodic reseed reconciles against the
+// groupMetadata truth.
 
 import { randomUUID } from "node:crypto";
 
@@ -34,15 +36,15 @@ import {
 
 export interface RouterDeps {
   db: PrismaClient;
-  /** Port p/ ler invite code + contagem de membros via chip admin (fake nos testes). */
+  /** Port to read invite code + member count via admin chip (fake in tests). */
   transport: InviteTransportReader;
-  /** Limite de membros por grupo. Default 1024. */
+  /** Member limit per group. Default 1024. */
   memberLimit?: number;
-  /** TTL do cache de invite code (ms). Default 24h. */
+  /** Invite code cache TTL (ms). Default 24h. */
   inviteTtlMs?: number;
-  /** TTL do snapshot de membros p/ reseed do espaço (ms). Default 5min. */
+  /** Member snapshot TTL for space reseed (ms). Default 5min. */
   membersTtlMs?: number;
-  /** Relógio (testável). */
+  /** Clock (testable). */
   now?: () => Date;
 }
 
@@ -64,15 +66,15 @@ export class Router {
   }
 
   /**
-   * Roteia um clique no link `conviteLinkId`. `origemLabel` é rótulo OPACO (default
-   * = origem do link). Registra o clique (convite_clique_evento) com o desfecho.
+   * Routes a hit on link `inviteLinkId`. `sourceLabel` is an OPAQUE label (default
+   * = the link's source). Records the click (invite_click_event) with the outcome.
    */
   async route(
     accountId: string,
     inviteLinkId: string,
     sourceLabel?: string | null,
   ): Promise<RoutingOutcome> {
-    // 1. Carrega o link e valida que está roteável (ativo).
+    // 1. Load the link and validate it is routable (active).
     const link = await withAccount(
       accountId,
       (tx) =>
@@ -87,27 +89,27 @@ export class Router {
     }
     const source = sourceLabel ?? link.sourceLabel ?? null;
 
-    // 2. Loop de roteamento: reserva o melhor grupo elegível; se o envio (leitura do
-    //    invite) falhar por cheio/inelegível, marca esse grupo como esgotado e tenta
-    //    o próximo. Termina em "roteado" ou "sem_grupo".
+    // 2. Routing loop: reserve the best eligible group; if the send (reading the
+    //    invite) fails as full/ineligible, mark that group as exhausted and try
+    //    the next. Terminates in "routed" or "no_group".
     const excluded = new Set<string>();
     for (;;) {
       const groupId = await this.reserveBestGroup(accountId, inviteLinkId, excluded);
       if (!groupId) {
         await this.registerClick(accountId, inviteLinkId, source, null, true);
-        // NOTIF: `captacao_sem_grupo` (clique de convite sem grupo elegível =
-        // capacidade esgotada) está nos docs (metricas L16, roteador L16) mas NÃO
-        // tem tipo correspondente no catálogo dos 12 (tipos.ts). Sem emissor por
-        // ora — definir o tipo no enum/catálogo (entidade=link_convite, severidade
-        // aviso) e então fiar aqui: notif.emitir({tipo:'captacao_sem_grupo',
-        // entidadeRef: conviteLinkId}). Deferido p/ a fase de catálogo+integração.
+        // NOTIF: `captacao_sem_grupo` (invite click with no eligible group =
+        // capacity exhausted) is in the docs (metricas L16, roteador L16) but has
+        // NO matching type in the catalog of 12 (tipos.ts). No emitter for now —
+        // define the type in the enum/catalog (entity=link_convite, severity
+        // warning) and then wire it here: notif.emit({type:'captacao_sem_grupo',
+        // entityRef: inviteLinkId}). Deferred to the catalog+integration phase.
         return { type: "no_group" };
       }
 
       const inviteCode = await this.obtainInviteCode(accountId, groupId);
       if (!inviteCode) {
-        // Grupo virou inelegível (sem chip admin / code revogado persistente).
-        // Devolve o espaço reservado e exclui da rodada.
+        // Group became ineligible (no admin chip / persistently revoked code).
+        // Return the reserved space and exclude it from this round.
         await this.returnSpace(accountId, inviteLinkId, groupId);
         excluded.add(groupId);
         continue;
@@ -124,28 +126,29 @@ export class Router {
   }
 
   /**
-   * RESERVA OTIMISTA atômica: escolhe, entre os grupos do link com espaco_estimado>0
-   * (e não excluídos nesta rodada), o de MAIOR espaço (menos cheio), e decrementa em
-   * 1 — tudo num único UPDATE guardado. Devolve o grupo escolhido ou null (todos
-   * cheios/excluídos). O subselect com `FOR UPDATE SKIP LOCKED` serializa cliques
-   * concorrentes sem deadlock.
+   * Atomic OPTIMISTIC RESERVATION: among the link's groups with estimated_space>0
+   * (and not excluded this round), picks the one with the MOST space (least full)
+   * and decrements it by 1 — all in a single guarded UPDATE. Returns the chosen
+   * group or null (all full/excluded). The subselect with `FOR UPDATE SKIP LOCKED`
+   * serializes concurrent hits without deadlock.
    */
   private async reserveBestGroup(
     accountId: string,
     inviteLinkId: string,
     excluded: Set<string>,
   ): Promise<string | null> {
-    const excluidosArr = [...excluded];
+    const excludedArr = [...excluded];
     return withAccount(
       accountId,
       async (tx) => {
-        // Passo 1: TRAVA atômico do melhor candidato (SELECT ... FOR UPDATE SKIP
-        // LOCKED LIMIT 1) como statement PRÓPRIO. SKIP LOCKED faz cliques concorrentes
-        // pularem a linha já travada por outro e caírem no próximo grupo com espaço —
-        // distribuindo sem bloquear nem estourar. (Embutir o SELECT no FROM de um
-        // UPDATE faz o lock do subselect e o re-lock do UPDATE se atropelarem e o
-        // SKIP LOCKED "pular pra vazio"; separar em 2 statements evita isso.)
-        const escolha = await tx.$queryRaw<{ group_id: string }[]>`
+        // Step 1: atomic LOCK of the best candidate (SELECT ... FOR UPDATE SKIP
+        // LOCKED LIMIT 1) as its OWN statement. SKIP LOCKED makes concurrent hits
+        // skip the row already locked by another and fall through to the next group
+        // with space — distributing without blocking or overflowing. (Embedding the
+        // SELECT in the FROM of an UPDATE lets the subselect lock and the UPDATE
+        // re-lock collide so SKIP LOCKED "skips to empty"; splitting into 2
+        // statements avoids that.)
+        const choice = await tx.$queryRaw<{ group_id: string }[]>`
           SELECT clg.group_id AS group_id
             FROM invite_link_group clg
             JOIN group g ON g.id = clg.group_id
@@ -153,15 +156,15 @@ export class Router {
              AND clg.estimated_space > 0
              AND g.state = 'active'
              AND g.membership NOT IN ('full', 'ineligible', 'left')
-             AND NOT (clg.group_id = ANY(${excluidosArr}::text[]))
+             AND NOT (clg.group_id = ANY(${excludedArr}::text[]))
            ORDER BY clg.estimated_space DESC, clg.group_id
            FOR UPDATE OF clg SKIP LOCKED
            LIMIT 1
         `;
-        const groupId = escolha[0]?.group_id;
+        const groupId = choice[0]?.group_id;
         if (!groupId) return null;
 
-        // Passo 2: decrementa o espaço do grupo travado (reserva otimista consumada).
+        // Step 2: decrement the locked group's space (optimistic reservation consummated).
         await tx.inviteLinkGroup.update({
           where: { inviteLinkId_groupId: { inviteLinkId, groupId } },
           data: { estimatedSpace: { decrement: 1 } },
@@ -172,7 +175,7 @@ export class Router {
     );
   }
 
-  /** Devolve 1 vaga ao espaço estimado (rollback de uma reserva não consumada). */
+  /** Returns 1 slot to the estimated space (rollback of an unconsummated reservation). */
   private async returnSpace(
     accountId: string,
     inviteLinkId: string,
@@ -190,17 +193,17 @@ export class Router {
   }
 
   /**
-   * RECONCILIAÇÃO do espaço estimado a partir da contagem de membros cacheada
-   * (grupo.membros_count, lido via groupMetadata). NÃO roda no caminho do clique —
-   * é chamada FORA DE BANDA pelo worker que relê a membership (sob demanda/TTL),
-   * exatamente quando chega um snapshot fresco. Mantê-la fora do clique é o que
-   * preserva a reserva otimista: o clique só faz o decremento atômico guardado, sem
-   * nunca re-inflar o espaço por baixo de uma reserva concorrente.
+   * RECONCILES the estimated space from the cached member count (group.members_count,
+   * read via groupMetadata). Does NOT run on the click path — it is called OUT OF
+   * BAND by the worker that re-reads membership (on demand / TTL), exactly when a
+   * fresh snapshot arrives. Keeping it off the click path is what preserves the
+   * optimistic reservation: the click only does the guarded atomic decrement, never
+   * re-inflating the space underneath a concurrent reservation.
    *
-   * Reconcilia só os grupos com leitura de membros mais nova que `membrosTtlMs`
-   * (snapshot fresco => vira a verdade); grupos com snapshot velho ficam intactos
-   * (preserva o estimado decrementado pelos cliques). Idempotente: reaplicar o mesmo
-   * snapshot dá o mesmo espaço. Devolve quantos grupos foram reconciliados.
+   * Reconciles only the groups whose member read is newer than `membersTtlMs`
+   * (fresh snapshot => becomes the truth); groups with a stale snapshot are left
+   * intact (preserving the estimate decremented by clicks). Idempotent: reapplying
+   * the same snapshot yields the same space. Returns how many groups were reconciled.
    */
   async reconcileSpace(accountId: string, inviteLinkId: string): Promise<number> {
     const now = this.now();
@@ -219,13 +222,13 @@ export class Router {
 
         let n = 0;
         for (const g of groups) {
-          const lido = g.group.membersCountReadAt;
-          if (!lido || lido < freshLimit) continue;
+          const readAt = g.group.membersCountReadAt;
+          if (!readAt || readAt < freshLimit) continue;
           const members = g.group.membersCount ?? 0;
-          const espaco = Math.max(0, this.memberLimit - members);
+          const space = Math.max(0, this.memberLimit - members);
           await tx.inviteLinkGroup.update({
             where: { inviteLinkId_groupId: { inviteLinkId, groupId: g.groupId } },
-            data: { estimatedSpace: espaco },
+            data: { estimatedSpace: space },
           });
           n++;
         }
@@ -236,9 +239,9 @@ export class Router {
   }
 
   /**
-   * Invite code do grupo, do cache (TTL) ou relido via chip admin (transporte) e
-   * cacheado. Devolve null se o grupo não puder fornecer code (inelegível).
-   * Re-busca quando: sem cache, cache expirado, ou cache marcado inválido.
+   * The group's invite code, from cache (TTL) or re-read via admin chip (transport)
+   * and cached. Returns null if the group cannot supply a code (ineligible).
+   * Re-fetches when: no cache, cache expired, or cache marked invalid.
    */
   private async obtainInviteCode(accountId: string, groupId: string): Promise<string | null> {
     const now = this.now();
@@ -258,12 +261,12 @@ export class Router {
       return cache.inviteCode;
     }
 
-    // Cache ausente/expirado/inválido → relê via transporte (chip admin).
+    // Cache missing/expired/invalid → re-read via transport (admin chip).
     let code: string;
     try {
       code = await this.transport.readInviteCode(groupId);
     } catch {
-      // Sem chip admin operável ou leitura falhou de vez → inelegível.
+      // No operable admin chip or the read failed outright → ineligible.
       await this.markInviteInvalid(accountId, groupId);
       return null;
     }
@@ -282,9 +285,10 @@ export class Router {
   }
 
   private async markInviteInvalid(accountId: string, groupId: string): Promise<void> {
-    // Upsert: grava/atualiza um tombstone valido=false p/ registrar a inelegibilidade
-    // mesmo quando nunca houve cache (1ª leitura já falhou). Preserva o code antigo
-    // (se havia) p/ auditoria; a flag valido=false é o que importa p/ a re-busca.
+    // Upsert: writes/updates a valid=false tombstone to record the ineligibility
+    // even when there was never a cache (the 1st read already failed). Preserves the
+    // old code (if any) for auditing; the valid=false flag is what matters for the
+    // re-fetch.
     await withAccount(
       accountId,
       (tx) =>

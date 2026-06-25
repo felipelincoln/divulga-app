@@ -1,12 +1,12 @@
-// @divulga/api — INIT do tRPC.
+// @divulga/api — tRPC INIT.
 //
-// `initTRPC` ligado ao `Context`, com:
-//  - errorFormatter: anexa o flatten do ZodError em `data.zodError` (a borda HTTP
-//    devolve o envelope { error: { code, message, details } } — 03-api §Convenções).
-//  - `router` / `publicProcedure`: blocos de construção dos routers.
-//  - `efeitoExternoProcedure`: variante p/ as 3 mutations com efeito externo
-//    (disparo rápido / forçar / reverter) que EXIGE Idempotency-Key (03-api
-//    §Idempotência: header UUID gerado no cliente). Sem a chave → BAD_REQUEST.
+// `initTRPC` bound to the `Context`, with:
+//  - errorFormatter: attaches the ZodError flatten on `data.zodError` (the HTTP
+//    edge returns the envelope { error: { code, message, details } } — 03-api §Convenções).
+//  - `router` / `publicProcedure`: the routers' building blocks.
+//  - `externalEffectProcedure`: variant for the 3 external-effect mutations
+//    (quick blast / force / revert) that REQUIRE an Idempotency-Key (03-api
+//    §Idempotência: a client-generated UUID header). Without the key → BAD_REQUEST.
 
 import { initTRPC, TRPCError } from "@trpc/server";
 import { ZodError } from "zod";
@@ -19,7 +19,7 @@ const t = initTRPC.context<Context>().create({
       ...shape,
       data: {
         ...shape.data,
-        // Zod → details estruturado p/ o front (campo a campo).
+        // Zod → structured details for the front (field by field).
         zodError:
           error.cause instanceof ZodError ? error.cause.flatten() : null,
       },
@@ -34,11 +34,11 @@ export const mergeRouters = t.mergeRouters;
 export const createCallerFactory = t.createCallerFactory;
 
 /**
- * Middleware de IDEMPOTÊNCIA — só nas mutations de efeito externo (disparo /
- * forçar / reverter). Exige o header `Idempotency-Key`; injeta-o tipado e
- * NÃO-opcional no ctx p/ o resolver. A idempotência REAL (dedup do efeito) é
- * garantida no domínio (acao_forcar único, lote_reverter único, disparo_id =
- * idempotency-key) — aqui só impomos a presença da chave na borda.
+ * IDEMPOTENCY middleware — only on the external-effect mutations (blast / force /
+ * revert). Requires the `Idempotency-Key` header; injects it typed and
+ * NON-optional on the ctx for the resolver. REAL idempotency (effect dedup) is
+ * guaranteed in the domain (unique acao_forcar, unique lote_reverter, disparo_id
+ * = idempotency-key) — here we only enforce the key's presence at the edge.
  */
 const requireIdempotencyKey = middleware(({ ctx, next }) => {
   const key = ctx.idempotencyKey;
@@ -51,5 +51,5 @@ const requireIdempotencyKey = middleware(({ ctx, next }) => {
   return next({ ctx: { ...ctx, idempotencyKey: key } });
 });
 
-/** Procedure p/ as 3 mutations de efeito externo (Idempotency-Key garantido). */
+/** Procedure for the 3 external-effect mutations (Idempotency-Key guaranteed). */
 export const externalEffectProcedure = publicProcedure.use(requireIdempotencyKey);

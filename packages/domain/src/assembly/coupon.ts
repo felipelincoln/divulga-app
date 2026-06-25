@@ -1,16 +1,17 @@
-// MONTAGEM §2 — engine de cupom. montagem-do-post.md §Cupom / §Preço com desconto.
+// ASSEMBLY §2 — coupon engine. montagem-do-post.md §Cupom / §Preço com desconto.
 //
-// Casa o cupom ANTES de aplicar (shopId × produto, preço × mínimo, validade,
-// status). Cupom morto/inaplicável NÃO entra — degrada gracioso: o bloco
-// {{cupom}} é omitido (sem De/Por sem economia). Calcula `preco_com_cupom`:
-//   - fixo:       max(0, preço − valor)
-//   - percentual: preço × (1 − valor/100), limitado ao TETO de desconto
-// Nunca negativo. "Desconto efetivo zero" (preço_com_cupom == preço, p.ex.
-// teto 0) também NÃO entra — sem economia, divulga sem cupom.
+// Matches the coupon BEFORE applying it (shopId × product, price × minimum,
+// validity, status). A dead/inapplicable coupon does NOT enter — degrades
+// gracefully: the {{cupom}} block is omitted (no From/To without savings).
+// Computes `priceWithCoupon`:
+//   - fixed:      max(0, price − value)
+//   - percent:    price × (1 − value/100), capped at the discount CEILING
+// Never negative. "Zero effective discount" (priceWithCoupon == price, e.g. a
+// cap of 0) also does NOT enter — without savings, it publishes without a coupon.
 
 import type { Coupon, CanonicalProduct } from "./types.js";
 
-/** Arredonda a 2 casas (centavos) de forma estável. */
+/** Rounds to 2 decimals (cents) in a stable way. */
 function round2(v: number): number {
   return Math.round((v + Number.EPSILON) * 100) / 100;
 }
@@ -19,7 +20,7 @@ function sameShop(a: bigint | number, b: bigint | number): boolean {
   return BigInt(a) === BigInt(b);
 }
 
-/** Resultado da aplicação do cupom: aplicável + preço com desconto, ou não. */
+/** Result of applying the coupon: applicable + discounted price, or not. */
 export type AppliedCoupon =
   | {
       readonly applicable: true;
@@ -32,8 +33,8 @@ export type AppliedCoupon =
 const NO = (reason: string): AppliedCoupon => ({ applicable: false, reason });
 
 /**
- * Aplica o cupom ao produto, com todas as guardas de elegibilidade.
- * `agora` é injetado p/ determinismo (default: relógio real).
+ * Applies the coupon to the product, with all eligibility guards.
+ * `now` is injected for determinism (default: real clock).
  */
 export function applyCoupon(
   product: CanonicalProduct,
@@ -46,11 +47,11 @@ export function applyCoupon(
   const price = product.price;
   if (price === null || price <= 0) return NO("produto sem preço");
 
-  // Validade (início/fim opcionais).
+  // Validity (optional start/end).
   if (coupon.validFrom && now < coupon.validFrom) return NO("fora da validade (antes do início)");
   if (coupon.validUntil && now > coupon.validUntil) return NO("vencido");
 
-  // Restrição de loja.
+  // Shop restriction.
   if (
     coupon.shopIdRestriction !== null &&
     coupon.shopIdRestriction !== undefined &&
@@ -59,17 +60,17 @@ export function applyCoupon(
     return NO("loja não casa com a restrição do cupom");
   }
 
-  // Mínimo de compra.
+  // Minimum purchase.
   if (coupon.minPurchase !== null && coupon.minPurchase !== undefined && price < coupon.minPurchase) {
     return NO("preço abaixo do mínimo de compra");
   }
 
-  // Cálculo do desconto.
+  // Discount calculation.
   let discount: number;
   if (coupon.type === "fixed_reais") {
     discount = coupon.value;
   } else {
-    // percentual — teto OBRIGATÓRIO.
+    // percent — ceiling MANDATORY.
     if (coupon.discountCap === null || coupon.discountCap === undefined) {
       return NO("cupom percentual sem teto de desconto");
     }
@@ -80,11 +81,11 @@ export function applyCoupon(
   discount = round2(Math.max(0, discount));
   const priceWithCoupon = round2(Math.max(0, price - discount));
 
-  // fixo ≥ preço (preço zeraria) → não entra: não sobra produto pra divulgar.
+  // fixed ≥ price (price would zero out) → does not enter: nothing left to publish.
   if (discount >= price) {
     return NO("desconto ≥ preço (fixo ≥ preço)");
   }
-  // Desconto efetivo zero (teto 0, sem economia) → não entra.
+  // Zero effective discount (cap 0, no savings) → does not enter.
   if (priceWithCoupon >= price || discount <= 0) {
     return NO("desconto efetivo zero");
   }

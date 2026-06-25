@@ -1,18 +1,18 @@
-// CHIP RUNNER — o loop de consumo de UM chip. DESIGN §1 / §4.
+// CHIP RUNNER — the consumption loop of ONE chip. DESIGN §1 / §4.
 //
-// Loop assíncrono dirigido por relógio (nunca busy-wait). Dono de: 1 Transport,
-// 1 conjunto de raias, 1 máquina de sessão, 1 cadência. Ordem canônica:
+// Async clock-driven loop (never busy-wait). Owns: 1 Transport, 1 set of lanes,
+// 1 session machine, 1 cadence. Canonical order:
 //
-//   gate sessão → gate cadência → gate saldo →
-//   [TX: FOR UPDATE SKIP LOCKED → em_lease → débito + INSERT despacho → commit] →
-//   send_chamado=true (commit) → transport.send → ack_recebido + fila.ack →
-//   registrarEnvio(piso+jitter).
+//   session gate → cadence gate → balance gate →
+//   [TX: FOR UPDATE SKIP LOCKED → in_lease → debit + INSERT dispatch → commit] →
+//   send_called=true (commit) → transport.send → ack_received + queue.ack →
+//   registerSend(floor+jitter).
 //
-// Caminhos de falha tratados em §4 (NotConnected/NotParticipant/SendFailed,
-// saldo zerou na corrida). Heartbeat de lease de raia roda em paralelo.
+// Failure paths handled in §4 (NotConnected/NotParticipant/SendFailed, balance
+// hit zero in the race). Lane lease heartbeat runs in parallel.
 
 import type { Jid, SendContent, SendErrorResult } from "@divulga/contracts";
-// Ids no sabor que os objetos da fila carregam (casa Reserva sem casts).
+// Ids in the flavor the queue objects carry (matches Reservation without casts).
 import type { ChipId, AccountId, Queue, GroupId, Reservation } from "@divulga/queue";
 import type { LabeledTransport } from "@divulga/transport";
 
@@ -23,7 +23,7 @@ import { deriveMessageId } from "./message-id.js";
 export interface ChipSnapshot {
   id: ChipId;
   accountId: string;
-  /** JID do destino por grupo (membership). */
+  /** Destination JID per group (membership). */
   groupJid: (group: GroupId) => Jid;
 }
 
@@ -33,50 +33,50 @@ export interface ChipRunnerDeps {
   transport: LabeledTransport;
   dispatchStore: DispatchStore;
   cadence: Cadence;
-  /** Grupos que o chip cobre AGORA (membership × atribuição). */
+  /** Groups the chip covers NOW (membership × assignment). */
   lanes: () => GroupId[];
-  /** Está a sessão aberta? (gate de sessão) */
+  /** Is the session open? (session gate) */
   sessionOpen: () => boolean;
-  /** Saldo restante do dia (>0 = pode enviar). */
+  /** Remaining balance for the day (>0 = may send). */
   remainingBalance: () => Promise<number>;
-  /** Dia do saldo no fuso da conta (chave do débito atômico). */
+  /** Balance day in the account's timezone (key of the atomic debit). */
   day: () => Date;
-  /** TTL do lease do pedido neste pull. */
+  /** Job lease TTL for this pull. */
   leaseTtlMs: number;
-  /** TTL do lease de raia ao adquirir. */
+  /** Lane lease TTL on acquisition. */
   laneLeaseTtlMs: number;
-  /** Espera quando lotado (até reset diário, aproximado). */
+  /** Wait when full (until the daily reset, approximate). */
   fullWaitMs?: number;
-  /** Backoff curto quando o pull volta null (raia vazia/disputada). */
+  /** Short backoff when the pull returns null (lane empty/contended). */
   emptyBackoffMs?: number;
-  /** Teto de retentativas do MESMO número p/ um pedido antes de nack. */
+  /** Cap on retries of the SAME number for a job before nack. */
   retryCap?: number;
   /**
-   * Hook OPCIONAL pós-ack bem-sucedido (efeito colateral aditivo). O runner é
-   * domínio puro e não conhece SSE/`bus`; a fiação (apps/workers) liga isto a
-   * `pub.saldo(chipId, ...)`. Best-effort: NÃO altera o caminho de envio.
+   * OPTIONAL hook after a successful ack (additive side effect). The runner is
+   * pure domain and knows nothing of SSE/`bus`; the wiring (apps/workers) ties
+   * this to `pub.balance(chipId, ...)`. Best-effort: does NOT alter the send path.
    */
   onSendOk?: (chipId: ChipId) => void;
   /**
-   * Hook OPCIONAL pós-reserva (antes do envio). Recebe as raias cujo lease_raia
-   * ESTE chip detém AGORA (grupo + epoch), tal como devolvido por
-   * reservarProximo. A fiação (apps/workers) usa isto p/ alimentar o heartbeat
-   * de lease de raia (renovarLeaseRaia exige o epoch exato) e o leaseGuard do
-   * socket. Best-effort/aditivo: NÃO altera o caminho de envio.
+   * OPTIONAL hook after reservation (before the send). Receives the lanes whose
+   * lane_lease THIS chip holds NOW (group + epoch), as returned by reserveNext.
+   * The wiring (apps/workers) uses this to feed the lane lease heartbeat
+   * (renewLaneLease requires the exact epoch) and the socket's leaseGuard.
+   * Best-effort/additive: does NOT alter the send path.
    */
   onHeldLanes?: (lanes: ReadonlyArray<{ group: GroupId; epoch: number }>) => void;
   /**
-   * Hook OPCIONAL pós-ack confirmado (efeito colateral aditivo). Quando o ack do
-   * pedido finalmente chega, controles/reverter pode ter marcado um
-   * "revogar-ao-confirmar" para ele: a fiação (apps/workers) liga isto a
-   * `revogarAoConfirmar`, que dispara o revoke agora. Best-effort/aditivo: NÃO
-   * altera o caminho de envio. No-op quando não há marca pendente.
+   * OPTIONAL hook after a confirmed ack (additive side effect). When the job's
+   * ack finally arrives, controls/revert may have marked a "revoke-on-confirm"
+   * for it: the wiring (apps/workers) ties this to `revokeOnConfirm`, which
+   * fires the revoke now. Best-effort/additive: does NOT alter the send path.
+   * No-op when there is no pending mark.
    */
   onAckConfirmed?: (jobId: string) => void;
   /**
-   * Auto-cura de membership: o send PROVOU que o chip não está mais no grupo
-   * (NotParticipant) → persistir participa=false (e reavaliar membership).
-   * Best-effort; não altera o caminho de envio. §refresh-membros.
+   * Membership self-healing: the send PROVED the chip is no longer in the group
+   * (NotParticipant) → persist participates=false (and re-evaluate membership).
+   * Best-effort; does not alter the send path. §refresh-membros.
    */
   onNotParticipant?: (chipId: ChipId, groupId: GroupId) => void;
   now?: () => Date;
@@ -100,7 +100,7 @@ export class ChipRunner {
   private readonly d: ChipRunnerDeps;
   private readonly now: () => Date;
   private readonly sleep: (ms: number, s: AbortSignal) => Promise<void>;
-  /** Contagem de retentativas do MESMO número por pedido. */
+  /** Retry count of the SAME number per job. */
   private readonly retries = new Map<string, number>();
 
   constructor(deps: ChipRunnerDeps) {
@@ -109,36 +109,36 @@ export class ChipRunner {
     this.sleep = deps.sleep ?? defaultSleep;
   }
 
-  /** Roda o loop até o AbortSignal disparar. */
+  /** Runs the loop until the AbortSignal fires. */
   async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       await this.consumptionTick(signal);
     }
   }
 
-  /** Uma iteração do loop (exposta p/ testes determinísticos). */
+  /** One iteration of the loop (exposed for deterministic tests). */
   async consumptionTick(signal: AbortSignal): Promise<void> {
-    // 1. Gate de sessão.
+    // 1. Session gate.
     if (!this.d.sessionOpen()) {
       await this.sleep(this.d.emptyBackoffMs ?? 300, signal);
       return;
     }
 
-    // 2. Gate de cadência — espera o piso (nunca puxa antes da hora).
+    // 2. Cadence gate — wait out the floor (never pull early).
     const wait = this.d.cadence.waitMs(this.d.chip.id, this.now());
     if (wait > 0) {
       await this.sleep(wait, signal);
       return;
     }
 
-    // 3. Gate de saldo — chip lotado solta raias e dorme até o reset.
+    // 3. Balance gate — a full chip releases its lanes and sleeps until reset.
     const balance = await this.d.remainingBalance();
     if (balance <= 0) {
       await this.sleep(this.d.fullWaitMs ?? 60_000, signal);
       return;
     }
 
-    // 4. Reservar + Despachar (SEAM atômico).
+    // 4. Reserve + Dispatch (atomic SEAM).
     const day = this.d.day();
     const now = this.now();
     const reservation = await this.d.queue.reserveNext({
@@ -152,18 +152,18 @@ export class ChipRunner {
         this.d.dispatchStore.dispatchInTx(tx, r, this.d.chip.id, day, now),
     });
 
-    // 5. null → raia vazia/disputada ou saldo zerou na corrida.
+    // 5. null → empty/contended lane or balance hit zero in the race.
     if (!reservation) {
       await this.sleep(this.d.emptyBackoffMs ?? 300, signal);
       return;
     }
 
-    // 5b. Aprende as raias detidas (epoch atual) p/ o heartbeat renovar o lease
-    //     com o epoch exato — sem isto a raia expira com o socket vivo
-    //     (split-brain sob o piso de cadência). Aditivo/best-effort.
+    // 5b. Learn the held lanes (current epoch) so the heartbeat renews the lease
+    //     with the exact epoch — without this the lane expires while the socket
+    //     is alive (split-brain under the cadence floor). Additive/best-effort.
     this.d.onHeldLanes?.(reservation.held_lanes);
 
-    // 6. send_chamado + envio.
+    // 6. send_called + send.
     await this.send(reservation, signal);
   }
 
@@ -174,7 +174,7 @@ export class ChipRunner {
     const jid = this.d.chip.groupJid(reservation.group_id);
     const content = reservation.job.post as SendContent;
 
-    // BARREIRA: marca send_chamado ANTES de tocar o transporte.
+    // BARRIER: mark send_called BEFORE touching the transport.
     await this.d.dispatchStore.markSendCalled(accountId, jobId, this.now());
 
     try {
@@ -184,7 +184,7 @@ export class ChipRunner {
       return;
     }
 
-    // Sucesso: ack_recebido + fecha o pedido na fila (entregue) + agenda próximo.
+    // Success: ack_received + close the job in the queue (delivered) + schedule next.
     await this.d.dispatchStore.markAckReceived(accountId, jobId, this.now());
     await this.d.queue.ack(accountId as AccountId, {
       type: "ack",
@@ -193,10 +193,10 @@ export class ChipRunner {
     });
     this.retries.delete(jobId);
     this.d.cadence.registerSend(this.d.chip.id, this.now());
-    // Hook aditivo pós-ack (publica saldo ao vivo na borda; no-op se não fiado).
+    // Additive post-ack hook (publishes live balance at the edge; no-op if unwired).
     this.d.onSendOk?.(this.d.chip.id);
-    // Hook aditivo pós-ack: dispara revogar-ao-confirmar p/ este pedido (controles
-    // pode tê-lo marcado "em voo"). No-op se não fiado / sem marca pendente.
+    // Additive post-ack hook: fires revoke-on-confirm for this job (controls may
+    // have marked it "in flight"). No-op if unwired / no pending mark.
     this.d.onAckConfirmed?.(jobId);
     void signal;
   }
@@ -207,16 +207,17 @@ export class ChipRunner {
     const type = error?.error;
 
     if (type === "NotConnected") {
-      // Wire NÃO tocado (erro síncrono pré-wire). Reverte send_chamado e re-loop;
-      // se o número morrer agora, o reaper vê despachado sem send_chamado →
-      // reabre failover (preserva "send_chamado ⇒ wire possivelmente tocado").
+      // Wire NOT touched (synchronous pre-wire error). Revert send_called and
+      // re-loop; if the number dies now, the reaper sees dispatched without
+      // send_called → reopens failover (preserves "send_called ⇒ wire possibly
+      // touched").
       await this.d.dispatchStore.revertSendCalled(accountId, jobId, this.now());
       return;
     }
 
     if (type === "NotParticipant") {
-      // Membership apodreceu p/ este número. O pedido está PRESO a ele e ele não
-      // entrega → falha definitiva deste número p/ este pedido → nack terminal.
+      // Membership rotted for this number. The job is PINNED to it and it won't
+      // deliver → definitive failure of this number for this job → terminal nack.
       await this.d.queue.nack(accountId as AccountId, {
         type: "nack",
         job_id: jobId,
@@ -224,13 +225,13 @@ export class ChipRunner {
         reason: "not_participant",
       });
       this.retries.delete(jobId);
-      // Prova em runtime de que o chip saiu do grupo → auto-cura a cobertura.
+      // Runtime proof the chip left the group → self-heal the coverage.
       this.d.onNotParticipant?.(this.d.chip.id, reservation.group_id);
       return;
     }
 
-    // SendFailed / exceção: o wire PODE ter sido tocado. NÃO reenviar por outro
-    // número. Retenta no MESMO número até o teto; depois nack terminal.
+    // SendFailed / exception: the wire MAY have been touched. Do NOT resend via
+    // another number. Retry on the SAME number up to the cap; then terminal nack.
     const n = (this.retries.get(jobId) ?? 0) + 1;
     this.retries.set(jobId, n);
     const cap = this.d.retryCap ?? 3;
@@ -243,7 +244,8 @@ export class ChipRunner {
       });
       this.retries.delete(jobId);
     }
-    // Senão: deixa o lease do pedido expirar; o MESMO número retenta (reusa
-    // messageId; WhatsApp deduplica). O reaper não reabre p/ outro número.
+    // Otherwise: let the job lease expire; the SAME number retries (reuses
+    // messageId; WhatsApp deduplicates). The reaper does not reopen for another
+    // number.
   }
 }

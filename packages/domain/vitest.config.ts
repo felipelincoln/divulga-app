@@ -1,15 +1,15 @@
-// Config de testes do @divulga/domain.
+// @divulga/domain test config.
 //
-// Vários arquivos de teste deste pacote são de INTEGRAÇÃO: rodam contra o mesmo
-// Postgres (DATABASE_URL) e compartilham a CONTA_PADRAO, com beforeEach/afterEach
-// que faz `limpar()` (deleteMany de pedido/despacho/grupo/chip/saldo/lease). Se o
-// vitest rodar os arquivos em PARALELO (default), os ciclos de limpeza de um
-// arquivo apagam as fixtures do outro no meio do voo → FK violations e linhas
-// sumidas. Serializamos a execução por arquivo (um único fork, sem paralelismo de
-// arquivos) p/ que cada suíte de integração tenha o banco só p/ si.
+// Several test files in this package are INTEGRATION tests: they run against the
+// same Postgres (DATABASE_URL) and share the DEFAULT_ACCOUNT, with
+// beforeEach/afterEach doing `limpar()` (deleteMany of job/dispatch/group/chip/
+// balance/lease). If vitest runs the files in PARALLEL (default), one file's
+// cleanup cycles wipe another's fixtures mid-flight → FK violations and vanished
+// rows. We serialize execution per file (a single fork, no file parallelism) so
+// each integration suite has the database to itself.
 //
-// Testes puros (cadencia/message-id/atribuidor/runner) não tocam o banco e são
-// rápidos; serializá-los custa pouco e elimina a corrida.
+// Pure tests (cadence/message-id/assigner/runner) don't touch the database and
+// are fast; serializing them costs little and eliminates the race.
 
 import { defineConfig } from "vitest/config";
 

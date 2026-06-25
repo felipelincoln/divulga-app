@@ -1,11 +1,12 @@
-// @divulga/db — seed reutilizável.
+// @divulga/db — reusable seed.
 //
-// Cria a conta padrão (CONTA_PADRAO) com fuso America/Sao_Paulo, janela ativa
-// default (24h) e cooldown default (12h); e 1 template default De/Por. NÃO cria
-// chip real (dev = fake/fake; o chip surge ao parear via QR).
+// Creates the default account (DEFAULT_ACCOUNT) with timezone America/Sao_Paulo,
+// default active window (24h) and default cooldown (12h); and 1 default From/To
+// template. Does NOT create a real chip (dev = fake/fake; the chip appears on
+// pairing via QR).
 //
-// Roda dentro de withConta(CONTA_PADRAO): sob FORCE RLS, sem app.account_id setado
-// o WITH CHECK rejeitaria os INSERTs. Idempotente: upsert/find por chave.
+// Runs inside withAccount(DEFAULT_ACCOUNT): under FORCE RLS, with app.account_id
+// unset the WITH CHECK would reject the INSERTs. Idempotent: upsert/find by key.
 
 import { randomBytes } from "node:crypto";
 
@@ -31,18 +32,18 @@ export async function seed(prisma: PrismaClient): Promise<void> {
           id: DEFAULT_ACCOUNT,
           name: "Conta padrão",
           timezone: "America/Sao_Paulo",
-          // 12h em ms — cooldown default por conta.
+          // 12h in ms — default per-account cooldown.
           cooldownDurationMs: 12 * 60 * 60 * 1000,
-          // Janela ativa default: o dia inteiro (chips operam 24h).
+          // Default active window: the whole day (chips operate 24h).
           chipsActiveWindow: { hour_start: 0, hour_end: 24 },
           status: "active",
-          // Salt secreto p/ pseudonimizar identidades de membro (HMAC). Gerado 1×
-          // na criação; NÃO no update (não clobrar). Existentes: backfill na migração.
+          // Secret salt to pseudonymize member identities (HMAC). Generated once
+          // on creation; NOT on update (don't clobber). Existing: backfill in migration.
           metricSalt: randomBytes(32).toString("hex"),
         },
       });
 
-      // Template default (De/Por). Procura por nome dentro da conta; cria se faltar.
+      // Default template (From/To). Looks up by name within the account; creates if missing.
       const existing = await tx.template.findFirst({
         where: { accountId: account.id, name: "Padrão De/Por" },
       });
@@ -60,7 +61,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
         });
       }
 
-      // Dev: nada de chip real — o chip nasce ao parear via QR (fake/fake no dev).
+      // Dev: no real chip — the chip is born on pairing via QR (fake/fake in dev).
       console.log(`[seed] conta padrão pronta: ${account.id}`);
     },
     prisma,

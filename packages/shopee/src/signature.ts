@@ -1,61 +1,61 @@
-// Assinatura das requisições GraphQL da Shopee Affiliate API — REAL.
+// Signing of the Shopee Affiliate API GraphQL requests — REAL.
 //
-// Auth = assinatura, SEM OAuth. Cada chamada é auto-assinada:
+// Auth = signature, NO OAuth. Each call is self-signed:
 //   Signature = SHA256( AppId + Timestamp + Payload + Secret )   (hex)
-// no header:
+// in the header:
 //   Authorization: SHA256 Credential={AppId}, Timestamp={ts}, Signature={sig}
 //
-// CRÍTICO (integracao-shopee §Direção):
-//  - É SHA256(concat), NÃO HMAC. (O HMAC com partner_key é da Partner API de
-//    vendedores — produto diferente.)
-//  - Timestamp é Unix em SEGUNDOS (não ms) — relógio fora da janela ~5min → erro.
-//  - Causa nº1 de "Invalid Signature": re-serializar o body DEPOIS de assinar.
-//    Por isso assinamos e enviamos a MESMA string exata (ver real-client.ts:
-//    o payload assinado é o body enviado byte-a-byte).
-//  - Proibido logar Payload + Secret juntos (caminho natural de debug). Esta
-//    função NÃO loga; o secret só entra no digest.
+// CRITICAL (integracao-shopee §Direção):
+//  - It's SHA256(concat), NOT HMAC. (HMAC with partner_key belongs to the sellers'
+//    Partner API — a different product.)
+//  - Timestamp is Unix in SECONDS (not ms) — a clock outside the ~5min window → error.
+//  - #1 cause of "Invalid Signature": re-serializing the body AFTER signing. That's
+//    why we sign and send the SAME exact string (see real-client.ts: the signed
+//    payload is the body sent byte-for-byte).
+//  - Logging Payload + Secret together is forbidden (the natural debug path). This
+//    function does NOT log; the secret only enters the digest.
 //
-// Mesma mecânica pra chave central (lê produto) e pras chaves da conta
-// (convertem link); muda só qual par AppId/Secret assina.
+// Same mechanics for the central key (reads product) and for the account keys
+// (convert the link); only which AppId/Secret pair signs changes.
 
 import { createHash } from "node:crypto";
 
-/** Material mínimo pra assinar: o par AppId/AppSecret (central OU da conta). */
+/** Minimum material to sign: the AppId/AppSecret pair (central OR account). */
 export interface SigningMaterial {
   readonly appId: string;
   readonly appSecret: string;
 }
 
 export interface SignedRequest {
-  /** O timestamp Unix em SEGUNDOS usado na assinatura (e no header). */
+  /** The Unix timestamp in SECONDS used in the signature (and in the header). */
   readonly timestamp: number;
-  /** A assinatura SHA256 em hex minúsculo. */
+  /** The SHA256 signature in lowercase hex. */
   readonly signature: string;
-  /** Headers prontos pra requisição (Authorization + Content-Type). */
+  /** Headers ready for the request (Authorization + Content-Type). */
   readonly headers: Record<string, string>;
-  /** O payload EXATO que foi assinado — DEVE ser o body enviado byte-a-byte. */
+  /** The EXACT payload that was signed — MUST be the body sent byte-for-byte. */
   readonly payload: string;
 }
 
 /**
- * Assina um payload GraphQL (a string JSON do body, exata). Retorna o
- * timestamp, a assinatura e os headers — e devolve de volta o MESMO `payload`
- * pra forçar o caller a enviar exatamente o que foi assinado (anti
- * "Invalid Signature" por re-serialização).
+ * Signs a GraphQL payload (the exact JSON string of the body). Returns the
+ * timestamp, the signature and the headers — and hands back the SAME `payload`
+ * to force the caller to send exactly what was signed (anti "Invalid Signature"
+ * via re-serialization).
  *
- * @param material AppId/AppSecret (central ou da conta).
- * @param payload  Body JSON da requisição GraphQL, JÁ serializado.
- * @param agoraMs  Relógio (injetável p/ teste); default Date.now().
+ * @param material AppId/AppSecret (central or account).
+ * @param payload  GraphQL request JSON body, ALREADY serialized.
+ * @param nowMs    Clock (injectable for tests); default Date.now().
  */
 export function signRequest(
   material: SigningMaterial,
   payload: string,
   nowMs: number = Date.now(),
 ): SignedRequest {
-  // Timestamp Unix em SEGUNDOS (NÃO ms — bug-door documentado).
+  // Unix timestamp in SECONDS (NOT ms — documented foot-gun).
   const timestamp = Math.floor(nowMs / 1000);
 
-  // base = AppId + Timestamp + Payload + Secret  (concat, NÃO HMAC).
+  // base = AppId + Timestamp + Payload + Secret  (concat, NOT HMAC).
   const base = `${material.appId}${timestamp}${payload}${material.appSecret}`;
   const signature = createHash("sha256").update(base, "utf8").digest("hex");
 
@@ -68,8 +68,8 @@ export function signRequest(
 }
 
 /**
- * Recalcula a assinatura SHA256(AppId+Timestamp+Payload+Secret). Exposto pra
- * o teste de invariante poder PROVAR a mecânica sem depender de rede.
+ * Recomputes the SHA256(AppId+Timestamp+Payload+Secret) signature. Exposed so the
+ * invariant test can PROVE the mechanics without depending on the network.
  */
 export function computeSignature(
   material: SigningMaterial,

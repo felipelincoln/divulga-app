@@ -1,9 +1,9 @@
-// @divulga/api — ACIONADORES dos producers (colagem de campanha + disparo rápido).
+// @divulga/api — TRIGGERS for the producers (campaign paste + quick blast).
 //
-// Fiação fina: carrega o CampanhaSnapshot do banco e delega a LÓGICA aos
-// producers de @divulga/domain. A API NÃO reimplementa nada — só monta o
-// snapshot (template/cupom/variáveis/grupos elegíveis) e chama processarLink /
-// dispararRapido. O envio real sai pela outbox → relay → fila.
+// Thin wiring: loads the CampaignSnapshot from the database and delegates the
+// LOGIC to the @divulga/domain producers. The API reimplements NOTHING — it only
+// builds the snapshot (template/coupon/variables/eligible groups) and calls
+// processLink / blastQuick. The real send leaves via outbox → relay → queue.
 
 import { randomUUID } from "node:crypto";
 
@@ -30,10 +30,10 @@ import type { AccountId } from "@divulga/queue";
 import type { Context } from "./context.js";
 
 /**
- * Carrega o snapshot da campanha do banco: grupos-alvo ELEGÍVEIS (estado ativo,
- * membership ∈ {ativo,curado}, habilitado), template, variáveis, cupom, preview
- * e duração de cooldown (override da campanha ?? conta). A montagem mora em
- * @divulga/domain (producers/snapshot) — reusada pela ingestão do worker.
+ * Loads the campaign snapshot from the database: ELIGIBLE target groups (active
+ * state, membership ∈ {active,curated}, enabled), template, variables, coupon,
+ * preview and cooldown duration (campaign override ?? account). The assembly
+ * lives in @divulga/domain (producers/snapshot) — reused by the worker ingestion.
  */
 export function loadCampaignSnapshot(
   accountId: string,
@@ -43,9 +43,10 @@ export function loadCampaignSnapshot(
 }
 
 /**
- * Wrapper de click-tracking (/r/) do ambiente. `undefined` se o env não estiver
- * setado → o pipeline degrada p/ link cru (embrulharParaTracking é no-op). MESMA
- * fiação do worker (pipelineDepsDaConta) p/ que colagem/disparo embrulhem igual.
+ * Click-tracking wrapper (/r/) from the environment. `undefined` if the env is
+ * not set → the pipeline degrades to a raw link (the tracking wrap is a no-op).
+ * SAME wiring as the worker (per-account pipeline deps) so that paste/blast wrap
+ * identically.
  */
 function wrapperFromEnv() {
   const baseUrl = process.env.REDIRECT_BASE_URL;
@@ -53,32 +54,33 @@ function wrapperFromEnv() {
   return createWrapperPort({ db: prisma, baseUrl });
 }
 
-/** Deps default dos producers — Shopee REAL (construído do ambiente). */
+/** Default producer deps — REAL Shopee (built from the environment). */
 export function defaultDeps(shopee: ShopeeClient = createShopeeFromEnv()): PipelineDeps {
   return { shopee, db: prisma, wrapper: wrapperFromEnv() };
 }
 
 /**
- * Deps dos producers JÁ com as chaves DA CONTA (C7): resolve o ShopeeClient
- * por-conta (decifra o appSecret na borda; memoizado). Com chaves ativas,
- * `deps.shopee.conta` fica exposto → a colagem com `converterAfiliado` gera link
- * real. Sem chaves → fachada só-central (genérico).
+ * Producer deps ALREADY carrying the ACCOUNT keys (C7): resolves the per-account
+ * ShopeeClient (decrypts the appSecret at the edge; memoized). With active keys,
+ * `deps.shopee.account` is exposed → paste with `convertAffiliate` generates a
+ * real link. Without keys → central-only facade (generic).
  */
 export async function defaultDepsForAccount(accountId: string): Promise<PipelineDeps> {
   return { shopee: await shopeeForAccount(accountId), db: prisma, wrapper: wrapperFromEnv() };
 }
 
 /**
- * Rota CAMPANHA via COLAGEM: a UI cola 1 link → resolve/reserva/monta/grava por
- * grupo. (Sem onInbound/dedup de wire; o pipeline é o mesmo da ingestão.)
- * Resolve as deps por-conta (chaves Shopee da conta) ANTES de processar.
+ * CAMPAIGN route via PASTE: the UI pastes 1 link → resolve/reserve/assemble/persist
+ * per group. (No onInbound/wire dedup; the pipeline is the same as ingestion.)
+ * Resolves the per-account deps (account Shopee keys) BEFORE processing.
  *
- * A3 — ABRE o campanha_link_status (log por link): `abrirLinkStatus` cria a linha
- * ⌛ recebido ANTES do pipeline e `semearContagemLinkStatus` semeia a contagem
- * esperada DEPOIS (ou fecha já ❌/⚠️ quando nada disparou). Antes, só a ingestão
- * (grupo de entrada) abria o log; a colagem ficava fora do registro. Sem
- * messageId/key reais (colagem não vem do wire), usamos placeholders sintéticos —
- * a reação no zap é só p/ a fonte=grupo_entrada (a colagem mostra status na UI).
+ * A3 — OPENS the campaign_link_status (per-link log): `openLinkStatus` creates the
+ * ⌛ received row BEFORE the pipeline and `seedLinkStatusCount` seeds the expected
+ * count AFTER (or closes immediately ❌/⚠️ when nothing was blasted). Previously
+ * only ingestion (the inbound group) opened the log; paste fell outside the record.
+ * Without real messageId/key (paste does not come from the wire), we use synthetic
+ * placeholders — the WhatsApp reaction is only for source=inbound_group (paste
+ * shows status in the UI).
  */
 export async function triggerPaste(
   accountId: string,
@@ -92,7 +94,7 @@ export async function triggerPaste(
     throw new Error(`campanha ${campaignId} não encontrada`);
   }
 
-  // A3 — abre a linha de log ⌛ ANTES de processar (colagem não tem msg de wire).
+  // A3 — opens the ⌛ log row BEFORE processing (paste has no wire message).
   const linkStatusId = await openLinkStatus(
     { db: prisma },
     {
@@ -106,15 +108,15 @@ export async function triggerPaste(
 
   const r = await processLink(d, { accountId: accountId as AccountId, campaign, rawLink });
 
-  // A3 — semeia a contagem esperada (em_andamento) ou fecha já quando nada saiu
-  // (❌ link inválido/sem cobertura · ⚠️ tudo em cooldown). O fechamento por
-  // entrega real é agregado pelo feedback de campanha no terminal.
+  // A3 — seeds the expected count (in_progress) or closes immediately when nothing
+  // went out (❌ invalid link / no coverage · ⚠️ everything in cooldown). Closing by
+  // real delivery is aggregated by the campaign feedback at the terminal.
   await seedLinkStatusCount({ db: prisma }, linkStatusId, accountId, r, r.cycle ?? null);
 
   return r;
 }
 
-/** Rota DISPARO RÁPIDO: msg crua + grupos ad-hoc (passagem-livre). */
+/** QUICK BLAST route: raw message + ad-hoc groups (pass-through). */
 export async function triggerQuickBlast(
   e: QuickBlastInput,
   deps?: PipelineDeps,
@@ -123,17 +125,17 @@ export async function triggerQuickBlast(
   return blastQuick(d, e);
 }
 
-// ── CONTROLES §1 — FORÇAR (resolve+monta na borda; delega ao domínio forcar) ──
+// ── CONTROLS §1 — FORCE (resolve+assemble at the edge; delegates to domain force) ──
 
 export interface ForceLinkInput {
   accountId: string;
   campaignId: string;
   rawLink: string;
-  /** subconjunto de grupos-alvo (ausente = todos os alvos elegíveis). */
+  /** subset of target groups (absent = all eligible targets). */
   groupIds?: readonly string[];
-  /** idempotency-key da AÇÃO de forçar (header) — deriva o forcado_seq. */
+  /** idempotency-key of the force ACTION (header) — derives the forced_seq. */
   idempotencyKey: string;
-  /** quem forçou (auditoria). */
+  /** who forced (audit). */
   who: string;
 }
 
@@ -156,15 +158,15 @@ export type ForceLinkResult =
     };
 
 /**
- * Acionador de FORÇAR: resolve o link→produto e monta o `post` por grupo
- * (`prepararPostsCampanha`, que reusa o pipeline testado), depois delega CADA
- * (produto × grupo) ao domínio `forcar` — que cuida da reserva forçada
- * (forcado_seq), do bloqueio-por-original-em-voo, da auditoria e da gravação
- * pedido+outbox numa TX. O relay deposita os pedidos forçados na fila.
+ * FORCE trigger: resolves the link→product and assembles the `post` per group
+ * (`prepareCampaignPosts`, which reuses the tested pipeline), then delegates EACH
+ * (product × group) to the domain `force` — which handles the forced reservation
+ * (forced_seq), the block-on-original-in-flight, the audit and the job+outbox
+ * write in a single TX. The relay deposits the forced jobs onto the queue.
  *
- * Idempotente por idempotency_key (mesma chave p/ todos os grupos do clique;
- * o domínio dedup por acao_forcar). A política de disparo da campanha viaja no
- * pedido forçado (mesmas janelas/intervalo); rate_key = grupo (como a campanha).
+ * Idempotent by idempotency_key (same key for all groups of the click; the domain
+ * dedups by force_action). The campaign's blast policy travels in the forced job
+ * (same windows/interval); rate_key = group (as in the campaign).
  */
 export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
   const deps = await defaultDepsForAccount(e.accountId);
@@ -199,9 +201,9 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
         rawLink: e.rawLink,
         canonicalProductId: prep.canonicalProductId,
         groupId: p.groupId,
-        // idempotency-key por (clique × grupo): a derivação do forcado_seq tem de
-        // ser ÚNICA por grupo (senão dois grupos colidiriam na auditoria por
-        // (conta × idempotency_key)). Mantém idempotência do clique inteiro.
+        // idempotency-key per (click × group): the forced_seq derivation must be
+        // UNIQUE per group (otherwise two groups would collide in the audit by
+        // (account × idempotency_key)). Preserves idempotency of the whole click.
         idempotencyKey: `${e.idempotencyKey}:${p.groupId}`,
         who: e.who,
         post: p.post,
@@ -223,18 +225,19 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
   return { outcome: "resolved", canonicalProductId: prep.canonicalProductId, forced, blocked, items };
 }
 
-// ── CONTROLES §2 — REVERTER (hooks vivos via runtime da orquestração) ────────
+// ── CONTROLS §2 — REVERT (live hooks via the orchestration runtime) ──────────
 
 /**
- * Monta as `ReverterDeps` p/ os routers (campanhas/disparo). No ALL-IN-ONE a
- * orquestração publicou `{ fila, registry }` por conta em `runtimeControlesDaConta`
- * → o reverter cancela pendentes de VERDADE (fila.cancelar) e revoga enviados pelo
- * transporte VIVO do chip que despachou (transportePorChip). No deploy SPLIT (api/
- * workers separados) o runtime fica null NESTE processo e caímos p/ stubs
- * conservadores no-op: cancelar=∅ + transporte=null → tudo "nao_acionavel", sem
- * efeito destrutivo. O revoke cross-process é // WIRE-PROD (infra depois).
+ * Builds the `RevertDeps` for the routers (campaigns/blast). In ALL-IN-ONE the
+ * orchestration published `{ queue, registry }` per account in
+ * `controlsRuntimeForAccount` → revert REALLY cancels pendings (queue.cancel) and
+ * revokes sent ones via the LIVE transport of the chip that dispatched
+ * (transportByChip). In the SPLIT deploy (api/workers separate) the runtime is
+ * null IN THIS process and we fall back to conservative no-op stubs: cancel=∅ +
+ * transport=null → everything "not_actionable", no destructive effect. The
+ * cross-process revoke is // WIRE-PROD (infra later).
  *
- * `jidDoGrupo` é sempre real (lookup local em Grupo.jid). `notif` vem do ctx.
+ * `groupJid` is always real (local lookup on Group.jid). `notif` comes from ctx.
  */
 export function revertDeps(ctx: Context): RevertDeps {
   const rt = controlsRuntimeForAccount(ctx.accountId);
@@ -243,7 +246,7 @@ export function revertDeps(ctx: Context): RevertDeps {
     queue: rt
       ? rt.queue
       : {
-          // SPLIT: sem fila viva neste processo → nada a cancelar (// WIRE-PROD).
+          // SPLIT: no live queue in this process → nothing to cancel (// WIRE-PROD).
           async cancel(_accountId: string, _target: Cancellation) {
             return { cancelled: [], ignored: [] };
           },

@@ -78,14 +78,14 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
-// Valor sentinela do Select p/ "nenhum" (Radix Select não aceita value="").
-const NENHUM = '__nenhum__'
+// Select sentinel value for "none" (Radix Select doesn't accept value="").
+const NONE = '__nenhum__'
 
-// Form REAL de criação de campanha. Liga em trpc.campanhas.create (LEIA
-// apps/api/src/routers/campanhas.ts → criarCampanhaInput). Só `nome` é
-// obrigatório; expomos os campos diretos mais úteis (fonte, template, cupom,
-// grupos-alvo, converterAfiliado). janela/diasSemana/intervalo/preview ficam
-// fora deste form simples — ajustáveis depois via update. // WIRE
+// REAL campaign-creation form. Wires into trpc.campanhas.create (READ
+// apps/api/src/routers/campanhas.ts → criarCampanhaInput). Only `nome` is
+// required; we expose the most useful direct fields (source, template, coupon,
+// target-groups, convertAffiliate). window/weekdays/interval/preview live
+// outside this simple form — adjustable later via update. // WIRE
 function NewCampaignDialog() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -93,12 +93,12 @@ function NewCampaignDialog() {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [source, setSource] = useState<'entry_group' | 'paste'>('entry_group')
-  const [templateId, setTemplateId] = useState<string>(NENHUM)
-  const [couponId, setCouponId] = useState<string>(NENHUM)
+  const [templateId, setTemplateId] = useState<string>(NONE)
+  const [couponId, setCouponId] = useState<string>(NONE)
   const [targetGroupIds, setTargetGroupIds] = useState<string[]>([])
   const [convertAffiliate, setConvertAffiliate] = useState(false)
 
-  // ── Prévia do post ── (vai no campo `preview` do trpc.campanhas.create)
+  // ── Post preview ── (goes into the `preview` field of trpc.campanhas.create)
   const [previewTitle, setPreviewTitle] = useState(true)
   const [previewDescription, setPreviewDescription] = useState(true)
   const [previewImage, setPreviewImage] = useState<'original' | 'landscape'>(
@@ -106,7 +106,7 @@ function NewCampaignDialog() {
   )
   const [previewBackgroundColor, setPreviewBackgroundColor] = useState('#ffffff')
 
-  // Selects/multiselect alimentados por listas reais do backend.
+  // Selects/multiselect fed by real lists from the backend.
   const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
   const groups = groupsQuery.data?.items ?? []
   const templatesQuery = useQuery(trpc.library.templates.list.queryOptions({}))
@@ -117,8 +117,8 @@ function NewCampaignDialog() {
   function reset() {
     setName('')
     setSource('entry_group')
-    setTemplateId(NENHUM)
-    setCouponId(NENHUM)
+    setTemplateId(NONE)
+    setCouponId(NONE)
     setTargetGroupIds([])
     setConvertAffiliate(false)
     setPreviewTitle(true)
@@ -162,13 +162,13 @@ function NewCampaignDialog() {
         title: previewTitle,
         description: previewDescription,
         image: previewImage,
-        // cor de fundo só faz sentido no modo paisagem.
+        // background color only makes sense in landscape mode.
         ...(previewImage === 'landscape'
           ? { backgroundColor: previewBackgroundColor }
           : {}),
       },
-      ...(templateId !== NENHUM ? { templateId } : {}),
-      ...(couponId !== NENHUM ? { couponId } : {}),
+      ...(templateId !== NONE ? { templateId } : {}),
+      ...(couponId !== NONE ? { couponId } : {}),
       ...(targetGroupIds.length > 0 ? { targetGroupIds } : {}),
     })
   }
@@ -197,7 +197,7 @@ function NewCampaignDialog() {
         </DialogHeader>
 
         <div className='space-y-4 py-2'>
-          {/* ── Nome (obrigatório) ── */}
+          {/* ── Name (required) ── */}
           <div className='space-y-2'>
             <Label htmlFor='campanha-nome'>Nome</Label>
             <Input
@@ -208,7 +208,7 @@ function NewCampaignDialog() {
             />
           </div>
 
-          {/* ── Fonte ── */}
+          {/* ── Source ── */}
           <div className='space-y-2'>
             <Label>Fonte</Label>
             <Select
@@ -225,7 +225,7 @@ function NewCampaignDialog() {
             </Select>
           </div>
 
-          {/* ── Template (opcional) ── */}
+          {/* ── Template (optional) ── */}
           <div className='space-y-2'>
             <Label>Template</Label>
             <Select value={templateId} onValueChange={setTemplateId}>
@@ -237,7 +237,7 @@ function NewCampaignDialog() {
                 />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NENHUM}>Sem template</SelectItem>
+                <SelectItem value={NONE}>Sem template</SelectItem>
                 {templates.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     {t.name}
@@ -247,7 +247,7 @@ function NewCampaignDialog() {
             </Select>
           </div>
 
-          {/* ── Cupom (opcional) ── */}
+          {/* ── Coupon (optional) ── */}
           <div className='space-y-2'>
             <Label>Cupom</Label>
             <Select value={couponId} onValueChange={setCouponId}>
@@ -259,7 +259,7 @@ function NewCampaignDialog() {
                 />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NENHUM}>Sem cupom</SelectItem>
+                <SelectItem value={NONE}>Sem cupom</SelectItem>
                 {coupons.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
                     {c.code}
@@ -269,7 +269,7 @@ function NewCampaignDialog() {
             </Select>
           </div>
 
-          {/* ── Grupos-alvo (multiselect opcional) ── */}
+          {/* ── Target groups (optional multiselect) ── */}
           <div className='space-y-2'>
             <Label>Grupos-alvo</Label>
             <div className='max-h-48 space-y-1 overflow-y-auto rounded-md border p-2'>
@@ -310,7 +310,7 @@ function NewCampaignDialog() {
             ) : null}
           </div>
 
-          {/* ── Converter afiliado ── */}
+          {/* ── Convert affiliate ── */}
           <div className='flex items-center justify-between rounded-md border p-3'>
             <div className='space-y-0.5'>
               <Label htmlFor='campanha-converter'>Converter afiliado</Label>
@@ -325,7 +325,7 @@ function NewCampaignDialog() {
             />
           </div>
 
-          {/* ── Prévia do post ── */}
+          {/* ── Post preview ── */}
           <div className='space-y-3 rounded-md border p-3'>
             <div className='space-y-0.5'>
               <Label>Prévia do post</Label>
@@ -334,7 +334,7 @@ function NewCampaignDialog() {
               </p>
             </div>
 
-            {/* Título on/off */}
+            {/* Title on/off */}
             <div className='flex items-center justify-between'>
               <Label
                 htmlFor='preview-titulo'
@@ -349,7 +349,7 @@ function NewCampaignDialog() {
               />
             </div>
 
-            {/* Descrição/preço on/off */}
+            {/* Description/price on/off */}
             <div className='flex items-center justify-between'>
               <Label
                 htmlFor='preview-descricao'
@@ -364,7 +364,7 @@ function NewCampaignDialog() {
               />
             </div>
 
-            {/* Imagem: original | paisagem */}
+            {/* Image: original | landscape */}
             <div className='space-y-2'>
               <Label className='font-normal text-muted-foreground'>Imagem</Label>
               <RadioGroup
@@ -389,7 +389,7 @@ function NewCampaignDialog() {
               </RadioGroup>
             </div>
 
-            {/* Cor de fundo — só no modo paisagem */}
+            {/* Background color — only in landscape mode */}
             {previewImage === 'landscape' ? (
               <div className='flex items-center justify-between'>
                 <Label
@@ -428,7 +428,7 @@ function NewCampaignDialog() {
   )
 }
 
-// ── Linha da tabela + ações (abrir detalhe / pausar / retomar / arquivar) ──────
+// ── Table row + actions (open detail / pause / resume / archive) ──────────────
 function CampaignRow({
   campaign,
   onOpen,
@@ -557,17 +557,17 @@ function CampaignRow({
 }
 
 export function Campaigns() {
-  // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
-  // `useTRPC()` devolve proxies de queryOptions tipados pelo AppRouter; passe o
-  // resultado p/ `useQuery`. A query bate em /trpc/campanhas.list (proxy do
-  // Vite → apps/api) e devolve { items, nextCursor }.
+  // ── tRPC + TanStack Query (v5) PATTERN ─────────────────────────────────────
+  // `useTRPC()` returns queryOptions proxies typed by the AppRouter; pass the
+  // result to `useQuery`. The query hits /trpc/campanhas.list (Vite proxy →
+  // apps/api) and returns { items, nextCursor }.
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
     trpc.campaigns.list.queryOptions({})
   )
   const items = data?.items ?? []
 
-  // Detalhe abre num Sheet (mantém o routeTree intacto — sem rota nova).
+  // Detail opens in a Sheet (keeps the routeTree intact — no new route).
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
@@ -591,7 +591,7 @@ export function Campaigns() {
         </div>
 
         {isError ? (
-          // ── ERRO ────────────────────────────────────────────────────────────
+          // ── ERROR ───────────────────────────────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
@@ -648,7 +648,7 @@ export function Campaigns() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  // ── DADOS REAIS ────────────────────────────────────────────
+                  // ── REAL DATA ──────────────────────────────────────────────
                   items.map((c) => (
                     <CampaignRow
                       key={c.id}

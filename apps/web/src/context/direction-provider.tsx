@@ -3,7 +3,7 @@ import { DirectionProvider as RdxDirProvider } from '@radix-ui/react-direction'
 
 export type Direction = 'ltr' | 'rtl'
 
-// Direção FIXA: LTR (a troca foi removida da UI).
+// FIXED direction: LTR (the toggle was removed from the UI).
 const FIXED_DIRECTION: Direction = 'ltr'
 
 type DirectionContextType = {

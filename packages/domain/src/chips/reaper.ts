@@ -1,17 +1,17 @@
-// REAPER — worker singleton por conta. DESIGN §5.
+// REAPER — singleton worker per account. DESIGN §5.
 //
-// Fecha número morto (lease de pedido expirado, consumidor caiu sem ack/nack)
-// RAMIFICANDO por DESPACHO — porque pedido DESPACHADO não pode voltar p/ failover
-// de outro número (bug-door #1). NÃO chama fila.reapStalePedidos cegamente (ela
-// reapresenta TUDO); reimplementa a ramificação aqui, pois o JOIN com `despacho`
-// é estado do domínio chips.
+// Closes out a dead number (expired job lease, consumer died without ack/nack)
+// BRANCHING by DISPATCH — because a DISPATCHED job can't go back to another
+// number's failover (bug-door #1). Does NOT call queue.reapStaleJobs blindly (that
+// re-presents EVERYTHING); reimplements the branching here, since the JOIN with
+// `despacho` is chips-domain state.
 //
-//  - NÃO-despachado            → volta elegivel (livre p/ failover). Reserva de pé.
-//  - despachado, !send_chamado → ESTORNA débito + APAGA despacho + reabre failover.
-//  - despachado,  send_chamado → despacho_incerto: fecha ENTREGUE conservador +
-//                                tombstone + feedback/notificação. NUNCA outro número.
+//  - NOT dispatched            → back to eligible (free for failover). Reservation stands.
+//  - dispatched, !send_called  → REVERTS the debit + DELETES dispatch + reopens failover.
+//  - dispatched,  send_called  → dispatch_uncertain: closes DELIVERED conservatively +
+//                                tombstone + feedback/notification. NEVER another number.
 //
-// Também varre leases de raia órfãos (delega à fila) p/ o atribuidor reagir.
+// Also sweeps orphaned lane leases (delegated to the queue) so the assigner reacts.
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -24,29 +24,29 @@ import { sweepCoverage } from "./coverage.js";
 export interface ReaperDeps {
   db: PrismaClient;
   queue: Queue;
-  /** Fuso da conta p/ derivar o dia do saldo no estorno. */
+  /** Account timezone to derive the balance day on the revert. */
   accountTz: string;
   /**
-   * Porta de notificações (efeito colateral aditivo). Default = no-op. Emite
-   * `despacho_incerto` (aviso) no ramo PÓS-ENVIO — número caiu após chamar send,
-   * fechamos "entregue" conservador sem reenvio. entidadeRef = grupo do pedido.
-   * Também emite `grupo_descoberto` quando o varredor de cobertura marca um pedido
-   * de campanha `aguardando_cobertura` (grupo sem chip curado).
+   * Notifications port (additive side effect). Default = no-op. Emits
+   * `dispatch_uncertain` (advisory) on the POST-SEND branch — the number died after
+   * calling send, we close "delivered" conservatively without resending.
+   * entityRef = the job's group. Also emits `group_discovered` when the coverage
+   * sweep marks a campaign job `awaiting_coverage` (group without a curated chip).
    */
   notif?: NotificationsPort;
   now?: () => Date;
 }
 
 export interface ReaperResult {
-  /** Raias liberadas por lease órfão (o atribuidor pode reagir). */
+  /** Lanes freed by an orphaned lease (the assigner may react). */
   freeLanes: GroupId[];
-  /** Pedidos não-despachados reabertos p/ failover. */
+  /** Non-dispatched jobs reopened for failover. */
   reopenedFailover: string[];
-  /** Pedidos despachados pré-envio estornados (débito devolvido) + reabertos. */
+  /** Pre-send dispatched jobs reverted (debit returned) + reopened. */
   reverted: string[];
-  /** Pedidos pós-envio fechados conservador como entregue (despacho_incerto). */
+  /** Post-send jobs closed conservatively as delivered (dispatch_uncertain). */
   closedUncertain: string[];
-  /** Grupos recém-marcados aguardando_cobertura (grupo_descoberto emitido). */
+  /** Groups freshly marked awaiting_coverage (group_discovered emitted). */
   noCoverage: GroupId[];
 }
 
@@ -79,16 +79,16 @@ export class Reaper {
     const now = this.now();
     const day = dayInTz(now, this.accountTz);
 
-    // A. Leases de raia órfãos → libera a raia (a fila já a torna adquirível).
+    // A. Orphaned lane leases → free the lane (the queue makes it acquirable again).
     const freeLanes = await this.queue.reapStaleLeases(accountId as AccountId);
 
     const reopenedFailover: string[] = [];
     const reverted: string[] = [];
     const closedUncertain: string[] = [];
-    // Grupos dos pedidos fechados-incerto, p/ notificar PÓS-COMMIT (entidade=grupo).
+    // Groups of the uncertain-closed jobs, to notify POST-COMMIT (entity=group).
     const uncertainGroups: string[] = [];
 
-    // B. Pedidos com lease de PEDIDO expirado, ramificando por despacho.
+    // B. Jobs with an expired JOB lease, branching by dispatch.
     await withAccount(
       accountId,
       async (tx) => {
@@ -107,7 +107,7 @@ export class Reaper {
           })) as DispatchMini | null;
 
           if (!d) {
-            // NÃO-DESPACHADO: número caiu antes de despachar → livre p/ failover.
+            // NOT DISPATCHED: the number died before dispatching → free for failover.
             await tx.$executeRaw`
               UPDATE job SET sub_state = 'eligible', available_at = NULL,
                 terminal_reason = NULL, updated_at = ${now}
@@ -115,7 +115,7 @@ export class Reaper {
             `;
             reopenedFailover.push(p.job_id);
           } else if (!d.sendCalled) {
-            // DESPACHADO, PRÉ-ENVIO: wire não tocado → estorna + limpa + reabre.
+            // DISPATCHED, PRE-SEND: wire untouched → revert + clean up + reopen.
             await tx.$executeRaw`
               UPDATE daily_balance SET consumed = consumed - 1, updated_at = ${now}
               WHERE chip_id = ${d.chipId} AND day = ${day}::date AND consumed > 0
@@ -128,9 +128,9 @@ export class Reaper {
             `;
             reverted.push(p.job_id);
           } else {
-            // DESPACHADO, PÓS-ENVIO (send_chamado, sem ack): despacho_incerto →
-            // fecha ENTREGUE conservador. NUNCA reabre p/ outro número. Tombstone
-            // garante que a retentativa tardia do número falhe o CAS (no-op).
+            // DISPATCHED, POST-SEND (send_called, no ack): dispatch_uncertain →
+            // closes DELIVERED conservatively. NEVER reopens for another number. The
+            // tombstone ensures the number's late retry fails the CAS (no-op).
             await tx.$executeRaw`
               UPDATE job SET state = 'delivered', sub_state = NULL,
                 terminal_reason = 'dispatch_uncertain', available_at = NULL,
@@ -153,17 +153,17 @@ export class Reaper {
       this.db,
     );
 
-    // NOTIFICAÇÃO PÓS-COMMIT (efeito colateral aditivo): cada pedido fechado como
-    // despacho_incerto avisa o usuário (aviso informativo, anti-duplicata já
-    // aplicada; coalesce por grupo na janela do catálogo). Best-effort.
+    // POST-COMMIT NOTIFICATION (additive side effect): each job closed as
+    // dispatch_uncertain warns the user (informational advisory, anti-duplicate
+    // already applied; coalesces per group within the catalog window). Best-effort.
     for (const groupId of uncertainGroups) {
       await this.notif.emit({ type: "dispatch_uncertain", entityRef: groupId });
     }
 
-    // C. VARREDOR DE COBERTURA — pedidos de campanha `elegivel` em grupos sem chip
-    //    curado viram `aguardando_cobertura` (destrava o gate de grupo_descoberto)
-    //    e o link-status fecha sem travar em ⌛. PÓS-COMMIT emite a notificação por
-    //    grupo recém-descoberto (o emitir() reconfere o gate — agora true). Best-effort.
+    // C. COVERAGE SWEEP — campaign jobs `eligible` in groups without a curated chip
+    //    become `awaiting_coverage` (unblocks the group_discovered gate) and the
+    //    link-status closes without stalling on ⌛. POST-COMMIT emits the notification
+    //    per newly-discovered group (emit() rechecks the gate — now true). Best-effort.
     const discovered = await sweepCoverage(
       { db: this.db, now: this.now },
       accountId,

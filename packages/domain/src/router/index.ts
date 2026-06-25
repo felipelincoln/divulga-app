@@ -1,14 +1,14 @@
-// ROTEADOR DE CONVITE — barrel próprio do módulo.
+// INVITE ROUTER — the module's own barrel.
 //
-// (NÃO editar packages/domain/src/index.ts: vários tracks rodam em paralelo; o
-// barrel do pacote é fiado depois. Este index é o ponto de entrada do roteador.)
+// (Do NOT edit packages/domain/src/index.ts: several tracks run in parallel; the
+// package barrel is wired up later. This index is the router's entry point.)
 //
-// Conteúdo:
-//  - ConviteLinkStore: CRUD de links ilimitados, cada um com seu subconjunto de
-//    grupos (habilitar/desabilitar/arquivar; nunca hard-delete).
-//  - Roteador: roteamento de clique com reserva otimista + cache de invite.
-//  - LeitorConviteTransporte: port p/ ler invite code/membros via chip admin
-//    (fake nos testes).
+// Contents:
+//  - InviteLinkStore: CRUD for unlimited links, each with its own subset of
+//    groups (enable/disable/archive; never hard-delete).
+//  - Router: click routing with optimistic reservation + invite cache.
+//  - InviteTransportReader: port to read the invite code/members via the admin chip
+//    (fake in tests).
 
 export { InviteLinkStore } from "./crud.js";
 export type { InviteLinkStoreDeps } from "./crud.js";

@@ -1,12 +1,12 @@
-// INTERFACE Transport — o gateway burro por número (1 chip = 1 número = 1 socket).
+// Transport INTERFACE — the dumb per-number gateway (1 chip = 1 number = 1 socket).
 //
-// Entrega MECANISMOS crus: abrir sessão, enviar, receber, listar grupos,
-// recibos — e nada mais. Não conhece produto/campanha/pedido/cooldown; não
-// inventa ritmo; não atribui grupo. Expõe HOOKS crus; quem consome cada um é da
-// camada de cima. Implementação: BaileysTransport (real). REAL-ONLY — não há
-// impl fake/mock. (integracao-zap.md; arquitetura.md §4/§9)
+// Delivers raw MECHANISMS: open session, send, receive, list groups, receipts —
+// and nothing more. Knows nothing about product/campaign/job/cooldown; invents
+// no pacing; assigns no group. Exposes raw HOOKS; who consumes each is the layer
+// above's concern. Implementation: BaileysTransport (real). REAL-ONLY — there is
+// no fake/mock impl. (integracao-zap.md; arquitetura.md §4/§9)
 //
-// Os nomes/payloads dos hooks vêm de integracao-zap.md §"O que é" e §"Conversa com".
+// The hook names/payloads come from integracao-zap.md §"O que é" and §"Conversa com".
 
 import { z } from "zod";
 import { jidSchema, messageIdSchema } from "./ids.js";
@@ -19,44 +19,45 @@ import {
 import { postSchema, type Post, type PostPreview } from "./post.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
-// PAYLOADS DOS HOOKS
+// HOOK PAYLOADS
 // ═══════════════════════════════════════════════════════════════════════════
 
-// onQr — QR cru pro front pintar (connection.update → evento `qr`).
+// onQr — raw QR for the front to render (connection.update → `qr` event).
 export const qrEventSchema = z.object({ qr: z.string() });
 export type QrEvent = z.infer<typeof qrEventSchema>;
 
-// onOpen(phone) — sessão abriu; telefone do número conectado.
+// onOpen(phone) — session opened; phone of the connected number.
 export const openEventSchema = z.object({ phone: z.string() });
 export type OpenEvent = z.infer<typeof openEventSchema>;
 
-// onLoggedOut — desconexão TERMINAL (401/403/device_removed): descarta cred,
-// alerta o dono, pede QR novo. Não reconecta.
+// onLoggedOut — TERMINAL disconnect (401/403/device_removed): discard creds,
+// alert the owner, request a fresh QR. Does not reconnect.
 export const loggedOutEventSchema = z.object({
-  // classe sempre "terminal" aqui; carregada p/ rastreio.
+  // class is always "terminal" here; carried for tracing.
   klass: disconnectClassSchema,
   status_code: z.number().int().optional(),
   reason: z.string().optional(),
 });
 export type LoggedOutEvent = z.infer<typeof loggedOutEventSchema>;
 
-// onGroups — discovery no `open` (groupFetchAllParticipating). Snapshot de
-// membership {jid, subject}[]. Vira a curadoria por chip.
+// onGroups — discovery on `open` (groupFetchAllParticipating). Membership
+// snapshot {jid, subject}[]. Becomes the per-chip curation.
 export const discoveredGroupSchema = z.object({
   jid: jidSchema,
   subject: z.string(),
-  /** Nº de participantes no snapshot do discovery (best-effort). */
+  /** Participant count in the discovery snapshot (best-effort). */
   members: z.number().int().nonnegative().optional(),
-  /** IDs (lid/jid) dos participantes — base do diff de membros (grupo_membro). */
+  /** Participant IDs (lid/jid) — basis for the member diff (group member). */
   participants: z.array(z.string()).optional(),
 });
 export type DiscoveredGroup = z.infer<typeof discoveredGroupSchema>;
 export const groupsEventSchema = z.array(discoveredGroupSchema);
 export type GroupsEvent = z.infer<typeof groupsEventSchema>;
 
-// onMembrosDelta — group-participants.update (push, zero query). Variação de
-// membros (+N entrar / -N sair); promote/demote/modify NÃO mexem no count. NÃO
-// traz o total absoluto, só o delta — o absoluto vem do discovery/reconcile.
+// onMembersDelta — group-participants.update (push, zero query). Membership
+// variation (+N join / -N leave); promote/demote/modify do NOT touch the count.
+// Does NOT carry the absolute total, only the delta — the absolute comes from
+// discovery/reconcile.
 export const membersDeltaEventSchema = z.object({
   jid: jidSchema,
   author: z.string(),
@@ -65,21 +66,21 @@ export const membersDeltaEventSchema = z.object({
 });
 export type MembersDeltaEvent = z.infer<typeof membersDeltaEventSchema>;
 
-// onInbound — msg de grupo já filtrada na borda (notify/append, só @g.us,
-// anti-replay 90s, echo-guard via `sent`, dedup nível-1 `seen` por-conexão).
-// `key` opaca (p/ aplicar react a jusante). (integracao-zap.md §Ingestão)
+// onInbound — group msg already filtered at the edge (notify/append, @g.us only,
+// 90s anti-replay, echo-guard via `sent`, per-connection level-1 `seen` dedup).
+// `key` is opaque (for applying react downstream). (integracao-zap.md §Ingestão)
 export const inboundEventSchema = z.object({
   group_jid: jidSchema,
   message_id: messageIdSchema,
   text: z.string(),
-  // key crua do Baileys (WAMessageKey) — opaca aqui; usada p/ react/revoke.
+  // raw Baileys key (WAMessageKey) — opaque here; used for react/revoke.
   key: z.unknown(),
 });
 export type InboundEvent = z.infer<typeof inboundEventSchema>;
 
-// onReceipts — recibo por-participante em grupo, CRU (volátil, parcial, só
-// positivos). userJid é um LID (pseudônimo estável por pessoa, não o telefone).
-// Interpretar (piso de alcance ≥N) e atribuir (pela messageId) é a jusante.
+// onReceipts — per-participant group receipt, RAW (volatile, partial, positives
+// only). userJid is a LID (a stable per-person pseudonym, not the phone number).
+// Interpreting (reach floor ≥N) and attributing (by messageId) is downstream.
 // (integracao-zap.md §Receipts)
 export const receiptSchema = z.object({
   message_id: messageIdSchema,
@@ -91,53 +92,54 @@ export type Receipt = z.infer<typeof receiptSchema>;
 export const receiptsEventSchema = z.array(receiptSchema);
 export type ReceiptsEvent = z.infer<typeof receiptsEventSchema>;
 
-// send(jid, content, messageId) — content é o post renderizado (opaco p/ o
-// transporte). messageId vem de FORA (determinístico do id_pedido). Só envia
-// com socket `open`; senão erro síncrono distinto (NotConnected), sem ack, sem
-// consumir. (integracao-zap.md §Envio)
+// send(jid, content, messageId) — content is the rendered post (opaque to the
+// transport). messageId comes from OUTSIDE (deterministic from the job id). Only
+// sends with an `open` socket; otherwise a distinct synchronous error
+// (NotConnected), no ack, no consumption. (integracao-zap.md §Envio)
 export const sendContentSchema = postSchema;
-// SendContent = o post renderizado + um campo RUNTIME-only `previa.thumbnailJpeg`
-// (Buffer/Uint8Array). NÃO entra no schema Zod (não persiste no post nem viaja no
-// wire-JSON — o post serializado é JSON puro): a thumb é resolvida pelo worker
-// ANTES do envio e anexada na borda; o transporte burro só a repassa como
-// `jpegThumbnail` do card. (frente RUNTIME — imagem no preview)
+// SendContent = the rendered post + a RUNTIME-only `previa.thumbnailJpeg` field
+// (Buffer/Uint8Array). It does NOT enter the Zod schema (doesn't persist on the
+// post nor travel on the wire-JSON — the serialized post is pure JSON): the thumb
+// is resolved by the worker BEFORE sending and attached at the edge; the dumb
+// transport just forwards it as the card's `jpegThumbnail`. (RUNTIME front — image
+// in the preview)
 export type SendContent = Omit<Post, "previa"> & {
   preview?: PostPreview & {
     /**
-     * Thumbnail 192px JÁ composta (worker), pronta p/ o `jpegThumbnail` do card.
-     * Caminho LEGADO (preview PEQUENO); o caminho principal hoje é o `hero`.
+     * 192px thumbnail ALREADY composed (worker), ready for the card's `jpegThumbnail`.
+     * LEGACY path (SMALL preview); the main path today is `hero`.
      */
     thumbnailJpeg?: Uint8Array;
     /**
-     * HERO do card JÁ composto pelo worker (imagem CHEIA + thumb + dimensões).
-     * RUNTIME-only (fora do schema Zod — não persiste no post nem viaja no wire):
-     * o transporte FAZ UPLOAD da `imagem` cheia e monta o `highQualityThumbnail`
-     * do WAUrlInfo, disparando o HERO GRANDE do WhatsApp. (frente RUNTIME — imagem
-     * no preview, replicando o divulgador legado buildHeroLinkPreview)
+     * Card HERO ALREADY composed by the worker (FULL image + thumb + dimensions).
+     * RUNTIME-only (outside the Zod schema — doesn't persist on the post nor travel
+     * on the wire): the transport UPLOADS the full `imagem` and builds the WAUrlInfo
+     * `highQualityThumbnail`, triggering WhatsApp's LARGE HERO. (RUNTIME front — image
+     * in the preview, replicating the legacy divulgador's buildHeroLinkPreview)
      */
     hero?: {
-      /** Imagem CHEIA (paisagem 1200×630 ou original) — sobe via waUploadToServer. */
+      /** FULL image (landscape 1200×630 or original) — uploaded via waUploadToServer. */
       image: Uint8Array;
-      /** Thumb pequena (192px) — vai no `jpegThumbnail` do WAUrlInfo. */
+      /** Small thumb (192px) — goes in the WAUrlInfo `jpegThumbnail`. */
       thumb: Uint8Array;
-      /** Largura da imagem cheia → `imageMessage.width`. */
+      /** Full-image width → `imageMessage.width`. */
       width: number;
-      /** Altura da imagem cheia → `imageMessage.height`. */
+      /** Full-image height → `imageMessage.height`. */
       height: number;
     };
   };
 };
 
-// Ack cru do servidor ("aceito") devolvido pelo send. Idempotente por messageId
-// (reenvio com mesmo messageId devolve ack normalmente; o transporte não
-// distingue "deduplicado pelo WhatsApp" de "entregue agora").
+// Raw server ack ("accepted") returned by send. Idempotent by messageId (resend
+// with the same messageId returns an ack normally; the transport doesn't
+// distinguish "deduplicated by WhatsApp" from "delivered now").
 export const sendAckSchema = z.object({
   message_id: messageIdSchema,
   aceito_em: z.date(),
 });
 export type SendAck = z.infer<typeof sendAckSchema>;
 
-// Erro síncrono do send — recusado sem ack, sem consumir.
+// Synchronous send error — refused with no ack, no consumption.
 export const sendErrorResultSchema = z.object({
   error: sendErrorSchema,
   detail: z.string().optional(),
@@ -145,7 +147,7 @@ export const sendErrorResultSchema = z.object({
 export type SendErrorResult = z.infer<typeof sendErrorResultSchema>;
 
 // ═══════════════════════════════════════════════════════════════════════════
-// CONFIG do runner do transporte (jitter recebido de fora — nunca inventado).
+// Transport runner CONFIG (jitter received from outside — never invented).
 // ═══════════════════════════════════════════════════════════════════════════
 export const transportConfigSchema = z.object({
   jitter_min_ms: z.number().int().nonnegative(),
@@ -154,17 +156,17 @@ export const transportConfigSchema = z.object({
 export type TransportConfig = z.infer<typeof transportConfigSchema>;
 
 // ═══════════════════════════════════════════════════════════════════════════
-// A INTERFACE — TS puro (callbacks de registro de hook + ações). Zero I/O aqui;
-// as implementações (Baileys/Fake) vivem em packages/transport.
+// THE INTERFACE — pure TS (hook-registration callbacks + actions). Zero I/O here;
+// the implementations (Baileys/Fake) live in packages/transport.
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Função de cancelamento de inscrição de um hook. */
+/** A hook's unsubscribe function. */
 export type Unsubscribe = () => void;
 
 /**
- * Persistência de auth — o transporte só conhece estes dois hooks; cripto
- * (AES-256-GCM, key_id) e banco ficam FORA dele. loadAuth devolve o blob
- * `{creds, keys}` (opaco) ou null para pareamento fresco. (integracao-zap.md §Sessão)
+ * Auth persistence — the transport knows only these two hooks; crypto
+ * (AES-256-GCM, key_id) and the database stay OUTSIDE it. loadAuth returns the
+ * `{creds, keys}` blob (opaque) or null for a fresh pairing. (integracao-zap.md §Sessão)
  */
 export interface AuthStore {
   loadAuth(): Promise<unknown | null>;
@@ -172,35 +174,36 @@ export interface AuthStore {
 }
 
 /**
- * Transporte burro por número. Os `on*` registram hooks crus (o transporte não
- * sabe quem consome); as ações (send/react/revoke/connect/logout/destroy)
- * operam o socket. A vida do socket é amarrada a um lease vivo (single-owner),
- * cujo algoritmo é da fila/orquestração — o transporte só o consome.
+ * Dumb per-number transport. The `on*` register raw hooks (the transport doesn't
+ * know who consumes them); the actions (send/react/revoke/connect/logout/destroy)
+ * drive the socket. The socket's life is tied to a live lease (single-owner),
+ * whose algorithm belongs to the queue/orchestration — the transport just consumes it.
  */
 export interface Transport {
-  // ── Hooks de sessão / descoberta ──────────────────────────────────────────
-  /** QR cru pro front pintar. */
+  // ── Session / discovery hooks ─────────────────────────────────────────────
+  /** Raw QR for the front to render. */
   onQr(cb: (e: QrEvent) => void): Unsubscribe;
-  /** Sessão abriu — telefone do número. */
+  /** Session opened — phone of the number. */
   onOpen(cb: (e: OpenEvent) => void): Unsubscribe;
-  /** Desconexão terminal — descartar cred, pedir QR novo. */
+  /** Terminal disconnect — discard creds, request a fresh QR. */
   onLoggedOut(cb: (e: LoggedOutEvent) => void): Unsubscribe;
-  /** Discovery de grupos no `open` (snapshot de membership). */
+  /** Group discovery on `open` (membership snapshot). */
   onGroups(cb: (e: GroupsEvent) => void): Unsubscribe;
-  /** group-participants.update (push) — variação de membros +N/-N por grupo. */
+  /** group-participants.update (push) — per-group membership variation +N/-N. */
   onMembersDelta(cb: (e: MembersDeltaEvent) => void): Unsubscribe;
 
-  // ── Hooks de ingestão / métricas ─────────────────────────────────────────
-  /** Msg de grupo já filtrada na borda (notify/append, anti-replay, echo-guard). */
+  // ── Ingestion / metrics hooks ─────────────────────────────────────────────
+  /** Group msg already filtered at the edge (notify/append, anti-replay, echo-guard). */
   onInbound(cb: (e: InboundEvent) => void): Unsubscribe;
-  /** Recibo cru por-participante (piso de alcance; interpretar é a jusante). */
+  /** Raw per-participant receipt (reach floor; interpreting is downstream). */
   onReceipts(cb: (e: ReceiptsEvent) => void): Unsubscribe;
 
-  // ── Ações de envio ────────────────────────────────────────────────────────
+  // ── Send actions ──────────────────────────────────────────────────────────
   /**
-   * Envia ao grupo. messageId vem de FORA (determinístico do id_pedido). Só com
-   * socket `open`; senão rejeita síncrono com SendErroResultado (sem ack, sem
-   * consumir). Reenvio com o mesmo messageId é idempotente no wire.
+   * Sends to the group. messageId comes from OUTSIDE (deterministic from the job
+   * id). Only with an `open` socket; otherwise rejects synchronously with
+   * SendErrorResult (no ack, no consumption). Resend with the same messageId is
+   * idempotent on the wire.
    */
   send(
     jid: Jid,
@@ -208,37 +211,38 @@ export interface Transport {
     messageId: MessageId
   ): Promise<SendAck>;
   /**
-   * Reage a uma mensagem (ingestão: ⌛→✅/⚠️/❌). Best-effort.
-   * `chaveOriginal` = a key CRUA da mensagem-alvo (WAMessageKey do inbound, opaca
-   * aqui). É o caminho correto: traz `fromMe` + `participant` exatos — sem ela o
-   * WhatsApp Web não casa a mensagem-alvo (a msg do próprio dono é `fromMe:true`).
+   * Reacts to a message (ingestion: ⌛→✅/⚠️/❌). Best-effort.
+   * `originalKey` = the RAW key of the target message (the inbound's WAMessageKey,
+   * opaque here). It's the correct path: it carries exact `fromMe` + `participant`
+   * — without it WhatsApp Web can't match the target message (the owner's own msg
+   * is `fromMe:true`).
    */
   react(jid: Jid, messageId: MessageId, emoji: string, originalKey?: unknown): Promise<void>;
   /**
-   * "Apagar para todos" — best-effort: só o número que enviou, dentro da janela
-   * de revoke. Usado por controles (reverter). (integracao-zap.md §Envio)
+   * "Delete for everyone" — best-effort: only the number that sent it, within the
+   * revoke window. Used by controls (revert). (integracao-zap.md §Envio)
    */
   revoke(jid: Jid, messageId: MessageId): Promise<void>;
 
-  // ── Ciclo de vida do socket ──────────────────────────────────────────────
-  /** Sobe o socket (dispara onQr no pareamento; onOpen ao escanear). */
+  // ── Socket lifecycle ──────────────────────────────────────────────────────
+  /** Brings up the socket (fires onQr on pairing; onOpen on scan). */
   connect(): Promise<void>;
-  /** Desloga (descarta cred cifrada). */
+  /** Logs out (discards the encrypted creds). */
   logout(): Promise<void>;
-  /** Para o runner / fecha o socket (perda de lease → stop imediato). */
+  /** Stops the runner / closes the socket (lease loss → immediate stop). */
   destroy(): Promise<void>;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// LEITURAS DE GRUPO p/ o ROTEADOR DE CONVITE (port IRMÃO do Transport).
+// GROUP READS for the INVITE ROUTER (SIBLING port of Transport).
 //
-// Separado da interface Transport (que é o gateway de ENVIO burro/coeso): só o
-// roteador-de-convite consome estas leituras, e só via um chip ADMIN do grupo. A
-// MESMA impl (BaileysTransport) cumpre ambos — o registry de chips devolve o
-// mesmo objeto, estreitado por type-guard. (roteador-de-convite.md §Conversa com)
+// Separate from the Transport interface (the dumb/cohesive SEND gateway): only
+// the invite-router consumes these reads, and only via a group ADMIN chip. The
+// SAME impl (BaileysTransport) fulfills both — the chip registry returns the same
+// object, narrowed by a type-guard. (roteador-de-convite.md §Conversa com)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Erro síncrono de leitura de grupo — recusa, sem efeito. */
+/** Synchronous group-read error — refusal, no effect. */
 export const groupReadErrorResultSchema = z.object({
   error: groupReadErrorSchema,
   detail: z.string().optional(),
@@ -247,18 +251,19 @@ export type GroupReadErrorResult = z.infer<
   typeof groupReadErrorResultSchema
 >;
 
-/** Metadata de grupo lida via chip ADMIN (groupMetadata). */
+/** Group metadata read via an ADMIN chip (groupMetadata). */
 export const groupMetadataSchema = z.object({
   jid: jidSchema,
-  /** Contagem de membros atual (participants.length). */
+  /** Current member count (participants.length). */
   members: z.number().int().nonnegative(),
-  /** true se ESTE número é admin/superadmin no grupo. */
+  /** true if THIS number is admin/superadmin in the group. */
   amAdmin: z.boolean(),
-  /** announce:true = só admin posta (revalidação pré-send / Direção). */
+  /** announce:true = only admins post (pre-send revalidation / Direction). */
   adminOnly: z.boolean(),
 });
-// `jid` no tipo público é o `Jid` (Brand manual de ids.ts) — o mesmo que `send`/
-// `lerCodigoConvite` recebem — em vez do brand do Zod (z.infer), p/ casar sem cast.
+// `jid` in the public type is `Jid` (the manual Brand from ids.ts) — the same one
+// `send`/`readInviteCode` receive — instead of the Zod brand (z.infer), to match
+// without a cast.
 export interface GroupMetadata {
   jid: Jid;
   members: number;
@@ -267,19 +272,19 @@ export interface GroupMetadata {
 }
 
 /**
- * Leituras de grupo p/ o roteador de convite. Só o chip ADMIN do grupo obtém
- * invite code; chip não-admin REJEITA (NotAdmin) — o roteador trata como
- * inelegível. Port irmão do Transport (a mesma impl Baileys o cumpre).
+ * Group reads for the invite router. Only a group ADMIN chip obtains an invite
+ * code; a non-admin chip REJECTS (NotAdmin) — the router treats it as ineligible.
+ * Sibling port of Transport (the same Baileys impl fulfills it).
  */
 export interface GroupReaderTransport {
-  /** sock.groupInviteCode(jid). Rejeita NotConnected/NotAdmin/SemCodigo. */
+  /** sock.groupInviteCode(jid). Rejects NotConnected/NotAdmin/NoCode. */
   readInviteCode(jid: Jid): Promise<string>;
-  /** sock.groupMetadata(jid) → contagem + flags. Rejeita NotConnected. */
+  /** sock.groupMetadata(jid) → count + flags. Rejects NotConnected. */
   readGroupMetadata(jid: Jid): Promise<GroupMetadata>;
   /**
-   * sock.groupFetchAllParticipating() → snapshot COMPLETO dos grupos onde o chip
-   * participa (1 chamada, com size). Usado pelo botão "Atualizar" e pelo reconcile:
-   * a ausência de um grupo no retorno = o chip saiu dele (set-difference/reaper).
+   * sock.groupFetchAllParticipating() → COMPLETE snapshot of the groups the chip
+   * participates in (1 call, with size). Used by the "Refresh" button and by the
+   * reconcile: a group's absence from the return = the chip left it (set-difference/reaper).
    */
   readParticipatingGroups(): Promise<GroupsEvent>;
 }

@@ -1,13 +1,13 @@
-// INVARIANTE: a chave CENTRAL nunca gera link de afiliado.
+// INVARIANT: the CENTRAL key never generates an affiliate link.
 //
-// "Separação física de capacidades" — não é convenção, é impossibilidade. O
-// teste PROVA que:
-//  1. O cliente central NÃO tem o método `gerarLinkAfiliado` (capacidade física
-//     ausente) — `central.geraLink === false` é o discriminador.
-//  2. O material da chave central NUNCA é injetado num caminho que chame
-//     generateShortLink: o único portador é o cliente `conta`, que assina com as
-//     chaves DA CONTA (appId diferente do central no payload assinado).
-//  3. Sem chaves de conta, a fachada NÃO expõe `conta` → conversão impossível.
+// "Physical separation of capabilities" — not a convention, an impossibility. The
+// test PROVES that:
+//  1. The central client does NOT have the `generateAffiliateLink` method (physical
+//     capability absent) — `central.generatesLink === false` is the discriminator.
+//  2. The central key material is NEVER injected into a path that calls
+//     generateShortLink: the only carrier is the `account` client, which signs with
+//     the ACCOUNT keys (appId different from the central in the signed payload).
+//  3. Without account keys, the facade does NOT expose `account` → conversion impossible.
 
 import { describe, expect, it } from "vitest";
 
@@ -33,7 +33,7 @@ describe("INVARIANTE chave central nunca gera link", () => {
       dns: async () => ["1.2.3.4"],
       fetchImage: async () => ({ status: 200 }),
     });
-    // TS: `central` não tem o método; runtime: prova que é undefined.
+    // TS: `central` does not have the method; runtime: proves it is undefined.
     expect((c.central as unknown as { generateAffiliateLink?: unknown }).generateAffiliateLink).toBeUndefined();
     expect(c.central.generatesLink).toBe(false);
   });
@@ -67,10 +67,10 @@ describe("INVARIANTE chave central nunca gera link", () => {
     const CENTRAL = { appId: "CENTRAL_APP", appSecret: "central-secret" };
     const ACCOUNT = { appId: "CONTA_APP", appSecret: "conta-secret" };
 
-    // Capturamos TODAS as chamadas ao transporte e o Authorization header.
-    const chamadas: Array<{ payload: string; auth: string }> = [];
+    // We capture EVERY call to the transport and the Authorization header.
+    const calls: Array<{ payload: string; auth: string }> = [];
     const transport: Transport = async (_e, headers, payload) => {
-      chamadas.push({ payload, auth: headers.Authorization ?? "" });
+      calls.push({ payload, auth: headers.Authorization ?? "" });
       if (payload.includes("generateShortLink")) {
         return { status: 200, json: { data: { generateShortLink: { shortLink: "https://s.shopee.com.br/abc" } } } } as HttpResponse;
       }
@@ -88,33 +88,33 @@ describe("INVARIANTE chave central nunca gera link", () => {
       nowMs: () => 1_700_000_000_000,
     });
 
-    // central resolve (productOfferV2) — assina com CENTRAL.
+    // central resolve (productOfferV2) — signs with CENTRAL.
     await c.central.resolve("https://shopee.com.br/product/9/9", "conta-1");
-    // conta converte (generateShortLink) — assina com CONTA.
+    // account converts (generateShortLink) — signs with ACCOUNT.
     await c.account!.generateAffiliateLink({ shopId: 9n, itemId: 9n }, { campaign: "camp", group: "grp" });
 
     const ts = Math.floor(1_700_000_000_000 / 1000);
 
-    const offer = chamadas.find((x) => x.payload.includes("productOfferV2"))!;
-    const short = chamadas.find((x) => x.payload.includes("generateShortLink"))!;
+    const offer = calls.find((x) => x.payload.includes("productOfferV2"))!;
+    const short = calls.find((x) => x.payload.includes("generateShortLink"))!;
 
-    // O productOfferV2 foi assinado pela CENTRAL.
+    // The productOfferV2 was signed by CENTRAL.
     expect(offer.auth).toContain(`Credential=${CENTRAL.appId}`);
     expect(offer.auth).toContain(computeSignature(CENTRAL, ts, offer.payload));
 
-    // O generateShortLink foi assinado pelas chaves DA CONTA — JAMAIS pela central.
+    // The generateShortLink was signed by the ACCOUNT keys — NEVER by the central.
     expect(short.auth).toContain(`Credential=${ACCOUNT.appId}`);
     expect(short.auth).toContain(computeSignature(ACCOUNT, ts, short.payload));
 
-    // PROVA NEGATIVA: a assinatura da central NÃO bate no payload de generateShortLink.
+    // NEGATIVE PROOF: the central signature does NOT match the generateShortLink payload.
     expect(short.auth).not.toContain(`Credential=${CENTRAL.appId}`);
     expect(short.auth).not.toContain(computeSignature(CENTRAL, ts, short.payload));
 
-    // E nenhuma chamada que use o material da central carregou generateShortLink.
-    const centralChamouShortLink = chamadas.some(
+    // And no call using the central material carried generateShortLink.
+    const centralCalledShortLink = calls.some(
       (x) => x.payload.includes("generateShortLink") && x.auth.includes(`Credential=${CENTRAL.appId}`),
     );
-    expect(centralChamouShortLink).toBe(false);
+    expect(centralCalledShortLink).toBe(false);
   });
 
   it("chaves de conta NÃO ativas → fachada não expõe conversão (pausa+notifica, nunca genérico em silêncio)", () => {

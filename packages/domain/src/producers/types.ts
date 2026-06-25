@@ -1,8 +1,9 @@
-// PRODUCERS — tipos compartilhados (snapshot da campanha + deps + resultados).
+// PRODUCERS — shared types (campaign snapshot + deps + results).
 //
-// A camada producers é a PONTE entre os mecanismos prontos (@divulga/shopee,
-// @divulga/domain montagem, @divulga/db) e o substrato @divulga/queue. Ela SÓ
-// ESCREVE (resolve, reserva, monta, grava pedido+outbox) — nunca puxa da fila.
+// The producers layer is the BRIDGE between the ready-made mechanisms
+// (@divulga/shopee, @divulga/domain assembly, @divulga/db) and the
+// @divulga/queue substrate. It ONLY WRITES (resolves, reserves, assembles,
+// persists job+outbox) — it never pulls from the queue.
 
 import type { PrismaClient } from "@divulga/db";
 import type { ShopeeClient } from "@divulga/shopee";
@@ -15,42 +16,44 @@ import type {
   VariableLib,
 } from "../assembly/types.js";
 
-/** Dependências compartilhadas por todo o pipeline de producers. */
+/** Dependencies shared across the entire producers pipeline. */
 export interface PipelineDeps {
   shopee: ShopeeClient;
   db: PrismaClient;
   /**
-   * Porta de notificações (efeito colateral aditivo). Default = no-op. Emite:
-   *  - `resolucao_indisponivel` (entidade=campanha) quando o link Shopee não
-   *    resolve por falha transitória (a campanha reagenda/reenfileira);
-   *  - `chaves_shopee_falharam` (entidade=credencial) quando `gerarLinkAfiliado`
-   *    lança `chaves_invalidas` em operação (a campanha pausa, nunca cai pra
-   *    genérico em silêncio).
-   * Best-effort; NÃO altera o retorno/throw do pipeline.
+   * Notifications port (additive side effect). Default = no-op. Emits:
+   *  - `resolucao_indisponivel` (entity=campaign) when the Shopee link doesn't
+   *    resolve due to a transient failure (the campaign reschedules/re-enqueues);
+   *  - `chaves_shopee_falharam` (entity=credential) when `generateAffiliateLink`
+   *    throws `chaves_invalidas` in operation (the campaign pauses, never falls
+   *    back to generic silently).
+   * Best-effort; does NOT alter the pipeline's return/throw.
    */
   notif?: NotificationsPort;
   /**
-   * Porta de CLICK-TRACKING (efeito aditivo no link do post). Embrulha o link
-   * REAL do produto (genérico OU afiliado) no redirect_wrapper e devolve a URL
-   * curta `/r/:batch/:grupo/:token` — é ELA que vai no post, não o link cru. O
-   * redirector faz 302 pro `destino` e conta o clique (metricas.md §atribuição).
+   * CLICK-TRACKING port (additive effect on the post's link). Wraps the REAL
+   * product link (generic OR affiliate) in the redirect_wrapper and returns the
+   * short URL `/r/:batch/:grupo/:token` — THAT is what goes in the post, not the
+   * raw link. The redirector 302s to `destination` and counts the click
+   * (metricas.md §atribuição).
    *
-   * Get-or-create idempotente por (batch_id=campanha, grupo_id): a borda liga
-   * isto a `obterOuCriarWrapper` + um WrapperStore Prisma (dentro de withConta).
-   * Roda FORA da TX do grupo (idempotente por par). DEFAULT ausente → o pipeline
-   * cai pro link cru (degradação graciosa: postar sem tracking > não postar).
+   * Idempotent get-or-create per (batch_id=campaign, group_id): the edge ties
+   * this to `getOrCreateWrapper` + a Prisma WrapperStore (inside withAccount).
+   * Runs OUTSIDE the group TX (idempotent per pair). DEFAULT absent → the
+   * pipeline falls back to the raw link (graceful degradation: posting without
+   * tracking > not posting).
    */
   wrapper?: WrapperPort;
-  /** Relógio injetável (testes determinísticos). Default = Date.now. */
+  /** Injectable clock (deterministic tests). Default = Date.now. */
   now?: () => Date;
 }
 
 /**
- * Embrulha um link real no redirect_wrapper e devolve a URL `/r/` pronta pro
- * post. `batchId` = campanha_id; `destino` = link real (genérico/afiliado).
- * `produtoCanonicoId` refina a CHAVE do wrapper (destino+slug por PRODUTO): sem
- * ele, todos os produtos da mesma campanha reusariam o wrapper do 1º produto.
- * Disparo rápido (sem produto) usa '' quando embrulha links.
+ * Wraps a real link in the redirect_wrapper and returns the `/r/` URL ready for
+ * the post. `batchId` = campaign_id; `destination` = real link (generic/affiliate).
+ * `canonicalProductId` refines the wrapper's KEY (destination+slug per PRODUCT):
+ * without it, all products of the same campaign would reuse the 1st product's
+ * wrapper. Quick blast (no product) uses '' when wrapping links.
  */
 export interface WrapperPort {
   (p: {
@@ -63,91 +66,93 @@ export interface WrapperPort {
 }
 
 /**
- * Snapshot da campanha JÁ carregado do banco — tudo que o pipeline precisa p/
- * resolver/montar/fan-out sem reabrir queries. A camada de API monta isto.
+ * Campaign snapshot ALREADY loaded from the database — everything the pipeline
+ * needs to resolve/assemble/fan-out without reopening queries. The API layer
+ * assembles this.
  */
 export interface CampaignSnapshot {
   campaignId: string;
   accountId: AccountId;
-  /** grupos-alvo elegíveis (já filtrados por membership/curadoria pela API). */
+  /** eligible target groups (already filtered by membership/curation by the API). */
   groups: GroupId[];
-  /** corpo + version do template (já validado na edição; a montagem revalida). */
+  /** template body + version (validated on edit; assembly re-validates). */
   template: { body: string; version: number };
   variables: readonly VariableLib[];
   coupon?: Coupon | null;
   preview: PreviewConfig;
-  /** card (preview de link) vs mídia (arquivo de imagem). */
+  /** card (link preview) vs media (image file). */
   previewMode: "card" | "media";
-  /** política de agendamento que viaja no pedido (janela/dias/intervalo). */
+  /** scheduling policy that travels in the job (window/days/interval). */
   policy?: {
     window: { start: string; end: string };
     week_days: number[];
     interval_sec: number;
   };
-  /** converter p/ link de afiliado da conta (só com chaves da conta). */
+  /** convert to the account's affiliate link (only with the account's keys). */
   convertAffiliate: boolean;
-  /** duração do ciclo de cooldown em ms (override da campanha ?? conta). */
+  /** cooldown cycle duration in ms (campaign override ?? account). */
   cooldownDurationMs: number;
 }
 
-/** Entrada do pipeline de 1 link (compartilhado: ingestão ↔ colagem). */
+/** Input of the single-link pipeline (shared: ingestion ↔ paste). */
 export interface ProcessLinkInput {
   accountId: AccountId;
   campaign: CampaignSnapshot;
   rawLink: string;
-  /** se veio da ingestão (p/ reação) — opcional. */
+  /** if it came from ingestion (for the reaction) — optional. */
   linkStatusId?: string;
 }
 
-/** Saída do pipeline — contadores p/ a reação monotônica. */
+/** Output of the pipeline — counters for the monotonic reaction. */
 export interface ProcessLinkResult {
   outcome: "resolved" | "link_invalid" | "transient_error";
   canonicalProductId?: string;
-  /** alvos elegíveis (membership/curadoria ok). */
+  /** eligible targets (membership/curation ok). */
   expectedGroups: number;
-  /** efetivamente viraram pedido+outbox. */
+  /** ones that actually became job+outbox. */
   firedGroups: number;
-  /** pulados por reserva já existente no ciclo. */
+  /** skipped because a reservation already exists in the cycle. */
   groupsInCooldown: number;
-  /** dedup por produto canônico (no-op): todas as reservas já tomadas. */
+  /** dedup per canonical product (no-op): all reservations already taken. */
   alreadyProcessed: boolean;
   /**
-   * Ciclo de cooldown do fan-out (= o `ciclo` das reservas geradas). O link-status
-   * o grava p/ o handler terminal casar a linha por (campanha×produto×ciclo).
-   * Ausente quando não houve resolução (link inválido / transitório / sem produto).
+   * Fan-out cooldown cycle (= the `cycle` of the generated reservations). The
+   * link-status records it so the terminal handler can match the row by
+   * (campaign×product×cycle). Absent when there was no resolution (invalid link /
+   * transient / no product).
    */
   cycle?: bigint;
 }
 
-/** Entrada do disparo rápido (passagem-livre). */
+/** Input of the quick blast (free passthrough). */
 export interface QuickBlastInput {
   accountId: AccountId;
-  /** idempotency-key gerada NO CLIENTE (cobre double-click/replay). */
+  /** idempotency-key generated ON THE CLIENT (covers double-click/replay). */
   blastId: BlastId;
-  /** crua → vira post.texto. */
+  /** raw → becomes post.text. */
   message: string;
-  /** opcional (imagem/vídeo/doc). */
+  /** optional (image/video/doc). */
   media?: {
     type: "imagem" | "video" | "document";
     ref: string;
     mimetype?: string;
     caption?: string;
   };
-  /** grupos ad-hoc. */
+  /** ad-hoc groups. */
   groups: GroupId[];
 }
 
-/** Mensagem inbound do grupo de entrada (borda do transporte). */
+/** Inbound message from the entry group (transport edge). */
 export interface InboundMsg {
   accountId: AccountId;
-  /** @g.us do grupo de entrada. */
+  /** @g.us of the entry group. */
   entryGroupJid: string;
-  /** id do wire WhatsApp. */
+  /** WhatsApp wire id. */
   messageId: string;
-  /** key p/ aplicar react depois (opaco). */
+  /** key to apply the react later (opaque). */
   key: unknown;
-  /** corpo da mensagem (contém o link). */
+  /** message body (contains the link). */
   text: string;
-  /** qual chip recebeu (cross-chip dedup). */
+  /** which chip received it (cross-chip dedup). */
   chipId: string;
 }

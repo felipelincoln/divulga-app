@@ -1,19 +1,19 @@
-// PRODUCERS — FECHAMENTO TERMINAL da CAMPANHA (agregação + ciclo da reserva).
+// PRODUCERS — CAMPAIGN TERMINAL CLOSE (aggregation + reservation cycle).
 //
-// Lógica PURA/testável que o handler de runtime (apps/workers iniciarFeedbackCampanha)
-// invoca a cada FeedbackTerminal de origem=campanha. Duas transições idempotentes,
-// ambas CAS sem corrida (UPDATE atômico no Postgres):
+// PURE/testable logic that the runtime handler (apps/workers startCampaignFeedback)
+// invokes on every source=campaign TerminalFeedback. Two idempotent transitions,
+// both race-free CAS (atomic UPDATE in Postgres):
 //
-//   §1 contabilizarTerminalCampanha — incrementa terminais (+entregues) na linha
-//      campanha_link_status e FECHA monotônico (✅/⚠️/❌) quando todos terminam.
-//   §2 resolverReservaTerminal      — reserva_cooldown tentativa → definitiva
-//      (entregue, segura o ciclo) | liberada (não-entregue, re-tentável no ciclo).
+//   §1 countCampaignTerminal      — increments terminals (+delivered) on the
+//      campaign_link_status row and CLOSES monotonically (✅/⚠️/❌) when all finish.
+//   §2 resolveTerminalReservation — reservation_cooldown attempt → definitive
+//      (delivered, holds the cycle) | released (not delivered, retryable in the cycle).
 //
-// SEM CORRIDA: N terminais concorrentes (vários chips) incrementam a MESMA linha;
-// o `+1` é atômico e o fechamento só dispara quando terminais === esperados, com
-// guarda `reacao_aplicada='ampulheta'` (CAS) garantindo que EXATAMENTE um terminal
-// — o último — faz a transição. Replay do mesmo id_pedido é no-op (o terminal só
-// é emitido uma vez por pedido; tombstone na fila).
+// RACE-FREE: N concurrent terminals (several chips) increment the SAME row; the
+// `+1` is atomic and the close only fires when terminals === expected, with a
+// `applied_reaction='hourglass'` guard (CAS) ensuring EXACTLY one terminal — the
+// last — makes the transition. Replay of the same job_id is a no-op (the terminal
+// is emitted only once per job; tombstone on the queue).
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -26,15 +26,15 @@ export interface CampaignTerminalDeps {
 }
 
 /**
- * §2 — resolve o ciclo da reserva de cooldown no terminal, casando por id_pedido.
+ * §2 — resolves the cooldown reservation cycle at the terminal, matching by job_id.
  *
- *  - entregue       → `definitiva`: o cooldown segura o ciclo (não re-dispara o
- *    produto naquele grupo até o próximo ciclo).
- *  - não-entregue   → `liberada`: libera p/ re-tentar no MESMO ciclo (o pipeline
- *    re-reserva via ON CONFLICT DO UPDATE quando estado='liberada').
+ *  - delivered     → `definitive`: the cooldown holds the cycle (does not re-blast
+ *    the product in that group until the next cycle).
+ *  - not delivered → `released`: frees it to retry in the SAME cycle (the pipeline
+ *    re-reserves via ON CONFLICT DO UPDATE when state='released').
  *
- * CAS `estado='tentativa'`: idempotente — replay/terminal duplicado não regride
- * uma definitiva/liberada.
+ * CAS `state='attempt'`: idempotent — a replay/duplicate terminal does not regress
+ * a definitive/released.
  */
 export async function resolveTerminalReservation(
   deps: CampaignTerminalDeps,
@@ -57,17 +57,17 @@ export async function resolveTerminalReservation(
 }
 
 /**
- * §1 — contabiliza UM terminal na linha campanha_link_status e fecha quando todos
- * terminam. Devolve `{ fechou }` = a reação final aplicada AGORA (p/ a borda
- * reagir no WhatsApp) ou `null` se ainda há terminais pendentes / já fechou.
+ * §1 — counts ONE terminal on the campaign_link_status row and closes when all
+ * finish. Returns `{ closed }` = the final reaction applied NOW (for the edge to
+ * react on WhatsApp) or `null` if terminals are still pending / it already closed.
  *
- * Ordem (1 TX):
- *  (1) incremento atômico +1 terminal (+1 entregue se aplicável) enquanto a linha
- *      está `em_andamento`. Devolve esperados/terminais/entregues + id.
- *  (2) se terminais === esperados → fecha monotônico com CAS em ampulheta:
- *        entregues === esperados → ✅ concluido
- *        entregues === 0         → ❌ nao_disparou
- *        senão                   → ⚠️ parcial
+ * Order (1 TX):
+ *  (1) atomic increment +1 terminal (+1 delivered if applicable) while the row is
+ *      `in_progress`. Returns expected/terminal/delivered + id.
+ *  (2) if terminals === expected → close monotonically with a CAS on hourglass:
+ *        delivered === expected → ✅ completed
+ *        delivered === 0        → ❌ not_blasted
+ *        otherwise              → ⚠️ partial
  */
 export async function countCampaignTerminal(
   deps: CampaignTerminalDeps,
@@ -83,7 +83,7 @@ export async function countCampaignTerminal(
   return withAccount(
     args.accountId,
     async (tx) => {
-      // (1) incremento atômico — só enquanto a linha está aberta (em_andamento).
+      // (1) atomic increment — only while the row is open (in_progress).
       const incr = await tx.$queryRaw<
         { id: string; expected_groups: number; terminal_groups: number; delivered_groups: number }[]
       >`
@@ -98,12 +98,12 @@ export async function countCampaignTerminal(
         RETURNING id, expected_groups, terminal_groups, delivered_groups
       `;
       const row = incr[0];
-      if (!row) return { closed: null }; // linha inexistente / já fechada.
+      if (!row) return { closed: null }; // nonexistent row / already closed.
 
-      // Ainda faltam terminais → segue ⌛.
+      // Still missing terminals → stays ⌛.
       if (row.terminal_groups < row.expected_groups) return { closed: null };
 
-      // (2) último terminal: fecha monotônico (CAS em ampulheta).
+      // (2) last terminal: closes monotonically (CAS on hourglass).
       const reaction: FinalReaction =
         row.delivered_groups >= row.expected_groups
           ? "check"

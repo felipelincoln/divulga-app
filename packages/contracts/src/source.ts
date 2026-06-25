@@ -1,32 +1,32 @@
-// ORIGEM — união discriminada {campanha | disparo_rapido}.
+// SOURCE — discriminated union {campaign | quick_blast}.
 //
-// Viaja no envelope como METADADO OPACO: a fila e os chips NÃO ramificam por
-// ela no caminho de envio (tratam o pedido como opaco). Só o feedback terminal
-// é roteado pela origem de volta ao producer que a gerou.
+// Travels in the envelope as an OPAQUE METADATA: the queue and the chips do NOT
+// branch on it on the send path (they treat the job as opaque). Only the terminal
+// feedback is routed by the source back to the producer that generated it.
 // (arquitetura.md §Contratos-chave; fila-de-envios.md §O que é)
 //
-// A discriminação carrega o id do producer (campanha_id / disparo_id), que
-// também é o `batch_id` do pedido — redundante de propósito p/ o roteamento de
-// feedback ser auto-contido.
+// The discriminant carries the producer's id (campaign_id / blast_id), which is
+// also the job's `batch_id` — redundant on purpose so that feedback routing is
+// self-contained.
 
 import { z } from "zod";
 import { campaignIdSchema, blastIdSchema } from "./ids.js";
 
-/** Origem campanha: producer 1, com cooldown e política de agendamento. */
+/** Campaign source: producer 1, with cooldown and scheduling policy. */
 export const sourceCampaignSchema = z.object({
   type: z.literal("campaign"),
   campaign_id: campaignIdSchema,
 });
 export type SourceCampaign = z.infer<typeof sourceCampaignSchema>;
 
-/** Origem disparo rápido: producer 2 (web), msg crua, passagem-livre. */
+/** Quick blast source: producer 2 (web), raw msg, free passage. */
 export const sourceQuickBlastSchema = z.object({
   type: z.literal("quick_blast"),
   blast_id: blastIdSchema,
 });
 export type SourceQuickBlast = z.infer<typeof sourceQuickBlastSchema>;
 
-/** União discriminada por `tipo`. */
+/** Discriminated union by `type`. */
 export const sourceSchema = z.discriminatedUnion("type", [
   sourceCampaignSchema,
   sourceQuickBlastSchema,

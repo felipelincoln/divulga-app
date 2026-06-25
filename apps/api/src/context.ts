@@ -1,16 +1,16 @@
-// @divulga/api — CONTEXTO tRPC.
+// @divulga/api — tRPC CONTEXT.
 //
-// Monta o `ctx` de TODA request: conta implícita (single-workspace, sem auth) +
-// o PrismaClient (@divulga/db) + as DEPS de domínio já FIADAS (notificações
-// ligadas ao módulo real + o hub p/ SSE; shopee/transport p/ as ações). Os
-// routers e as ações NÃO reconstroem nada — pegam tudo daqui.
+// Assembles the `ctx` for EVERY request: implicit account (single-workspace, no
+// auth) + the PrismaClient (@divulga/db) + the WIRED domain DEPS (notifications
+// bound to the real module + the hub for SSE; shopee/transport for the actions).
+// The routers and actions DON'T rebuild anything — they take it all from here.
 //
 // 03-api-contratos §Convenções: "conta_id é implícito no servidor (injetado por
-// middleware). NUNCA viaja no body/query do cliente." → aqui é injetado UMA vez.
+// middleware). NUNCA viaja no body/query do cliente." → here it's injected ONCE.
 //
-// Testabilidade: `createContext` aceita `overrides` p/ o smoke test injetar um
-// PrismaClient/Shopee de teste sem subir infra. O produto NUNCA usa o override:
-// o default é SEMPRE o cliente REAL (criarShopeeDoEnv).
+// Testability: `createContext` accepts `overrides` so the smoke test can inject a
+// test PrismaClient/Shopee without standing up infra. The product NEVER uses the
+// override: the default is ALWAYS the REAL client (createShopeeFromEnv).
 
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -33,10 +33,10 @@ import type {
 } from "@divulga/domain";
 
 /**
- * Constrói um `NotificacoesPort` JÁ LIGADO à conta a partir das deps do módulo
- * real (`emitir`/`resolver`). É a fachada estreita que os emissores do domínio
- * (reverter, etc.) recebem como dep opcional. Best-effort: NÃO propaga throw —
- * emitir notificação é efeito colateral, nunca caminho crítico.
+ * Builds a `NotificationsPort` ALREADY BOUND to the account from the real
+ * module's deps (`emit`/`resolve`). It's the narrow facade that the domain
+ * emitters (revert, etc.) receive as an optional dep. Best-effort: does NOT
+ * propagate throws — emitting a notification is a side effect, never a critical path.
  */
 export function createNotificationsPort(
   deps: NotificationsDeps,
@@ -72,25 +72,25 @@ export function createNotificationsPort(
   };
 }
 
-/** Deps de domínio fiadas e reusadas entre requests (mesmo processo). */
+/** Domain deps wired once and reused across requests (same process). */
 export interface DomainDeps {
-  /** PrismaClient compartilhado. */
+  /** Shared PrismaClient. */
   db: PrismaClient;
-  /** Cliente Shopee REAL (sempre real; construído do ambiente). */
+  /** REAL Shopee client (always real; built from the environment). */
   shopee: ShopeeClient;
-  /** Deps do módulo de notificações (db + hub do processo). */
+  /** Notifications module deps (db + process hub). */
   notificationsDeps: NotificationsDeps;
-  /** Hub de eventos de notificação — fonte do SSE /stream/notificacoes. */
+  /** Notification event hub — source of the SSE /stream/notificacoes. */
   notificationHub: NotificationHub;
 }
 
-/** Overrides p/ teste (injeta fakes sem subir infra). */
+/** Overrides for tests (injects fakes without standing up infra). */
 export interface CreateContextOpts {
   accountId?: string;
   deps?: Partial<DomainDeps>;
 }
 
-/** Constrói (uma vez) as deps de domínio default do processo. */
+/** Builds (once) the process's default domain deps. */
 export function createDomainDeps(overrides: Partial<DomainDeps> = {}): DomainDeps {
   const db = overrides.db ?? prismaSingleton;
   const shopee = overrides.shopee ?? createShopeeFromEnv();
@@ -102,26 +102,26 @@ export function createDomainDeps(overrides: Partial<DomainDeps> = {}): DomainDep
   return { db, shopee, notificationsDeps, notificationHub: hub };
 }
 
-/** Contexto disponível em todo procedure. */
+/** Context available in every procedure. */
 export interface Context {
-  /** Conta implícita (single-workspace). NUNCA vem do cliente. */
+  /** Implicit account (single-workspace). NEVER comes from the client. */
   accountId: string;
   db: PrismaClient;
   shopee: ShopeeClient;
-  /** Deps do módulo de notificações (p/ list/marcar/contar). */
+  /** Notifications module deps (for list/mark/count). */
   notificationsDeps: NotificationsDeps;
-  /** Porta de notificações já ligada à conta (p/ as ações de domínio). */
+  /** Notifications port already bound to the account (for the domain actions). */
   notif: NotificationsPort;
-  /** Hub de eventos (SSE). */
+  /** Event hub (SSE). */
   notificationHub: NotificationHub;
-  /** Idempotency-Key do header (mutations de efeito externo). Pode ser undefined. */
+  /** Idempotency-Key from the header (external-effect mutations). May be undefined. */
   idempotencyKey?: string;
-  /** Acesso à request/reply Fastify quando houver (SSE/headers). */
+  /** Access to the Fastify request/reply when present (SSE/headers). */
   req?: FastifyRequest;
   res?: FastifyReply;
 }
 
-/** Lê o header Idempotency-Key (case-insensitive) da request, se houver. */
+/** Reads the Idempotency-Key header (case-insensitive) from the request, if any. */
 export function readIdempotencyKey(req?: FastifyRequest): string | undefined {
   const raw = req?.headers["idempotency-key"];
   if (Array.isArray(raw)) return raw[0];
@@ -129,8 +129,8 @@ export function readIdempotencyKey(req?: FastifyRequest): string | undefined {
 }
 
 /**
- * Fábrica do contexto por-request. Em produção o adapter Fastify passa
- * {req,res}; no smoke test passa-se `opts.deps` com fakes e nenhum req.
+ * Per-request context factory. In production the Fastify adapter passes
+ * {req,res}; in the smoke test `opts.deps` is passed with fakes and no req.
  */
 export function makeCreateContext(deps: DomainDeps, defaultAccountId = DEFAULT_ACCOUNT) {
   return function createContext(
@@ -151,11 +151,11 @@ export function makeCreateContext(deps: DomainDeps, defaultAccountId = DEFAULT_A
   };
 }
 
-/** Atalho p/ testes: contexto completo com deps default+overrides, sem Fastify. */
+/** Test shortcut: full context with default deps + overrides, no Fastify. */
 export function createContextDirect(opts: CreateContextOpts = {}): Context {
   const deps = createDomainDeps(opts.deps);
   return makeCreateContext(deps, opts.accountId ?? DEFAULT_ACCOUNT)({});
 }
 
-// Reexporta p/ conveniência dos routers/ações.
+// Re-exports for the convenience of the routers/actions.
 export { NOTIF_NOOP, DEFAULT_ACCOUNT };

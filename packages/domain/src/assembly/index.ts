@@ -1,17 +1,17 @@
-// @divulga/domain — módulo MONTAGEM DO POST. montagem-do-post.md.
+// @divulga/domain — POST ASSEMBLY module. montagem-do-post.md.
 //
-// Render HERMÉTICA e DETERMINÍSTICA por id_pedido: transforma
-// {produto canônico, link, cupom?, template, variáveis, preview} no `Post`
-// pronto de @divulga/contracts. Função pura (zero I/O): a camada de cima
-// (campanha) carrega os dados do banco e chama `montarPost`.
+// HERMETIC and DETERMINISTIC render by job_id: transforms
+// {canonical product, link, coupon?, template, variables, preview} into the ready
+// `Post` from @divulga/contracts. Pure function (zero I/O): the layer above
+// (campaign) loads the data from the database and calls `buildPost`.
 //
-// Garantias (do doc):
-//  - mesmo id_pedido ⇒ mesmo Post (sorteio de variável determinístico);
-//  - valores resolvidos são texto LITERAL (nunca re-parseados);
-//  - blocos {{tag}}/{{^tag}} balanceados (mal-formado é rejeitado);
-//  - cupom inaplicável/morto não entra (degrada gracioso);
-//  - preço com desconto calculado, nunca negativo;
-//  - produto inválido → RECUSA montar (não renderiza link vazio).
+// Guarantees (from the doc):
+//  - same job_id ⇒ same Post (deterministic variable draw);
+//  - resolved values are LITERAL text (never re-parsed);
+//  - {{tag}}/{{^tag}} blocks balanced (malformed is rejected);
+//  - an inapplicable/dead coupon does not enter (degrades gracefully);
+//  - discounted price computed, never negative;
+//  - invalid product → REFUSES to assemble (does not render an empty link).
 
 export { buildPost } from "./assemble.js";
 export { applyCoupon } from "./coupon.js";

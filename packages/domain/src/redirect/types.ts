@@ -1,26 +1,26 @@
-// REDIRECT — portas (ports) que a lógica de clique depende.
+// REDIRECT — the ports the click logic depends on.
 //
-// A lógica de clique é PURA e testável: não importa Prisma nem Fastify. Recebe
-// estas portas por injeção; a borda (apps/redirector) implementa os adapters
-// reais contra @divulga/db. Os testes injetam fakes em memória → exercitam toda
-// a lógica (token, append-only, 302, 404) sem subir Postgres nem servidor.
+// The click logic is PURE and testable: it imports neither Prisma nor Fastify. It
+// receives these ports by injection; the edge (apps/redirector) implements the
+// real adapters against @divulga/db. The tests inject in-memory fakes → exercise
+// all the logic (token, append-only, 302, 404) without standing up Postgres or a server.
 
-/** Hash pseudônimo do clicante (ua/ip) — calculado na borda, opaco aqui. */
+/** Pseudonymous hash of the clicker (ua/ip) — computed at the edge, opaque here. */
 export interface ClickSignature {
   uaHash?: string | null;
   ipHash?: string | null;
 }
 
-/** Wrapper de produto resolvido (redirect_wrapper) — par canônico + destino. */
+/** Resolved product wrapper (redirect_wrapper) — canonical pair + destination. */
 export interface ResolvedWrapper {
   accountId: string;
   batchId: string;
   groupId: string;
-  /** Link real do produto (reconstruído do par canônico, NUNCA o originUrl colado). */
+  /** Real product link (rebuilt from the canonical pair, NEVER the pasted originUrl). */
   destination: string;
 }
 
-/** Evento de clique de PRODUTO a gravar (APPEND-ONLY) em clique_evento. */
+/** PRODUCT click event to record (APPEND-ONLY) in clique_evento. */
 export interface ProductClickEvent {
   accountId: string;
   batchId: string;
@@ -30,7 +30,7 @@ export interface ProductClickEvent {
   ipHash?: string | null;
 }
 
-/** Evento de clique de CONVITE/captação (APPEND-ONLY) em convite_clique_evento. */
+/** INVITE/capture click event (APPEND-ONLY) in convite_clique_evento. */
 export interface InviteClickEvent {
   accountId: string;
   inviteLinkId: string;
@@ -40,46 +40,46 @@ export interface InviteClickEvent {
   noEligibleGroup: boolean;
 }
 
-/** Convite de grupo resolvido (grupo_invite_cache) p/ o 302 final. */
+/** Resolved group invite (grupo_invite_cache) for the final 302. */
 export interface ResolvedInvite {
   groupId: string;
   inviteCode: string;
 }
 
-/** Link de convite resolvido (convite_link + segredo p/ elegibilidade). */
+/** Resolved invite link (convite_link + secret for eligibility). */
 export interface ResolvedInviteLink {
   accountId: string;
   inviteLinkId: string;
   sourceLabel?: string | null;
 }
 
-// ─── Portas (implementadas na borda contra o banco; fakes nos testes) ───
+// ─── Ports (implemented at the edge against the DB; fakes in the tests) ───
 
 export interface WrapperPort {
-  /** Resolve o wrapper pelo slug (= id, o segmento da rota /r/:slug). null → 404. */
+  /** Resolves the wrapper by slug (= id, the /r/:slug route segment). null → 404. */
   resolve(slug: string): Promise<ResolvedWrapper | null>;
 }
 
 export interface ClickPort {
-  /** APPEND-ONLY: insere um clique_evento de produto. Nunca atualiza/dedup. */
+  /** APPEND-ONLY: inserts a product clique_evento. Never updates/dedups. */
   saveProduct(ev: ProductClickEvent): Promise<void>;
 }
 
 export interface InvitePort {
-  /** Resolve o link de convite pelo slug. null → 404. */
+  /** Resolves the invite link by slug. null → 404. */
   resolveLink(inviteLinkId: string): Promise<ResolvedInviteLink | null>;
   /**
-   * Escolhe o convite do MELHOR grupo elegível do link (do grupo_invite_cache).
-   * null → sem grupo elegível (página de espera). A escolha de "melhor grupo" +
-   * reserva otimista é do roteador-de-convite (fora deste módulo).
+   * Chooses the invite of the BEST eligible group for the link (from
+   * grupo_invite_cache). null → no eligible group (wait page). The "best group"
+   * choice + optimistic reservation belongs to the invite-router (outside this module).
    */
   chooseInvite(inviteLinkId: string): Promise<ResolvedInvite | null>;
-  /** APPEND-ONLY: insere um convite_clique_evento. */
+  /** APPEND-ONLY: inserts a convite_clique_evento. */
   saveCapture(ev: InviteClickEvent): Promise<void>;
 }
 
-/** Resultado HTTP que a borda traduz em resposta (sem acoplar a Fastify). */
+/** HTTP result the edge translates into a response (without coupling to Fastify). */
 export type Result =
   | { type: "redirect"; location: string }
-  | { type: "espera"; location: string } // sem grupo elegível (302 p/ página de espera)
+  | { type: "espera"; location: string } // no eligible group (302 to the wait page)
   | { type: "not_found" }; // 404

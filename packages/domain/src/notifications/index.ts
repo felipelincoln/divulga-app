@@ -1,20 +1,20 @@
-// @divulga/domain — módulo NOTIFICAÇÕES. 05-specs §"Notificações".
+// @divulga/domain — NOTIFICATIONS module. 05-specs §"Notificações".
 //
-// Registro durável e in-app dos "avisa o usuário" dos docs. Tabela única
-// `notificacao` (enum NotificacaoTipo × NotificacaoSeveridade). API:
+// Durable, in-app record of the docs' "notify the user" events. Single table
+// `notification` (enum NotificationType × NotificationSeverity). API:
 //
-//   emitir()          — cria OU coalesce (ON CONFLICT DO UPDATE, contador++);
-//                       dedup_key = hash(tipo × entidade × janela-por-tipo);
-//                       gate de relevância por tipo (grupo_descoberto exige
-//                       pedido esperando sem cobertura).
-//   resolver()        — auto-resolução pelo estado oposto (resolvidoEm).
-//   listar()          — paginado por cursor, filtrável por lida.
-//   contarNaoLidas()  — badge do sino.
-//   marcarLida()/marcarTodasLidas().
-//   onNotificacao()   — hook p/ a borda SSE (apps/api, fase front).
+//   emit()          — creates OR coalesces (ON CONFLICT DO UPDATE, counter++);
+//                     dedup_key = hash(type × entity × per-type window);
+//                     per-type relevance gate (group_discovered requires a job
+//                     waiting without coverage).
+//   resolve()       — auto-resolution by the opposite state (resolvedAt).
+//   list()          — cursor-paginated, filterable by read.
+//   countUnread()   — the bell badge.
+//   markRead()/markAllRead().
+//   onNotification()— hook for the SSE edge (apps/api, front phase).
 //
-// O barrel raiz (packages/domain/src/index.ts) será fiado depois — este é o
-// index próprio do módulo.
+// The root barrel (packages/domain/src/index.ts) will be wired later — this is
+// the module's own index.
 
 export {
   emit,

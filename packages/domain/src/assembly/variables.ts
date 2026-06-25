@@ -1,12 +1,12 @@
-// MONTAGEM §3 — biblioteca de variáveis + SORTEIO DETERMINÍSTICO. §Variáveis.
+// ASSEMBLY §3 — variable library + DETERMINISTIC DRAW. §Variáveis.
 //
-// Cada $slug tem N valores; UM é sorteado por post. O sorteio é uma função do
-// id_pedido (mesmo id_pedido ⇒ mesmo valor — estável entre retentativas; ids
-// diferentes ⇒ distribui). Lista vazia → resolve VAZIO (o sorteio nunca falha).
+// Each $slug has N values; ONE is drawn per post. The draw is a function of the
+// job_id (same job_id ⇒ same value — stable across retries; different ids ⇒
+// distributes). Empty list → resolves EMPTY (the draw never fails).
 //
-// Determinismo: hash(`divulga:variavel:<slug>:<id_pedido>`) → índice mod N.
-// O slug entra no hash p/ que dois slugs distintos não sorteiem sempre o mesmo
-// índice (descorrelaciona as variáveis entre si dentro de um mesmo pedido).
+// Determinism: hash(`divulga:variavel:<slug>:<job_id>`) → index mod N.
+// The slug enters the hash so that two distinct slugs don't always draw the same
+// index (decorrelates the variables from each other within the same job).
 
 import { createHash } from "node:crypto";
 
@@ -14,28 +14,28 @@ import type { VariableLib } from "./types.js";
 
 const NAMESPACE = "divulga:variavel:";
 
-/** Hash → inteiro não-negativo de 32 bits (estável, determinístico). */
+/** Hash → non-negative 32-bit integer (stable, deterministic). */
 function hash32(s: string): number {
   const h = createHash("sha256").update(s).digest();
-  // 4 primeiros bytes, big-endian, sem sinal.
+  // first 4 bytes, big-endian, unsigned.
   return ((h[0]! << 24) | (h[1]! << 16) | (h[2]! << 8) | h[3]!) >>> 0;
 }
 
-/** Sorteia 1 valor da variável de forma determinística por id_pedido. */
+/** Draws 1 value of the variable deterministically per job_id. */
 export function drawValue(
   slug: string,
   values: readonly string[],
   jobId: string,
 ): string {
-  if (values.length === 0) return ""; // lista vazia → vazio, nunca falha
+  if (values.length === 0) return ""; // empty list → empty, never fails
   const idx = hash32(`${NAMESPACE}${slug}:${jobId}`) % values.length;
   return values[idx]!;
 }
 
 /**
- * Resolve TODA a biblioteca de variáveis p/ este pedido → mapa slug→valor.
- * Slugs duplicados: o primeiro vence (a camada de cima garante unicidade por
- * conta, mas defendemos contra entrada repetida).
+ * Resolves the WHOLE variable library for this job → slug→value map.
+ * Duplicate slugs: the first wins (the layer above guarantees per-account
+ * uniqueness, but we defend against repeated input).
  */
 export function resolveVariables(
   variables: readonly VariableLib[],

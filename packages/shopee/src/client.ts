@@ -1,14 +1,15 @@
-// ShopeeClient — a interface pública do mecanismo Shopee.
+// ShopeeClient — the public interface of the Shopee mechanism.
 //
-// SEPARAÇÃO FÍSICA DE CAPACIDADES (a invariante central do doc):
-//   - `ClienteCentral` (chave central, só-leitura) expõe SÓ `resolver` e
-//     `buscarThumbnail`. NÃO tem método de gerar link. A impossibilidade de a
-//     chave central gerar link de afiliado é garantida pelo TIPO (não há método
-//     a chamar) E reforçada em runtime pelo flag `geraLink: false`.
-//   - `ClienteConta` (chaves da PRÓPRIA conta) é o ÚNICO que expõe
-//     `gerarLinkAfiliado`. Só existe quando há chaves da conta.
-//   - `ShopeeClient` é a fachada: sempre tem o `central`; tem `conta` só quando
-//     a conta cadastrou chaves (caso contrário, link genérico).
+// PHYSICAL SEPARATION OF CAPABILITIES (the doc's central invariant):
+//   - `CentralClient` (central key, read-only) exposes ONLY `resolve` and
+//     `fetchThumbnail`. Has NO link-generation method. The central key's
+//     inability to generate an affiliate link is guaranteed by the TYPE (no
+//     method to call) AND reinforced at runtime by the `generatesLink: false`
+//     flag.
+//   - `AccountClient` (the account's OWN keys) is the ONLY one that exposes
+//     `generateAffiliateLink`. It exists only when there are account keys.
+//   - `ShopeeClient` is the facade: always has `central`; has `account` only
+//     when the account registered keys (otherwise, generic link).
 //
 // (integracao-shopee §Dado do produto "A instância da chave central não expõe
 // geração de link — separação física de capacidades" + §Garantias "teste falha
@@ -18,13 +19,13 @@ import type { SecureThumbnail } from "./anti-ssrf.js";
 import type { ResolutionOutcome, CanonicalPair, SubIds } from "./types.js";
 
 /**
- * Uma conversion do relatório Shopee (conversionReport / validatedReport),
- * normalizada. `utmContent` traz os subIds concatenados por hífen
- * (subId1-subId2-…); a reconciliação (@divulga/domain) faz o parse posicional.
- * `receitaValidada` presente ⇒ a Shopee VALIDOU; ausente/null ⇒ projeção ao-vivo.
+ * A normalized conversion from the Shopee report (conversionReport /
+ * validatedReport). `utmContent` carries the subIds concatenated by hyphen
+ * (subId1-subId2-…); reconciliation (@divulga/domain) does the positional parse.
+ * `validatedRevenue` present ⇒ Shopee VALIDATED; absent/null ⇒ live projection.
  *
- * Estruturalmente idêntico ao `ConversionShopee` que `reconciliarComissao`
- * consome (metricas) — fechamento limpo sem acoplar domínio↔shopee por tipo.
+ * Structurally identical to the `ShopeeConversion` that `reconcileCommission`
+ * consumes (metricas) — a clean seam without coupling domain↔shopee by type.
  */
 export interface ShopeeConversion {
   readonly conversionId: string;
@@ -33,54 +34,55 @@ export interface ShopeeConversion {
   readonly validatedRevenue?: number | null;
 }
 
-/** Modo da puxada de relatório: ao-vivo (projeção) ou validado (confirmado). */
+/** Report pull mode: live (projection) or validated (confirmed). */
 export type CommissionReportMode = "live" | "validado";
 
 /**
- * Cliente da CHAVE CENTRAL — só-leitura. Resolve/valida produto e busca a
- * thumbnail segura. NÃO tem `gerarLinkAfiliado`: a separação é física, não
- * convencional. O flag `geraLink` é SEMPRE `false` aqui (assertível em runtime).
+ * CENTRAL KEY client — read-only. Resolves/validates a product and fetches the
+ * secure thumbnail. Has NO `generateAffiliateLink`: the separation is physical,
+ * not conventional. The `generatesLink` flag is ALWAYS `false` here (assertable
+ * at runtime).
  */
 export interface CentralClient {
-  /** Discriminador físico: a central NUNCA gera link. */
+  /** Physical discriminator: the central NEVER generates a link. */
   readonly generatesLink: false;
 
   /**
-   * Resolve um link cru → produto canônico OU um dos 3 desfechos. É essa
-   * resolução que VALIDA o link (resolveu → válido; inválido_definitivo →
-   * recusado; falha_transitoria → a campanha reagenda).
+   * Resolves a raw link → canonical product OR one of the 3 outcomes. It's this
+   * resolution that VALIDATES the link (resolved → valid; invalid_definitive →
+   * rejected; transient_failure → the campaign reschedules).
    */
   resolve(rawLink: string, accountId: string): Promise<ResolutionOutcome>;
 
   /**
-   * Busca a thumbnail do produto via chave central, com defesa anti-SSRF
-   * completa. Independe do auto-unfurl da Shopee e das chaves da conta.
+   * Fetches the product thumbnail via the central key, with full anti-SSRF
+   * defense. Independent of Shopee's auto-unfurl and of the account keys.
    */
   fetchThumbnail(imageUrl: string): Promise<SecureThumbnail>;
 }
 
 /**
- * Cliente das CHAVES DA CONTA — o ÚNICO portador da capacidade de gerar link de
- * afiliado. Existe só quando a conta cadastrou chaves Shopee próprias.
+ * ACCOUNT KEYS client — the ONLY bearer of the affiliate-link-generation
+ * capability. Exists only when the account registered its own Shopee keys.
  */
 export interface AccountClient {
-  /** Discriminador físico: só este gera link. */
+  /** Physical discriminator: only this one generates a link. */
   readonly generatesLink: true;
 
   /**
-   * Converte o produto em link de afiliado SOB a conta (`generateShortLink`),
-   * injetando `subId1`=campanha e `subId2`=grupo. Comissão cai na conta.
-   * Reassina a cada chamada (timestamp fresco). Lança `chaves_invalidas` se as
-   * chaves da conta falharam (→ a campanha pausa e notifica, nunca cai pra
-   * genérico em silêncio).
+   * Converts the product into an affiliate link UNDER the account
+   * (`generateShortLink`), injecting `subId1`=campaign and `subId2`=group.
+   * Commission accrues to the account. Re-signs on every call (fresh timestamp).
+   * Throws `invalid_keys` if the account keys failed (→ the campaign pauses and
+   * notifies, never silently falling back to generic).
    */
   generateAffiliateLink(product: CanonicalPair, subIds: SubIds): Promise<string>;
 
   /**
-   * Puxa o relatório de comissão DA CONTA (`conversionReport` ao-vivo /
-   * `validatedReport` confirmado), paginado por `scrollId`, assinado com as
-   * chaves da conta. Devolve a lista normalizada que `reconciliarComissao`
-   * consome. Janela ≤ 90d (integracao-shopee §Comissão).
+   * Pulls the ACCOUNT's commission report (`conversionReport` live /
+   * `validatedReport` confirmed), paginated by `scrollId`, signed with the
+   * account keys. Returns the normalized list that `reconcileCommission`
+   * consumes. Window ≤ 90d (integracao-shopee §Comissão).
    */
   pullCommissionReport(p: {
     readonly since: Date;
@@ -90,13 +92,14 @@ export interface AccountClient {
 }
 
 /**
- * Fachada do mecanismo Shopee p/ uma conta. `central` sempre presente (dado de
- * produto). `conta` presente só quando há chaves da conta (conversão opcional).
- * Quem decide CONVERTER ou não é a campanha (domain) — aqui mora só o mecanismo.
+ * Facade of the Shopee mechanism for an account. `central` always present
+ * (product data). `account` present only when there are account keys (optional
+ * conversion). The campaign (domain) decides whether to CONVERT or not — here
+ * lives only the mechanism.
  */
 export interface ShopeeClient {
   readonly kind: "real";
   readonly central: CentralClient;
-  /** Só quando a conta tem chaves Shopee próprias (estado `ativa`). */
+  /** Only when the account has its own Shopee keys (state `active`). */
   readonly account?: AccountClient;
 }

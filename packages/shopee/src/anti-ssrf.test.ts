@@ -1,5 +1,5 @@
-// Anti-SSRF — barra IP privado/loopback/link-local/metadata, valida content-type,
-// size, dimensão, aspecto e teto de redirects.
+// Anti-SSRF — blocks private/loopback/link-local/metadata IPs, validates content-type,
+// size, dimensions, aspect ratio and the redirect cap.
 
 import { describe, expect, it } from "vitest";
 
@@ -15,7 +15,7 @@ import {
 } from "./anti-ssrf.js";
 import { ShopeeError } from "./types.js";
 
-// JPEG válido com dims plantadas (SOI + SOF0 + EOI) — reusa o gerador do fake.
+// Valid JPEG with planted dims (SOI + SOF0 + EOI) — reuses the fake's generator.
 function jpeg(width: number, height: number): Buffer {
   const sof0 = Buffer.from([
     0xff, 0xc0, 0x00, 0x11, 0x08,

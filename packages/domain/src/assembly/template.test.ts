@@ -1,4 +1,4 @@
-// MONTAGEM §1 — parser + render do template (blocos, tags, hermeticidade).
+// ASSEMBLY §1 — template parser + render (blocks, tags, hermeticity).
 
 import { describe, expect, it } from "vitest";
 
@@ -6,11 +6,11 @@ import { parseTemplate, validateTemplate } from "./template-parse.js";
 import { renderTemplate, type Environment } from "./template-render.js";
 import { MalformedTemplateError } from "./types.js";
 
-// ambiente simples a partir de um mapa.
-const ambDe = (m: Record<string, string>): Environment => (slug) => m[slug];
+// simple environment from a map.
+const envFrom = (m: Record<string, string>): Environment => (slug) => m[slug];
 
 function render(body: string, m: Record<string, string>): string {
-  return renderTemplate(parseTemplate(body), ambDe(m));
+  return renderTemplate(parseTemplate(body), envFrom(m));
 }
 
 describe("parse + render — tags simples", () => {
@@ -23,7 +23,7 @@ describe("parse + render — tags simples", () => {
   });
 
   it("tag desconhecida resolve vazio (sem quebrar texto em volta)", () => {
-    expect(render("a$fooz", {})).toBe("a"); // $fooz consumido como tag → vazio; nada após
+    expect(render("a$fooz", {})).toBe("a"); // $fooz consumed as a tag → empty; nothing after
     expect(render("a $foo z", {})).toBe("a  z");
   });
 });

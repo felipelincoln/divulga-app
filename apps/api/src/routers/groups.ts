@@ -1,23 +1,23 @@
-// @divulga/api — router GRUPOS.
+// @divulga/api — GROUPS router.
 //
-// 03-api-contratos §4. Entidade Grupo é a VISÃO GLOBAL reconciliada pelo
-// discovery do transporte; criação é SÓ via discovery (sem POST manual). Aqui
-// vivem: o ciclo-de-vida manual do grupo (PATCH/marcar-curado/arquivar +
-// enable/disable) e a CURADORIA POR CHIP (chip×grupo.podeEnviar — GET/PUT).
+// 03-api-contratos §4. The Group entity is the GLOBAL VIEW reconciled by the
+// transport discovery; creation is ONLY via discovery (no manual POST). Here
+// live: the group's manual lifecycle (PATCH/mark-curated/archive +
+// enable/disable) and the PER-CHIP CURATION (chip×group.canSend — GET/PUT).
 //
-// REGRAS GERAIS espelhadas dos exemplares (campanhas.ts / chips.ts):
-//  - conta_id NUNCA vem do input — sai de ctx.contaId (single-workspace).
-//  - toda query de domínio roda sob withConta (RLS por conta).
-//  - listas paginadas → { items, nextCursor } (keyset).
-//  - DELETE/arquivar = soft (estado=arquivado); NUNCA hard-delete (06-ciclo-vida).
+// GENERAL RULES mirrored from the exemplars (campanhas.ts / chips.ts):
+//  - account_id NEVER comes from the input — it comes from ctx.accountId (single-workspace).
+//  - every domain query runs under withAccount (per-account RLS).
+//  - paginated lists → { items, nextCursor } (keyset).
+//  - DELETE/archive = soft (state=archived); NEVER hard-delete (06-ciclo-vida).
 //
-// O grupo tem DOIS ciclos ortogonais (schema): `membership` (GrupoMembership,
-// dirigido pelo discovery) e `estado` (EstadoCiclo, dirigido pelo usuário). O
-// filtro/marcar-curado opera sobre `membership`; arquivar/enable/disable sobre
-// `estado`. A curadoria é a relação ChipGrupo.podeEnviar.
+// The group has TWO orthogonal cycles (schema): `membership` (GroupMembership,
+// driven by discovery) and `state` (LifecycleState, driven by the user). The
+// filter/mark-curated operates on `membership`; archive/enable/disable on
+// `state`. Curation is the ChipGroup.canSend relation.
 //
-// rediscover depende do groupFetchAllParticipating no próximo open do socket
-// (frente transporte): // WIRE-RUNTIME — aqui só sinalizamos o pedido.
+// rediscover depends on groupFetchAllParticipating on the socket's next open
+// (transport front): // WIRE-RUNTIME — here we only signal the request.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -65,7 +65,7 @@ const curateChipInput = z.object({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const groupsRouter = router({
-  // ── LISTA GLOBAL (reconciliada, paginada) ───────────────────────────────────
+  // ── GLOBAL LIST (reconciled, paginated) ─────────────────────────────────────
   list: publicProcedure
     .input(
       cursorInput
@@ -83,7 +83,7 @@ export const groupsRouter = router({
           tx.group.findMany({
             where: {
               accountId: ctx.accountId,
-              // por padrão esconde arquivados; filtro explícito sobrepõe.
+              // by default hides archived; an explicit filter overrides.
               ...(input?.state
                 ? { state: input.state }
                 : { state: { not: "archived" } }),
@@ -103,7 +103,7 @@ export const groupsRouter = router({
       };
     }),
 
-  // ── DETALHE (+ qual chip atende + métricas resumidas) ───────────────────────
+  // ── DETAIL (+ which chip serves it + summary metrics) ───────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
@@ -114,8 +114,8 @@ export const groupsRouter = router({
             where: { id: input.id },
             include: {
               preferredChip: true,
-              assignment: true, // chip preferido/fallback (read-only, da orquestração)
-              chipGroups: true, // curadoria por chip (podeEnviar/isAdmin/participa)
+              assignment: true, // preferred/fallback chip (read-only, from orchestration)
+              chipGroups: true, // per-chip curation (canSend/isAdmin/participates)
             },
           }),
         ctx.db,
@@ -124,9 +124,9 @@ export const groupsRouter = router({
       return g;
     }),
 
-  // ── EDITA (PATCH parcial — só colunas reais do schema) ──────────────────────
-  // Atribuição (chip_atual/coberto) é read-only (vem da orquestração); aqui o
-  // usuário só ajusta o que lhe pertence: habilitado + preferência de chip.
+  // ── EDIT (partial PATCH — only real schema columns) ─────────────────────────
+  // Assignment (current_chip/covered) is read-only (comes from orchestration);
+  // here the user only adjusts what belongs to them: enabled + chip preference.
   update: publicProcedure
     .input(editGroupInput)
     .mutation(async ({ ctx, input }) => {
@@ -146,7 +146,7 @@ export const groupsRouter = router({
       );
     }),
 
-  // ── MARCAR CURADO (ciclo de membership manual) ──────────────────────────────
+  // ── MARK CURATED (manual membership cycle) ──────────────────────────────────
   markCurated: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -161,7 +161,7 @@ export const groupsRouter = router({
       );
     }),
 
-  // ── ARQUIVAR = soft delete (ciclo de vida do usuário) ───────────────────────
+  // ── ARCHIVE = soft delete (user lifecycle) ──────────────────────────────────
   archive: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -176,7 +176,7 @@ export const groupsRouter = router({
       );
     }),
 
-  // ── ENABLE / DISABLE (ciclo de vida — desativado não recebe envios) ─────────
+  // ── ENABLE / DISABLE (lifecycle — disabled receives no sends) ───────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -205,17 +205,17 @@ export const groupsRouter = router({
       );
     }),
 
-  // ── RESSINCRONIZAR — botão "Atualizar" (re-fetch grupos+membros + reaper) ────
-  // Snapshot COMPLETO por chip vivo + reconcilia: pega grupo NOVO, atualiza a
-  // contagem de membros e REAPA grupo que o chip deixou. No all-in-one alcança os
-  // sockets vivos; em deploy split é no-op (chips:0). §refresh-membros.
+  // ── RESYNC — "Refresh" button (re-fetch groups+members + reaper) ────────────
+  // FULL snapshot per live chip + reconcile: picks up NEW groups, updates the
+  // member count and REAPS groups the chip has left. In all-in-one it reaches the
+  // live sockets; in a split deploy it's a no-op (chips:0). §refresh-membros.
   resync: publicProcedure.mutation(async ({ ctx }) => {
     return resyncAccountGroups(ctx.accountId);
   }),
 
-  // ── CURADORIA POR CHIP — GET (grupos do snapshot do chip) ───────────────────
+  // ── PER-CHIP CURATION — GET (groups from the chip's snapshot) ───────────────
   // 03-api §4: GET /chips/:id/grupos → [{ grupoId, jid, subject, podeEnviar }].
-  // A curadoria vive na relação chip×grupo (ChipGrupo.podeEnviar).
+  // Curation lives in the chip×group relation (ChipGroup.canSend).
   chipGroups: publicProcedure
     .input(z.object({ id: z.string().uuid() })) // chipId
     .query(async ({ ctx, input }) => {
@@ -241,10 +241,10 @@ export const groupsRouter = router({
       };
     }),
 
-  // ── CURADORIA POR CHIP — PUT (substitui o set de podeEnviar) ────────────────
-  // 03-api §4: PUT /chips/:id/grupos. Curadoria = elegibilidade (NÃO atribuição,
-  // que é runtime read-only). Aplica podeEnviar item-a-item sobre as relações
-  // existentes do chip (relações nascem do discovery — não criamos aqui).
+  // ── PER-CHIP CURATION — PUT (replaces the canSend set) ──────────────────────
+  // 03-api §4: PUT /chips/:id/grupos. Curation = eligibility (NOT assignment,
+  // which is runtime read-only). Applies canSend item-by-item over the chip's
+  // existing relations (relations are born from discovery — we don't create them here).
   curateChip: publicProcedure
     .input(curateChipInput)
     .mutation(async ({ ctx, input }) => {
@@ -271,22 +271,22 @@ export const groupsRouter = router({
       );
     }),
 
-  // ── REDISCOVER (re-lê groupFetchAllParticipating no próximo open) ───────────
-  // WIRE-RUNTIME: o discovery real roda na frente TRANSPORTE (hook onGroups do
-  // socket vivo). Aqui só registramos o pedido; a reconciliação chega via
-  // discovery. Mantém o contrato POST /chips/:id/grupos/rediscover.
+  // ── REDISCOVER (re-reads groupFetchAllParticipating on the next open) ───────
+  // WIRE-RUNTIME: the real discovery runs on the TRANSPORT front (the live
+  // socket's onGroups hook). Here we only register the request; the
+  // reconciliation arrives via discovery. Keeps the POST /chips/:id/grupos/rediscover contract.
   rediscover: publicProcedure
     .input(z.object({ id: z.string().uuid() })) // chipId
     .mutation(async ({ ctx, input }) => {
-      // garante que o chip existe nesta conta antes de sinalizar.
+      // ensure the chip exists in this account before signaling.
       const chip = await withAccount(
         ctx.accountId,
         (tx) => tx.chip.findUnique({ where: { id: input.id }, select: { id: true } }),
         ctx.db,
       );
       if (!chip) throw new TRPCError({ code: "NOT_FOUND", message: "chip não encontrado" });
-      // WIRE-RUNTIME: enfileirar groupFetchAllParticipating no próximo open do
-      // transporte do chip e reconciliar Grupo/ChipGrupo a partir do snapshot.
+      // WIRE-RUNTIME: enqueue groupFetchAllParticipating on the chip transport's
+      // next open and reconcile Group/ChipGroup from the snapshot.
       return { requested: true, chipId: input.id };
     }),
 });

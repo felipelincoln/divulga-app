@@ -1,9 +1,10 @@
-// @divulga/transport — interface Transport (envio WhatsApp) + impl REAL Baileys.
+// @divulga/transport — Transport interface (WhatsApp send) + REAL Baileys impl.
 //
-// O contrato `Transport` (hooks crus por número) é dono de @divulga/contracts;
-// este package só IMPLEMENTA (BaileysTransport real, REAL-ONLY) e expõe a factory
-// `criarTransporte` que SEMPRE constrói o Baileys real — sem toggle, sem fake.
-// Acompanha o echo-guard durável (chip_outbound_durable) que sobrevive a restart.
+// The `Transport` contract (raw per-number hooks) is owned by @divulga/contracts;
+// this package only IMPLEMENTS it (real BaileysTransport, REAL-ONLY) and exposes
+// the `createTransport` factory that ALWAYS builds the real Baileys — no toggle,
+// no fake. Ships with the durable echo-guard (chip_outbound_durable) that survives
+// a restart.
 
 export const PACKAGE_NAME = "@divulga/transport";
 
@@ -14,30 +15,30 @@ export type {
   LabeledTransport,
 } from "./factory.js";
 
-// Implementação REAL.
+// REAL implementation.
 export { BaileysTransport } from "./baileys.js";
 export type { BaileysTransportDeps } from "./baileys.js";
 
-// Echo-guard durável + stores. A impl Postgres mora em "@divulga/transport/prisma"
-// (subpath) p/ não arrastar @divulga/db a quem só usa o store in-memory.
+// Durable echo-guard + stores. The Postgres impl lives in "@divulga/transport/prisma"
+// (subpath) so it doesn't drag @divulga/db onto whoever only uses the in-memory store.
 export {
   createEchoGuard,
   InMemoryOutboundStore,
 } from "./echo-guard.js";
 export type { EchoGuard, OutboundStore } from "./echo-guard.js";
 
-// Store durável Postgres do echo-guard (chip_outbound_durable). Importa
-// @divulga/db, então só os runners de produção que querem durabilidade real o
-// usam — o núcleo testável segue no in-memory store acima.
+// Durable Postgres store for the echo-guard (chip_outbound_durable). Imports
+// @divulga/db, so only the production runners that want real durability use it —
+// the testable core stays on the in-memory store above.
 export { prismaEchoStore } from "./echo-guard-prisma.js";
 export type { PrismaOutboundStoreDeps } from "./echo-guard-prisma.js";
 
-// Re-exporta a interface Transport de @divulga/contracts por conveniência.
+// Re-exports the Transport interface from @divulga/contracts for convenience.
 export type {
   Transport,
   AuthStore,
   TransportConfig,
-  // Port irmão p/ o roteador-de-convite (leituras de grupo via chip admin).
+  // Sibling port for the invite-router (group reads via admin chip).
   GroupReaderTransport,
   GroupMetadata,
   GroupReadError,

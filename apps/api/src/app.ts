@@ -1,8 +1,8 @@
-// @divulga/api — APP ROUTER raiz.
+// @divulga/api — root APP ROUTER.
 //
-// Combina TODOS os routers (exemplares + stubs) num único appRouter e exporta o
-// type `AppRouter` (consumido pelo front via @trpc/client — inferência ponta-a-
-// ponta, sem codegen). Os caminhos casam com as áreas de 03-api-contratos.
+// Combines ALL routers (exemplars + stubs) into a single appRouter and exports
+// the `AppRouter` type (consumed by the front via @trpc/client — end-to-end
+// inference, no codegen). The paths match the areas of 03-api-contratos.
 
 import { router } from "./trpc.js";
 
@@ -18,11 +18,11 @@ import { configRouter } from "./routers/config.js";
 import { homeRouter } from "./routers/home.js";
 
 export const appRouter = router({
-  // EXEMPLARES (completos).
+  // EXEMPLARS (complete).
   start: homeRouter,
   campaigns: campaignsRouter,
   chips: chipsRouter,
-  // STUBS (preencher na próxima fase — ver cabeçalho de cada arquivo).
+  // STUBS (to fill in the next phase — see each file's header).
   blast: blastRouter,
   groups: groupsRouter,
   library: libraryRouter,
@@ -32,5 +32,5 @@ export const appRouter = router({
   config: configRouter,
 });
 
-/** Tipo do router raiz — importado pelo cliente p/ inferência ponta-a-ponta. */
+/** The root router's type — imported by the client for end-to-end inference. */
 export type AppRouter = typeof appRouter;

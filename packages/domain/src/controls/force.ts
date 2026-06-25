@@ -1,28 +1,30 @@
-// CONTROLES §1 — FORÇAR ENVIO. controles.md §"Forçar envio" / campanha.md §Forçar.
+// CONTROLS §1 — FORCE SEND. controles.md §"Forçar envio" / campanha.md §Forçar.
 //
-// Override EXPLÍCITO e AUDITADO, por link: manda divulgar um (produto × grupo)
-// que seria barrado pelo cooldown/dedup da campanha. A ação MORA na campanha (é
-// quem deduplica): Controles pede à campanha p/ pular a checagem de cooldown e
-// emitir um pedido com o discriminador de força (`forcado_seq`) no id_pedido.
+// EXPLICIT and AUDITED override, per link: forces the blast of a (product ×
+// group) that the campaign's cooldown/dedup would block. The action LIVES in the
+// campaign (which is what dedups): Controls asks the campaign to skip the cooldown
+// check and emit a job with the force discriminator (`forced_seq`) in the job_id.
 //
-// Garantias travadas:
-//  - id DISTINTO: forcado_seq no id_pedido ⇒ escapa da reserva-tentativa normal e
-//    sai como envio novo (idPedidoForcado != idPedidoCampanha do mesmo ciclo).
-//  - NÃO DOBRA: forcado_seq = hash(idempotency_key) ⇒ double-click no mesmo Forçar
-//    reusa o mesmo id_pedido; a fila faz upsert idempotente. A auditoria
-//    acao_forcar é única por (conta × idempotency_key) ⇒ replay = no-op.
-//  - BLOQUEIO por original em voo: se há pedido ORIGINAL (forcado_seq='') ainda
-//    NÃO-TERMINAL p/ (produto × grupo × ciclo), o force é recusado ("já há um
-//    envio a caminho") — evita duas entregas quase simultâneas.
-//  - SÓ CAMPANHA: o disparo rápido não tem cooldown/dedup p/ furar — Forçar não
-//    se aplica a ele (não há rota de força no disparo).
-//  - Reserva própria: o pedido forçado grava sua reserva_cooldown com o
-//    discriminador (forcado_seq != ''), que convive com a reserva normal sem
-//    colidir. Confirmar/reabrir essa reserva ao ENTREGAR é o handler de feedback
-//    da campanha (mesma regra do ciclo normal) — fora do escopo de Controles.
+// Locked guarantees:
+//  - DISTINCT id: forced_seq in the job_id ⇒ escapes the normal attempt-reservation
+//    and goes out as a fresh send (forcedJobId != campaignJobId of the same cycle).
+//  - NO DOUBLING: forced_seq = hash(idempotency_key) ⇒ a double-click on the same
+//    Force reuses the same job_id; the queue does an idempotent upsert. The
+//    force_action audit is unique per (account × idempotency_key) ⇒ replay = no-op.
+//  - BLOCK on original in flight: if there's an ORIGINAL job (forced_seq='') still
+//    NON-TERMINAL for (product × group × cycle), the force is refused ("a send is
+//    already on the way") — avoids two near-simultaneous deliveries.
+//  - CAMPAIGN ONLY: the quick blast has no cooldown/dedup to bypass — Force does
+//    not apply to it (there's no force route in the blast).
+//  - Own reservation: the forced job writes its cooldown_reservation with the
+//    discriminator (forced_seq != ''), which coexists with the normal reservation
+//    without colliding. Confirming/reopening that reservation on DELIVERY is the
+//    campaign's feedback handler (same rule as the normal cycle) — out of scope
+//    for Controls.
 //
-// Tudo (reserva-forçada + pedido + outbox + acao_forcar) numa ÚNICA TX por grupo:
-// nunca reserva-fantasma nem auditoria-sem-pedido; o relay (§4) deposita à fila.
+// Everything (forced-reservation + job + outbox + force_action) in a SINGLE TX per
+// group: never a phantom reservation nor an audit-without-job; the relay (§4)
+// deposits to the queue.
 
 import { Prisma, withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
@@ -34,34 +36,34 @@ import { deriveForcedSeq, forcedJobId } from "./ids.js";
 
 export interface ForceDeps {
   db: PrismaClient;
-  /** Relógio injetável (testes determinísticos). Default = new Date(). */
+  /** Injectable clock (deterministic tests). Default = new Date(). */
   now?: () => Date;
 }
 
 /**
- * Entrada da ação de Forçar — um (produto canônico × grupo) específico de uma
- * campanha, já resolvido e com o post montado pelo chamador (Controles não monta
- * nem resolve: ele ACIONA). O `post` é o envelope tipado já renderizado.
+ * Input to the Force action — a specific (canonical product × group) of a
+ * campaign, already resolved with the post built by the caller (Controls neither
+ * builds nor resolves: it ACTS). The `post` is the already-rendered typed envelope.
  */
 export interface ForceInput {
   accountId: string;
   campaignId: string;
-  /** Link cru forçado (auditoria). */
+  /** Forced raw link (audit). */
   rawLink: string;
   canonicalProductId: string;
   groupId: string;
-  /** Idempotency-key da AÇÃO de forçar (vinda do cliente). Deriva o forcado_seq. */
+  /** Idempotency-key of the force ACTION (from the client). Derives the forced_seq. */
   idempotencyKey: string;
-  /** Quem forçou (auditoria). */
+  /** Who forced it (audit). */
   who: string;
-  /** Post já montado (envelope tipado). */
+  /** Already-built post (typed envelope). */
   post: Job["post"];
   templateVersion?: number;
-  /** rate_key do pedido (campanha: = grupo). */
+  /** The job's rate_key (campaign: = group). */
   rateKey: string;
-  /** Política de disparo da campanha (ausente = passagem-livre). */
+  /** The campaign's blast policy (absent = free-pass). */
   blastPolicy?: Job["blast_policy"];
-  /** Duração do cooldown vigente (p/ derivar o ciclo). Default 12h. */
+  /** Duration of the active cooldown (to derive the cycle). Default 12h. */
   cooldownDurationMs?: number;
 }
 
@@ -70,7 +72,7 @@ export type ForceResult =
       result: "forced";
       jobId: string;
       forcedSeq: string;
-      /** true se a ação já existia (double-click) — pedido reusado, sem dobrar. */
+      /** true if the action already existed (double-click) — job reused, no doubling. */
       alreadyExisted: boolean;
     }
   | {
@@ -80,12 +82,12 @@ export type ForceResult =
 
 const DEFAULT_COOLDOWN_MS = 43_200_000; // 12h
 
-/** Estados NÃO-terminais do pedido (original "ainda vivo"). */
+/** NON-terminal job states (original "still alive"). */
 const NON_TERMINAL_STATES = ["pending"] as const;
 
 /**
- * Força o envio de um (produto × grupo). Atômico e idempotente por
- * idempotency_key. Retorna `bloqueado` se há original não-terminal em voo.
+ * Forces the send of a (product × group). Atomic and idempotent per
+ * idempotency_key. Returns `blocked` if a non-terminal original is in flight.
  */
 export async function force(
   deps: ForceDeps,
@@ -106,8 +108,8 @@ export async function force(
   return withAccount(
     e.accountId,
     async (tx) => {
-      // (0) IDEMPOTÊNCIA da ação: se esta idempotency_key já gerou um acao_forcar,
-      //     o pedido já foi emitido — retorna o mesmo id sem dobrar.
+      // (0) ACTION IDEMPOTENCY: if this idempotency_key already produced a
+      //     force_action, the job was already emitted — return the same id, no doubling.
       const alreadyForced = await tx.forceAction.findUnique({
         where: {
           accountId_idempotencyKey: {
@@ -126,9 +128,9 @@ export async function force(
         };
       }
 
-      // (1) BLOQUEIO por original em voo: há pedido ORIGINAL (forcado_seq='')
-      //     ainda NÃO-terminal p/ (produto × grupo × ciclo)? A reserva normal
-      //     guarda o id_pedido do original; checamos o estado desse pedido.
+      // (1) BLOCK on original in flight: is there an ORIGINAL job (forced_seq='')
+      //     still NON-terminal for (product × group × cycle)? The normal reservation
+      //     holds the original's job_id; we check that job's state.
       const originalReservation = await tx.cooldownReservation.findUnique({
         where: {
           accountId_canonicalProductId_groupId_cooldownCycle_forcedSeq: {
@@ -154,8 +156,8 @@ export async function force(
         }
       }
 
-      // (2) RESERVA-FORÇADA própria — INSERT ON CONFLICT DO NOTHING com o
-      //     discriminador (forcado_seq != ''). Convive com a reserva normal.
+      // (2) Own FORCED-RESERVATION — INSERT ON CONFLICT DO NOTHING with the
+      //     discriminator (forced_seq != ''). Coexists with the normal reservation.
       await tx.$executeRaw`
         INSERT INTO reservation_cooldown
           (account_id, canonical_product_id, group_id, cooldown_cycle, forced_seq,
@@ -167,7 +169,7 @@ export async function force(
         DO NOTHING
       `;
 
-      // (3) PEDIDO + OUTBOX na MESMA TX (idempotente por id_pedido).
+      // (3) JOB + OUTBOX in the SAME TX (idempotent per job_id).
       const envelope: Job = {
         job_id: jobId,
         account_id: e.accountId as Job["account_id"],
@@ -195,8 +197,8 @@ export async function force(
         skipDuplicates: true,
       });
 
-      // (4) AUDITORIA acao_forcar — única por (conta × idempotency_key). É a
-      //     barreira durável da idempotência: a checagem (0) a lê na volta.
+      // (4) force_action AUDIT — unique per (account × idempotency_key). It's the
+      //     durable idempotency barrier: check (0) reads it on the way back.
       await tx.forceAction.create({
         data: {
           accountId: e.accountId,

@@ -1,11 +1,11 @@
-// PRODUCERS — carregadores do CampanhaSnapshot a partir do banco.
+// PRODUCERS — loaders of the CampaignSnapshot from the database.
 //
-// Fiação fina de LEITURA: monta o `CampanhaSnapshot` (template/cupom/variáveis/
-// grupos elegíveis/preview/cooldown) que o pipeline consome. Vive aqui (domínio)
-// e não na api porque DUAS bordas precisam dele:
-//   - a api (colagem manual)         → por `campanhaId`;
-//   - o worker (ingestão onInbound)  → por `grupoEntradaJid`.
-// Os dois reusam a MESMA montagem (`montarSnapshot`) — sem divergência.
+// Fine READ wiring: builds the `CampaignSnapshot` (template/coupon/variables/
+// eligible groups/preview/cooldown) that the pipeline consumes. Lives here (domain)
+// and not in the api because TWO edges need it:
+//   - the api (manual paste)         → by `campaignId`;
+//   - the worker (onInbound ingest)  → by `entryGroupJid`.
+// Both reuse the SAME builder (`buildSnapshot`) — no divergence.
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient, Prisma } from "@divulga/db";
@@ -14,7 +14,7 @@ import type { AccountId, GroupId } from "@divulga/queue";
 import type { Coupon, VariableLib } from "../assembly/types.js";
 import type { CampaignSnapshot } from "./types.js";
 
-/** Linha de campanha já com os includes que a montagem precisa. */
+/** Campaign row already with the includes the builder needs. */
 type CampaignWithInclude = Prisma.CampaignGetPayload<{
   include: { template: true; coupon: true; groups: { include: { group: true } } };
 }>;
@@ -26,8 +26,8 @@ const SNAPSHOT_INCLUDE = {
 } satisfies Prisma.CampaignInclude;
 
 /**
- * Monta o `CampanhaSnapshot` a partir da linha de campanha (com includes) e da
- * conta. Pura LEITURA — sem efeitos. Compartilhada pelos dois carregadores.
+ * Builds the `CampaignSnapshot` from the campaign row (with includes) and the
+ * account. Pure READ — no effects. Shared by both loaders.
  */
 async function buildSnapshot(
   tx: Prisma.TransactionClient,
@@ -38,7 +38,7 @@ async function buildSnapshot(
   const cooldownDurationMs =
     c.cooldownDurationOverrideMs ?? account?.cooldownDurationMs ?? 43_200_000;
 
-  // grupos-alvo elegíveis (estado ativo, membership ∈ {ativo,curado}, habilitado).
+  // eligible target groups (active state, membership ∈ {active,curated}, enabled).
   const groups: GroupId[] = c.groups
     .filter(
       (cg) =>
@@ -48,7 +48,7 @@ async function buildSnapshot(
     )
     .map((cg) => cg.groupId as GroupId);
 
-  // variáveis da conta (slug → valores).
+  // account variables (slug → values).
   const vars = await tx.variable.findMany({
     where: { accountId, state: "active" },
     include: { values: true },
@@ -105,7 +105,7 @@ async function buildSnapshot(
 }
 
 /**
- * Carrega o snapshot da campanha do banco por `campanhaId` (rota colagem da api).
+ * Loads the campaign snapshot from the database by `campaignId` (the api paste route).
  */
 export async function loadCampaignSnapshot(
   db: PrismaClient,
@@ -127,12 +127,12 @@ export async function loadCampaignSnapshot(
 }
 
 /**
- * Resolve a campanha ATIVA que escuta um grupo de entrada e devolve seu snapshot
- * (rota ingestão `onInbound` do worker). Casa o `grupoEntradaJid`:
- *   - `conta.grupoEntradaJid === grupoEntradaJid` (modelo central de 1 grupo), OU
- *   - `campanha.fonteConfig.grupo_entrada_jid === grupoEntradaJid` (por-campanha).
- * Empate (>1 ativa) → mais recente (determinístico). Nenhuma → null
- * (`onInbound` devolve `ignorado_sem_campanha`).
+ * Resolves the ACTIVE campaign that listens to an entry group and returns its
+ * snapshot (the worker's `onInbound` ingest route). Matches the `entryGroupJid`:
+ *   - `account.entryGroupJid === entryGroupJid` (central 1-group model), OR
+ *   - `campaign.sourceConfig.entry_group_jid === entryGroupJid` (per-campaign).
+ * Tie (>1 active) → most recent (deterministic). None → null
+ * (`onInbound` returns `ignored_no_campaign`).
  */
 export async function loadCampaignByEntryGroup(
   db: PrismaClient,
@@ -148,8 +148,8 @@ export async function loadCampaignByEntryGroup(
       });
       const central = account?.entryGroupJid === entryGroupJid;
 
-      // Campanhas ativas com fonte=grupo_entrada (ordenadas mais-recente-primeiro
-      // p/ desempate determinístico).
+      // Active campaigns with source=entry_group (ordered most-recent-first for
+      // deterministic tie-breaking).
       const candidates = await tx.campaign.findMany({
         where: {
           accountId,
@@ -162,9 +162,9 @@ export async function loadCampaignByEntryGroup(
       });
 
       const target = candidates.find((c) => {
-        // modelo central: a conta tem 1 grupo de entrada → qualquer campanha ativa casa.
+        // central model: the account has 1 entry group → any active campaign matches.
         if (central) return true;
-        // por-campanha: fonteConfig.grupo_entrada_jid casa o jid.
+        // per-campaign: sourceConfig.entry_group_jid matches the jid.
         const cfg = c.sourceConfig as { entry_group_jid?: string } | null;
         return cfg?.entry_group_jid === entryGroupJid;
       });

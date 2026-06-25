@@ -57,17 +57,16 @@ import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TELA Templates — biblioteca de templates de mensagem (trpc.biblioteca.templates).
+// Templates SCREEN — message template library (trpc.library.templates).
 //
-// Tabela + CRUD. O editor (Sheet) tem um Textarea do corpo (variáveis com prefixo
-// $ — $nome_produto / $preco — e blocos {{cupom}}..{{/cupom}} / {{^cupom}}),
-// botão "Validar"
-// (templates.validar) e "Prévia" (templates.preview com produto exemplo do
-// backend → renderiza o texto). Aba "Variáveis" lista as tags do sistema +
-// $variáveis do user (templates.tags).
+// Table + CRUD. The editor (Sheet) has a body Textarea (variables prefixed with
+// $ — $nome_produto / $preco — and {{cupom}}..{{/cupom}} / {{^cupom}} blocks), a
+// "Validate" button (templates.validate) and "Preview" (templates.preview with a
+// sample product from the backend → renders the text). The "Variables" tab lists
+// the system tags + the user's $variables (templates.tags).
 //
-// PADRÃO: useTRPC() → queryOptions/mutationOptions; listas = { items, nextCursor };
-// invalidação via trpc.<...>.pathFilter() no onSuccess.
+// PATTERN: useTRPC() → queryOptions/mutationOptions; lists = { items, nextCursor };
+// invalidation via trpc.<...>.pathFilter() in onSuccess.
 // ─────────────────────────────────────────────────────────────────────────────
 
 type TemplateRow = {
@@ -79,8 +78,8 @@ type TemplateRow = {
   state: string
 }
 
-// Estados do backend (espelha biblioteca: ativo | desabilitado | arquivado).
-// A lista nunca traz "arquivado" (filtrado no router).
+// Backend states (mirrors the library: active | disabled | archived).
+// The list never brings "archived" (filtered in the router).
 const stateInfo: Record<string, { label: string; dot: string }> = {
   active: { label: 'Ativo', dot: 'bg-green-500' },
   disabled: { label: 'Desabilitado', dot: 'bg-muted-foreground' },
@@ -101,7 +100,7 @@ function StateBadge({ state }: { state: string }) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Aba "Variáveis" — tags do sistema + $variáveis do user (templates.tags).
+// "Variables" tab — system tags + the user's $variables (templates.tags).
 // ═════════════════════════════════════════════════════════════════════════════
 function VariablesTab({ onInsert }: { onInsert: (tag: string) => void }) {
   const trpc = useTRPC()
@@ -188,7 +187,7 @@ function VariablesTab({ onInsert }: { onInsert: (tag: string) => void }) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Editor (Sheet) — criar/editar template. Validar + Prévia + Variáveis.
+// Editor (Sheet) — create/edit a template. Validate + Preview + Variables.
 // ═════════════════════════════════════════════════════════════════════════════
 function TemplateEditor({
   open,
@@ -197,14 +196,14 @@ function TemplateEditor({
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
-  template: TemplateRow | null // null = criando
+  template: TemplateRow | null // null = creating
 }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
   const [name, setName] = useState('')
   const [body, setBody] = useState('')
-  // resultado de validar: null = não validado ainda
+  // validation result: null = not validated yet
   const [validation, setValidation] = useState<{
     ok: boolean
     errors: Array<{ row: number; msg: string }>
@@ -213,8 +212,8 @@ function TemplateEditor({
 
   const editing = template !== null
 
-  // Sincroniza o form ao (re)abrir o sheet.
-  // Usa key no <Sheet content> via prop `template?.id` para resetar — ver render.
+  // Syncs the form when (re)opening the sheet.
+  // Uses a key on <Sheet content> via the `template?.id` prop to reset — see render.
   function resetForm() {
     setName(template?.name ?? '')
     setBody(template?.body ?? '')
@@ -240,9 +239,9 @@ function TemplateEditor({
   const previewMutation = useMutation(
     trpc.library.templates.preview.mutationOptions({
       onSuccess: (res) => {
-        // montarPost devolve { post, templateVersion }. `post` é o objeto
-        // renderizado; o texto fica em post.texto (WIRE: confirmar shape exato
-        // de `post` no domínio montarPost — usamos texto/legenda como fallback).
+        // buildPost returns { post, templateVersion }. `post` is the rendered
+        // object; the text lives in post.texto (WIRE: confirm the exact shape of
+        // `post` in the buildPost domain — we use texto/legenda as fallback).
         const p = res.post as unknown as Record<string, unknown>
         const text =
           (typeof p?.texto === 'string' && p.texto) ||
@@ -306,7 +305,7 @@ function TemplateEditor({
     >
       <SheetContent
         className='flex w-full flex-col gap-0 sm:max-w-2xl'
-        // remonta o conteúdo por template → form sempre fresco
+        // remounts the content per template → form always fresh
         key={template?.id ?? 'novo'}
       >
         <SheetHeader>
@@ -346,7 +345,7 @@ function TemplateEditor({
               </TabsTrigger>
             </TabsList>
 
-            {/* ── CORPO ────────────────────────────────────────────────────── */}
+            {/* ── BODY ─────────────────────────────────────────────────────── */}
             <TabsContent value='editor' className='space-y-3'>
               <Textarea
                 value={body}
@@ -378,9 +377,9 @@ function TemplateEditor({
                   onClick={() =>
                     previewMutation.mutate({
                       body,
-                      // produto/cupom de exemplo: o backend usa defaults
-                      // próprios quando não enviamos. WIRE: oferecer ao user
-                      // escolher um produto real numa fase futura.
+                      // sample product/coupon: the backend uses its own defaults
+                      // when we don't send any. WIRE: offer the user to pick a
+                      // real product in a future phase.
                     })
                   }
                   disabled={previewMutation.isPending}
@@ -419,7 +418,7 @@ function TemplateEditor({
               )}
             </TabsContent>
 
-            {/* ── PRÉVIA ───────────────────────────────────────────────────── */}
+            {/* ── PREVIEW ──────────────────────────────────────────────────── */}
             <TabsContent value='preview'>
               {previewMutation.isPending ? (
                 <Skeleton className='h-40 w-full' />
@@ -442,7 +441,7 @@ function TemplateEditor({
               )}
             </TabsContent>
 
-            {/* ── VARIÁVEIS ────────────────────────────────────────────────── */}
+            {/* ── VARIABLES ────────────────────────────────────────────────── */}
             <TabsContent value='variables'>
               <VariablesTab onInsert={insertTag} />
             </TabsContent>
@@ -463,7 +462,7 @@ function TemplateEditor({
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Página
+// Page
 // ═════════════════════════════════════════════════════════════════════════════
 export function Templates() {
   const trpc = useTRPC()
@@ -622,14 +621,14 @@ export function Templates() {
         )}
       </Main>
 
-      {/* Editor (criar/editar) */}
+      {/* Editor (create/edit) */}
       <TemplateEditor
         open={editorOpen}
         onOpenChange={setEditorOpen}
         template={editing}
       />
 
-      {/* Confirmar arquivamento */}
+      {/* Confirm archival */}
       <AlertDialog
         open={toRemove !== null}
         onOpenChange={(v) => !v && setToRemove(null)}

@@ -1,4 +1,4 @@
-// Rampa de aquecimento — curva pura do limite + dias decorridos (sem DB).
+// Warmup ramp — pure limit curve + days elapsed (no DB).
 
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +7,7 @@ import { dayInTz } from "./balance.js";
 
 describe("curvaAquecimento", () => {
   it("dia 0 parte de uma fração do alvo (nunca 0)", () => {
-    // alvo 200, dia 0 → ceil(200/7) = 29.
+    // target 200, day 0 → ceil(200/7) = 29.
     expect(warmupCurve(0, 200)).toBe(29);
     expect(warmupCurve(0, 200)).toBeGreaterThanOrEqual(1);
   });
@@ -40,7 +40,7 @@ describe("curvaAquecimento", () => {
   });
 
   it("com alvo>0 o limite é sempre ≥1", () => {
-    // alvo 1: ceil(1*1/7)=1 já no dia 0.
+    // target 1: ceil(1*1/7)=1 already on day 0.
     expect(warmupCurve(0, 1)).toBe(1);
   });
 });
@@ -50,13 +50,13 @@ describe("diasDecorridos", () => {
 
   it("mesmo dia-calendário → 0", () => {
     const start = new Date("2026-06-21T03:00:00.000Z"); // 00h BRT
-    const now = new Date("2026-06-21T23:00:00.000Z"); // 20h BRT, mesmo dia
+    const now = new Date("2026-06-21T23:00:00.000Z"); // 20h BRT, same day
     expect(daysElapsed(start, now, TZ)).toBe(0);
   });
 
   it("conta por dia-CALENDÁRIO no fuso (1 virada = 1 dia)", () => {
-    const ini = new Date("2026-06-21T12:00:00.000Z"); // 09h BRT dia 21
-    const dep = new Date("2026-06-22T12:00:00.000Z"); // 09h BRT dia 22
+    const ini = new Date("2026-06-21T12:00:00.000Z"); // 09h BRT day 21
+    const dep = new Date("2026-06-22T12:00:00.000Z"); // 09h BRT day 22
     expect(daysElapsed(ini, dep, TZ)).toBe(1);
   });
 
@@ -83,7 +83,7 @@ describe("diaNoFuso — detecção de virada de dia (base do reset diário)", ()
   });
 
   it("cruzar a meia-noite no FUSO vira o dia (gatilho do reset)", () => {
-    // 02:30Z = 23:30 BRT do dia 21; 03:30Z = 00:30 BRT do dia 22.
+    // 02:30Z = 23:30 BRT on day 21; 03:30Z = 00:30 BRT on day 22.
     const antes = dayInTz(new Date("2026-06-22T02:30:00.000Z"), TZ);
     const depois = dayInTz(new Date("2026-06-22T03:30:00.000Z"), TZ);
     expect(antes.toISOString()).not.toBe(depois.toISOString());

@@ -1,27 +1,27 @@
-// derivarMessageId — messageId determinístico = f(id_pedido). DESIGN §3.
+// deriveMessageId — deterministic messageId = f(job_id). DESIGN §3.
 //
-// O messageId do wire (WAMessageKey.id) é DERIVADO do id_pedido de forma estável:
-// a retentativa do MESMO pedido reusa o MESMO messageId → o WhatsApp deduplica no
-// grupo (fecha o bug-door #2: crash entre send e ack não duplica a mensagem).
+// The wire messageId (WAMessageKey.id) is DERIVED from the job_id in a stable way:
+// a retry of the SAME job reuses the SAME messageId → WhatsApp dedups it in the
+// group (closes bug-door #2: a crash between send and ack does not duplicate the message).
 //
-// SUPOSIÇÃO (até validar no e2e): o comprimento/charset que o Baileys aceita em
-// sendMessage(jid, content, { messageId }) e que sobrevive ao dedup do servidor
-// NÃO está validado. Usamos SHA-256(id_pedido) → primeiros 16 bytes → HEX
-// UPPERCASE (32 chars), formato estável e seguro. Se o Baileys exigir um formato
-// específico (ex. estilo `3EB0...`), ajustar o encoder MANTENDO o determinismo.
+// ASSUMPTION (until validated in e2e): the length/charset that Baileys accepts in
+// sendMessage(jid, content, { messageId }) and that survives the server's dedup is
+// NOT validated. We use SHA-256(job_id) → first 16 bytes → UPPERCASE HEX
+// (32 chars), a stable and safe format. If Baileys requires a specific format
+// (e.g. `3EB0...` style), adjust the encoder while KEEPING the determinism.
 
 import { createHash } from "node:crypto";
 
 import type { MessageId } from "@divulga/contracts";
-// Sabor de id que os objetos da fila carregam (ver nota em @divulga/queue).
+// The id flavor that the queue objects carry (see the note in @divulga/queue).
 import type { JobId } from "@divulga/queue";
 
-/** Namespacing p/ evitar colisão com outros usos de hash do id_pedido. */
+/** Namespacing to avoid collisions with other uses of the job_id hash. */
 const NAMESPACE = "divulga:msgid:";
 
 /**
- * messageId determinístico e estável entre reenvios do mesmo pedido.
- * SHA-256(`divulga:msgid:<id_pedido>`) → 16 bytes → hex uppercase (32 chars).
+ * Deterministic messageId, stable across resends of the same job.
+ * SHA-256(`divulga:msgid:<job_id>`) → 16 bytes → uppercase hex (32 chars).
  */
 export function deriveMessageId(jobId: JobId): MessageId {
   const h = createHash("sha256").update(`${NAMESPACE}${jobId}`).digest("hex");

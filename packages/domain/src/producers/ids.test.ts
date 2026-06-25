@@ -1,4 +1,4 @@
-// id_pedido determinístico + ciclo de cooldown — puro (sem DB). PRODUCERS §0.
+// Deterministic job_id + cooldown cycle — pure (no DB). PRODUCERS §0.
 
 import { describe, expect, it } from "vitest";
 

@@ -41,9 +41,9 @@ import {
   campaignStatusInfo,
 } from './status'
 
-// Forma mínima usada pelo Sheet (status + nome + template/cupom). O `get` real
-// traz muito mais (grupos, janela, preview…), mas o reanchoramento só precisa do
-// que a UI lê — evita o `() => never` da inferência do tRPC sem recriar o type.
+// Minimal shape used by the Sheet (status + name + template/coupon). The real
+// `get` returns much more (groups, window, preview…), but re-anchoring only needs
+// what the UI reads — avoids tRPC inference's `() => never` without recreating the type.
 type CampaignDetail = {
   name: string
   status: string
@@ -67,7 +67,7 @@ function DotBadge({
   )
 }
 
-// Relatório por linha da última colagem (mantido em memória local da sessão).
+// Per-line report of the last paste (kept in local session memory).
 type PasteLine = {
   link: string
   status: string
@@ -76,27 +76,27 @@ type PasteLine = {
   reason?: string
 }
 
-// ── Painel: COLAR LINKS (campanha.links → relatório por linha) ────────────────
-function ColarLinksPanel({ campaignId }: { campaignId: string }) {
+// ── Panel: PASTE LINKS (campaign.links → per-line report) ─────────────────────
+function PasteLinksPanel({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const [texto, setTexto] = useState('')
+  const [text, setText] = useState('')
   const [report, setReport] = useState<PasteLine[] | null>(null)
 
   const paste = useMutation(
     trpc.campaigns.links.mutationOptions({
       onSuccess: (res) => {
         setReport(res.resultPerLine)
-        setTexto('')
+        setText('')
         const ok = res.resultPerLine.filter(
-          (l) => l.status === 'valido'
+          (l) => l.status === 'valid'
         ).length
         toast.success(
           ok > 0
             ? `${ok} de ${res.resultPerLine.length} link(s) disparado(s)`
             : 'Nenhum link pôde ser disparado'
         )
-        // o log por grupo muda quando links resolvem → revalida.
+        // the per-group log changes when links resolve → revalidate.
         void queryClient.invalidateQueries({
           queryKey: trpc.campaigns.log.queryKey({ id: campaignId }),
         })
@@ -109,8 +109,8 @@ function ColarLinksPanel({ campaignId }: { campaignId: string }) {
     })
   )
 
-  // 1 link por linha; ignora linhas em branco.
-  const links = texto
+  // 1 link per line; ignores blank lines.
+  const links = text
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
@@ -123,8 +123,8 @@ function ColarLinksPanel({ campaignId }: { campaignId: string }) {
   return (
     <div className='space-y-3'>
       <Textarea
-        value={texto}
-        onChange={(e) => setTexto(e.target.value)}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
         placeholder={'Cole um ou mais links de produto (um por linha)…'}
         rows={4}
       />
@@ -148,7 +148,7 @@ function ColarLinksPanel({ campaignId }: { campaignId: string }) {
         </Button>
       </div>
 
-      {/* relatório por linha (3 desfechos) */}
+      {/* per-line report (3 outcomes) */}
       {report && report.length > 0 ? (
         <div className='rounded-md border'>
           <Table>
@@ -188,7 +188,7 @@ function ColarLinksPanel({ campaignId }: { campaignId: string }) {
   )
 }
 
-// ── Aba: LOG por grupo/link (campanha.log) ────────────────────────────────────
+// ── Tab: LOG by group/link (campaign.log) ─────────────────────────────────────
 function LogTab({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
@@ -271,7 +271,7 @@ function LogTab({ campaignId }: { campaignId: string }) {
   )
 }
 
-// ── Aba: LOTES + REVERTER (campanha.lotes / campanha.reverter) ────────────────
+// ── Tab: BATCHES + REVERT (campaign.batches / campaign.revert) ────────────────
 function BatchesTab({ campaignId }: { campaignId: string }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -280,8 +280,8 @@ function BatchesTab({ campaignId }: { campaignId: string }) {
   )
   const batches = data?.items ?? []
 
-  // reverter = efeitoExternoProcedure → precisa de Idempotency-Key. Idempotente
-  // por batch_id no servidor, então fixamos a chave = batchId (re-disparo seguro).
+  // revert = externalEffectProcedure → needs an Idempotency-Key. Idempotent per
+  // batch_id on the server, so we fix the key = batchId (safe re-fire).
   const revert = useMutation({
     mutationFn: async (batchId: string) => {
       const client = createClientWithKey(batchId)
@@ -382,7 +382,7 @@ function BatchesTab({ campaignId }: { campaignId: string }) {
   )
 }
 
-// ── Sheet de DETALHE da campanha ──────────────────────────────────────────────
+// ── Campaign DETAIL Sheet ─────────────────────────────────────────────────────
 export function CampaignDetailSheet({
   campaignId,
   open,
@@ -395,8 +395,8 @@ export function CampaignDetailSheet({
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  // `select` identidade reancora o tipo: sem isto, a inferência do tRPC entrega
-  // `() => never` p/ este procedure (mesmo padrão de shopee.get).
+  // identity `select` re-anchors the type: without it, tRPC inference yields
+  // `() => never` for this procedure (same pattern as shopee.get).
   const { data, isLoading, isError, error } = useQuery(
     trpc.campaigns.get.queryOptions(
       { id: campaignId ?? '' },
@@ -477,7 +477,7 @@ export function CampaignDetailSheet({
           </div>
         ) : (
           <div className='space-y-6 px-4 pb-6'>
-            {/* ── Ações de ciclo ── */}
+            {/* ── Lifecycle actions ── */}
             <div className='flex flex-wrap gap-2'>
               {active ? (
                 <Button
@@ -509,7 +509,7 @@ export function CampaignDetailSheet({
               {campaignId ? <ForceDialog campaignId={campaignId} /> : null}
             </div>
 
-            {/* ── Tabs: Colar links / Log / Lotes ── */}
+            {/* ── Tabs: Paste links / Log / Batches ── */}
             {campaignId ? (
               <Tabs defaultValue='colar'>
                 <TabsList>
@@ -518,7 +518,7 @@ export function CampaignDetailSheet({
                   <TabsTrigger value='lotes'>Reverter</TabsTrigger>
                 </TabsList>
                 <TabsContent value='colar' className='mt-4'>
-                  <ColarLinksPanel campaignId={campaignId} />
+                  <PasteLinksPanel campaignId={campaignId} />
                 </TabsContent>
                 <TabsContent value='log' className='mt-4'>
                   <LogTab campaignId={campaignId} />

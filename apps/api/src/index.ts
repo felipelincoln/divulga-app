@@ -1,6 +1,6 @@
-// @divulga/api — ENTRY POINT. Sobe a porta SÓ quando executado direto
-// (`node dist/index.js` / `tsx watch src/index.ts`). Importar este módulo NÃO
-// sobe nada — use `createServer()` (server.ts) p/ montar sem escutar.
+// @divulga/api — ENTRY POINT. Binds the port ONLY when run directly
+// (`node dist/index.js` / `tsx watch src/index.ts`). Importing this module does NOT
+// start anything — use `createServer()` (server.ts) to assemble without listening.
 
 import { createServer } from "./server.js";
 
@@ -10,7 +10,7 @@ export { createServer } from "./server.js";
 export { appRouter } from "./app.js";
 export type { AppRouter } from "./app.js";
 
-/** Sobe o servidor HTTP. Chamado só no boot direto. */
+/** Starts the HTTP server. Called only on direct boot. */
 export async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? 3000);
   const host = process.env.HOST ?? "0.0.0.0";
@@ -19,7 +19,7 @@ export async function main(): Promise<void> {
   app.log.info(`[${APP_NAME}] ouvindo em http://${host}:${port}`);
 }
 
-// ESM: detecta execução direta (não importação). Sobe a porta só nesse caso.
+// ESM: detects direct execution (not import). Binds the port only in that case.
 const runDirectly =
   process.argv[1] !== undefined &&
   import.meta.url === `file://${process.argv[1]}`;

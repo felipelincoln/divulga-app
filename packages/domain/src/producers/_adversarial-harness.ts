@@ -1,10 +1,10 @@
-// Harness COMPARTILHADO dos testes adversariais dos producers.
+// SHARED harness for the producers' adversarial tests.
 //
-// NÃO é um *.test.ts (sem `it`) — só fixtures/helpers reusados por
-// campanha/disparo/ingestao/relay.adversarial.test.ts. Roda contra o Postgres
-// real (DATABASE_URL) como os demais testes de integração do pacote; o
-// vitest.config serializa os arquivos (fileParallelism:false, singleFork) p/ que
-// cada suíte tenha o banco só p/ si.
+// NOT a *.test.ts (no `it`) — just fixtures/helpers reused by
+// campanha/disparo/ingestao/relay.adversarial.test.ts. Runs against the real
+// Postgres (DATABASE_URL) like the package's other integration tests; the
+// vitest.config serializes the files (fileParallelism:false, singleFork) so each
+// suite has the database to itself.
 
 import { randomUUID } from "node:crypto";
 
@@ -17,11 +17,11 @@ import type { CampaignSnapshot, PipelineDeps } from "./types.js";
 export const ACCOUNT = DEFAULT_ACCOUNT;
 export { prisma, withAccount };
 
-// REAL-ONLY: o cliente Shopee é o real (construído do ambiente). O fake foi
-// removido — os testes adversariais exercem o pipeline com o cliente real.
+// REAL-ONLY: the Shopee client is the real one (built from the environment). The
+// fake was removed — the adversarial tests exercise the pipeline with the real client.
 export const shopee = createShopeeFromEnv();
 
-/** Relógio injetável mutável (cada suíte reatribui em beforeEach). */
+/** Mutable injectable clock (each suite reassigns it in beforeEach). */
 export const clockBox = { now: new Date("2026-06-24T12:00:00.000Z") };
 export const clock = (): Date => clockBox.now;
 
@@ -45,7 +45,7 @@ export async function createGroup(): Promise<GroupId> {
   return id as GroupId;
 }
 
-/** Snapshot de campanha mínimo (sem política → passagem direta no gating). */
+/** Minimal campaign snapshot (no policy → straight pass-through at gating). */
 export async function criarCampanha(
   groups: GroupId[],
   over: Partial<CampaignSnapshot> = {},
@@ -74,15 +74,15 @@ export async function criarCampanha(
   };
 }
 
-/** Link Shopee BR longo válido (par canônico distinto por shop/item). */
+/** Valid long Shopee BR link (distinct canonical pair per shop/item). */
 export function linkValido(shop = 123, item = 456): string {
   return `https://shopee.com.br/product/${shop}/${item}`;
 }
 
-/** Limpa todas as tabelas tocadas pelos producers (ordem FK-segura). */
+/** Cleans all tables touched by the producers (FK-safe order). */
 export async function cleanup(): Promise<void> {
-  // link_afiliado_cache (cross-conta, sem RLS) tem FK p/ campanha → apaga ANTES
-  // de deletar campanha (senão FK link_afiliado_cache_campanha_id_fkey).
+  // affiliate_link_cache (cross-account, no RLS) has an FK to campaign → delete it
+  // BEFORE deleting campaign (otherwise FK link_afiliado_cache_campanha_id_fkey).
   await prisma.affiliateLinkCache.deleteMany({});
   await withAccount(ACCOUNT, async (tx) => {
     await tx.outbox.deleteMany({});

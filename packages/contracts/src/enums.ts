@@ -1,28 +1,28 @@
-// Enums de status COMPARTILHADOS — vocabulário canônico que atravessa as
-// fronteiras producer ↔ fila ↔ chips ↔ transporte.
+// SHARED status enums — the canonical vocabulary that crosses the producer ↔
+// queue ↔ chips ↔ transport boundaries.
 //
-// Fonte de verdade: fila-de-envios.md §"Estado terminal", arquitetura.md
+// Source of truth: fila-de-envios.md §"Estado terminal", arquitetura.md
 // §"Contratos-chave" / §"Garantias", orquestracao-chips.md §"Resiliência",
 // 03-api-contratos.md §"Status por grupo", 01-data-model.md §7/§10.
 //
-// Convenção: cada enum exporta (a) a tupla `as const` de valores, (b) o schema
-// Zod, e (c) o tipo TS derivado — para reuso tanto em validação quanto em código.
+// Convention: each enum exports (a) the `as const` tuple of values, (b) the Zod
+// schema, and (c) the derived TS type — for reuse in both validation and code.
 
 import { z } from "zod";
 
 // ───────────────────────────────────────────────────────────────────────────
-// ORIGEM — qual producer gerou o pedido. Metadado OPACO: a fila e os chips NÃO
-// ramificam por ela no caminho de envio; só o feedback terminal é roteado por
-// origem de volta ao producer. (arquitetura.md §Contratos-chave)
+// SOURCE — which producer generated the job. OPAQUE metadata: the queue and the
+// chips do NOT branch on it on the send path; only the terminal feedback is routed
+// by source back to the producer. (arquitetura.md §Contratos-chave)
 // ───────────────────────────────────────────────────────────────────────────
 export const SOURCE_TYPE = ["campaign", "quick_blast"] as const;
 export const sourceTypeSchema = z.enum(SOURCE_TYPE);
 export type SourceType = z.infer<typeof sourceTypeSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// ESTADO DO PEDIDO (na fila) — `pendente` é o guarda-chuva cancelável;
-// `entregue`/`nao_entregue` são os terminais; `cancelado` transita p/
-// terminal nao_entregue. (fila-de-envios.md §Estado terminal)
+// JOB STATE (in the queue) — `pending` is the cancellable umbrella;
+// `delivered`/`not_delivered` are the terminals; `cancelled` transitions to
+// the not_delivered terminal. (fila-de-envios.md §Estado terminal)
 // ───────────────────────────────────────────────────────────────────────────
 export const JOB_STATE = [
   "pending",
@@ -33,12 +33,12 @@ export const JOB_STATE = [
 export const jobStateSchema = z.enum(JOB_STATE);
 export type JobState = z.infer<typeof jobStateSchema>;
 
-// SUB-ESTADO operacional dentro de `pendente` (fila-de-envios.md §Raias/Gating;
-// 01-data-model.md §7 coluna sub_estado).
-//   aguardando_janela    — gating de janela/intervalo ainda não liberou (não elegível)
-//   aguardando_cobertura — raia sem consumidor (grupo descoberto/sem chip); espera indefinida
-//   elegivel             — liberado e visível, ainda não puxado
-//   em_lease             — puxado por um consumidor sob lease (invisível aos demais)
+// Operational SUB-STATE within `pending` (fila-de-envios.md §Raias/Gating;
+// 01-data-model.md §7 column sub_estado).
+//   awaiting_window      — window/interval gating has not released yet (not eligible)
+//   awaiting_coverage    — lane with no consumer (discovered group / no chip); waits indefinitely
+//   eligible             — released and visible, not yet pulled
+//   on_lease             — pulled by a consumer under lease (invisible to the rest)
 export const JOB_SUB_STATE = [
   "awaiting_window",
   "awaiting_coverage",
@@ -49,22 +49,22 @@ export const jobSubStateSchema = z.enum(JOB_SUB_STATE);
 export type JobSubState = z.infer<typeof jobSubStateSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// ESTADO TERMINAL — o desfecho que a fila reporta ao producer.
-// ack = entregue; nack terminal = nao_entregue. (fila-de-envios.md §Conversa)
+// TERMINAL STATE — the outcome the queue reports to the producer.
+// ack = delivered; terminal nack = not_delivered. (fila-de-envios.md §Conversa)
 // ───────────────────────────────────────────────────────────────────────────
 export const TERMINAL_STATE = ["delivered", "not_delivered"] as const;
 export const terminalStateSchema = z.enum(TERMINAL_STATE);
 export type TerminalState = z.infer<typeof terminalStateSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// STATUS POR GRUPO — o que campanha/disparo expõem na UI por grupo, agregando
-// o feedback terminal + estados operacionais. (03-api-contratos.md §PAYLOADS,
+// GROUP STATUS — what campaign/blast expose in the UI per group, aggregating the
+// terminal feedback + operational states. (03-api-contratos.md §PAYLOADS,
 // §1 log, §2 disparo)
-//   entregue             — ✅ terminal
-//   nao_entregue         — ❌ terminal (falha definitiva ou cancelado)
-//   aguardando_cobertura — grupo descoberto / sem chip elegível ainda
-//   em_cooldown          — barrado pela reserva de cooldown (só campanha)
-//   descoberto           — nenhum chip participa do grupo (avisado ao usuário)
+//   delivered            — ✅ terminal
+//   not_delivered        — ❌ terminal (definitive failure or cancelled)
+//   awaiting_coverage    — group discovered / no eligible chip yet
+//   in_cooldown          — barred by the cooldown reservation (campaign only)
+//   discovered           — no chip participates in the group (flagged to the user)
 // ───────────────────────────────────────────────────────────────────────────
 export const GROUP_STATUS = [
   "delivered",
@@ -77,12 +77,12 @@ export const groupStatusSchema = z.enum(GROUP_STATUS);
 export type GroupStatus = z.infer<typeof groupStatusSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// FASE DE DESPACHO — separa pré-envio de pós-envio no reaper de número morto.
-// `send_chamado` é marcado LOGO ANTES de invocar o transporte.
+// DISPATCH PHASE — separates pre-send from post-send in the dead-number reaper.
+// `send_called` is marked RIGHT BEFORE invoking the transport.
 // (orquestracao-chips.md §Resiliência; arquitetura.md §Despacho)
-//   nao_despachado — pedido ainda livre p/ failover (sem registro de despacho)
-//   despachado     — commit durável gravado (preso ao número), send AINDA não chamado
-//   send_chamado   — transporte invocado; queda agora ⇒ despacho_incerto (fecha entregue)
+//   not_dispatched — job still free for failover (no dispatch record)
+//   dispatched     — durable commit written (bound to the number), send NOT yet called
+//   send_called    — transport invoked; a crash now ⇒ uncertain dispatch (closes delivered)
 // ───────────────────────────────────────────────────────────────────────────
 export const DISPATCH_PHASE = [
   "not_dispatched",
@@ -93,7 +93,7 @@ export const dispatchPhaseSchema = z.enum(DISPATCH_PHASE);
 export type DispatchPhase = z.infer<typeof dispatchPhaseSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// ESTADO DA SESSÃO DO CHIP — derivado de onQr/onOpen/onLoggedOut + estacionado.
+// CHIP SESSION STATE — derived from onQr/onOpen/onLoggedOut + parked.
 // (integracao-zap.md §Sessão / §Resiliência; 01-data-model.md §1)
 // ───────────────────────────────────────────────────────────────────────────
 export const SESSION_STATE = [
@@ -107,12 +107,12 @@ export const sessionStateSchema = z.enum(SESSION_STATE);
 export type SessionState = z.infer<typeof sessionStateSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// CLASSE DE DESCONECTÃO — baldes de statusCode do close. (integracao-zap.md
+// DISCONNECT CLASS — buckets of the close statusCode. (integracao-zap.md
 // §Resiliência & ban)
-//   terminal    — 401/403/device_removed: NÃO reconecta, descarta cred, pede QR
-//   replaced    — 440 connectionReplaced: reconecta no máximo 1×, senão alarme
-//   restart     — 515 restartRequired: reconecta já
-//   transitorio — 408/428/503/500 badSession: backoff exp. (teto 60s) + jitter
+//   terminal    — 401/403/device_removed: do NOT reconnect, discard creds, request QR
+//   replaced    — 440 connectionReplaced: reconnect at most 1×, else alarm
+//   restart     — 515 restartRequired: reconnect immediately
+//   transient   — 408/428/503/500 badSession: exp. backoff (60s cap) + jitter
 // ───────────────────────────────────────────────────────────────────────────
 export const DISCONNECT_CLASS = [
   "terminal",
@@ -124,24 +124,24 @@ export const disconnectClassSchema = z.enum(DISCONNECT_CLASS);
 export type DisconnectClass = z.infer<typeof disconnectClassSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// ERRO SÍNCRONO DO SEND — o transporte recusa síncrono, sem ack, sem consumir.
+// SYNCHRONOUS SEND ERROR — the transport refuses synchronously, no ack, no consume.
 // (integracao-zap.md §Envio)
-//   NotConnected      — socket não está `open` (fechado/reconectando/estacionado)
-//   NotParticipant    — número não participa mais do grupo (saiu/removido)
-//   SendFailed        — falha crua do sendMessage (outros)
+//   NotConnected      — socket is not `open` (closed/reconnecting/parked)
+//   NotParticipant    — the number no longer participates in the group (left/removed)
+//   SendFailed        — raw sendMessage failure (other)
 // ───────────────────────────────────────────────────────────────────────────
 export const SEND_ERROR = ["NotConnected", "NotParticipant", "SendFailed"] as const;
 export const sendErrorSchema = z.enum(SEND_ERROR);
 export type SendError = z.infer<typeof sendErrorSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// ERRO DE LEITURA DE GRUPO — leitura via chip ADMIN (groupInviteCode/groupMetadata)
-// p/ o roteador-de-convite. Recusa síncrona, sem efeito. (roteador-de-convite.md
+// GROUP READ ERROR — read via ADMIN chip (groupInviteCode/groupMetadata) for the
+// invite router. Synchronous refusal, no effect. (roteador-de-convite.md
 // §Conversa com "Transporte/zap"; integracao-zap.md §Gaps versão-sensível)
-//   NotConnected — socket não está `open` (fechado/reconectando/estacionado)
-//   NotAdmin     — este número não é admin no grupo (groupInviteCode rejeita)
-//   SemCodigo    — groupInviteCode devolveu vazio (sem code disponível)
-//   ReadFailed   — falha crua da leitura (groupMetadata/groupInviteCode, outros)
+//   NotConnected — socket is not `open` (closed/reconnecting/parked)
+//   NotAdmin     — this number is not an admin in the group (groupInviteCode rejects)
+//   NoCode       — groupInviteCode returned empty (no code available)
+//   ReadFailed   — raw read failure (groupMetadata/groupInviteCode, other)
 // ───────────────────────────────────────────────────────────────────────────
 export const GROUP_READ_ERROR = [
   "NotConnected",

@@ -1,10 +1,10 @@
-// @divulga/api — INÍCIO: resumo da tela inicial.
+// @divulga/api — HOME: home screen summary.
 //
-// Três números agregados sob withConta (RLS por conta):
-//  - chips conectados (sessão WhatsApp aberta),
-//  - grupos cobertos ativos (estado=ativo + membership participante),
-//  - total de membros (soma do membros_count dos grupos cobertos ativos).
-// O membros_count é o snapshot do discovery (reconciliarMembership).
+// Three aggregated numbers under withAccount (per-account RLS):
+//  - connected chips (open WhatsApp session),
+//  - active covered groups (state=active + participant membership),
+//  - total members (sum of the membersCount of the active covered groups).
+// The membersCount is the discovery snapshot (reconcileMembership).
 
 import { withAccount } from "@divulga/db";
 

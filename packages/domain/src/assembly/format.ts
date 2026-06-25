@@ -1,17 +1,17 @@
-// MONTAGEM — formatação de preço (BRL). A formatação de TEXTO (negrito *, riscado
-// ~, etc.) é autoria do USUÁRIO no template — a montagem NÃO a injeta nem a
-// transforma: ela viaja literal no corpo e o WhatsApp a interpreta no cliente.
-// Aqui só formatamos o VALOR numérico do preço de forma estável/determinística.
+// ASSEMBLY — price formatting (BRL). TEXT formatting (bold *, strikethrough ~,
+// etc.) is the USER's authorship in the template — assembly does NOT inject or
+// transform it: it travels literally in the body and WhatsApp interprets it on
+// the client. Here we only format the numeric price VALUE stably/deterministically.
 //
-// O caso "De: ~$preco~ / Por: *$preco_com_cupom*" é puro template: o usuário põe
-// os marcadores ~ e * em volta das tags; a montagem só substitui $preco e
-// $preco_com_cupom pelos números formatados.
+// The "De: ~$preco~ / Por: *$preco_com_cupom*" case is pure template: the user
+// puts the ~ and * markers around the tags; assembly only substitutes $preco and
+// $preco_com_cupom with the formatted numbers.
 
-/** Formata um preço em reais como "R$ 99,90" (pt-BR, 2 casas, vírgula). */
+/** Formats a price in reais as "R$ 99,90" (pt-BR, 2 decimals, comma). */
 export function formatPrice(v: number): string {
   const fixed = v.toFixed(2); // "99.90"
   const [integer, cents] = fixed.split(".");
-  // separador de milhar com ponto.
+  // thousands separator with a dot.
   const withThousands = integer!.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return `R$ ${withThousands},${cents}`;
 }

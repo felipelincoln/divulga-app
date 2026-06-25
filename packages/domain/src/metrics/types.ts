@@ -1,36 +1,36 @@
-// @divulga/domain — módulo MÉTRICAS: tipos.
+// @divulga/domain — METRICS module: types.
 //
-// Fonte de comportamento: /Users/felipe/Repos/divulga/metricas.md +
+// Source of behavior: /Users/felipe/Repos/divulga/metricas.md +
 // planejamento/03-api-contratos.md §7 (Métricas) + 01-data-model.md §11-13.
 //
-// A camada de relatório LÊ os sinais públicos das outras camadas e monta os
-// números. Não envia, não decide nada do fluxo — só observa (read-only). Cada
-// número vem ROTULADO pela confiabilidade da fonte, porque as fontes têm
-// naturezas diferentes:
+// The reporting layer READS the public signals from the other layers and assembles
+// the numbers. It does not send, it decides nothing in the flow — it only observes
+// (read-only). Every number comes LABELED by source reliability, because the
+// sources have different natures:
 //
-//   - Clique  (redirector próprio)  → FIRME    (tempo real, todo tap)
-//   - Comissão (Shopee, reconciliada)→ DEFASADA (validação ~D+1, paga no mês seguinte)
-//   - Recibo  (transporte)          → PISO     (parcial, pseudônimo LID, nunca taxa)
+//   - Click      (own redirector)      → FIRM   (real-time, every tap)
+//   - Commission (Shopee, reconciled)  → LAGGED (validation ~D+1, paid the next month)
+//   - Receipt    (transport)           → FLOOR  (partial, LID pseudonym, never a rate)
 //
-// E sempre com JANELA explícita + `nao_atribuido` (órfãos contabilizados, nunca
-// descartados calado).
+// And always with an explicit WINDOW + `unattributed` (orphans counted, never
+// dropped silently).
 
 // ────────────────────────────────────────────────────────────────────────────
-// Confiabilidade da fonte
+// Source reliability
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Rótulo de confiabilidade que acompanha CADA número (metricas.md §Garantias):
- *  - `firme`    → clique do redirector (tempo real, todo tap).
- *  - `defasada` → comissão Shopee (conversão/dinheiro, validação ~D+1).
- *  - `piso`     → recibo de leitura (parcial, cota inferior — nunca taxa/%).
+ * Reliability label that accompanies EVERY number (metricas.md §Garantias):
+ *  - `firm`   → redirector click (real-time, every tap).
+ *  - `lagged` → Shopee commission (conversion/money, validation ~D+1).
+ *  - `floor`  → read receipt (partial, lower bound — never a rate/%).
  */
 export type SourceReliability = "firm" | "lagged" | "floor";
 
 /**
- * Janela explícita do relatório. A comissão Shopee fecha em janela ≤90 dias;
- * toda agregação carrega o intervalo `[desde, ate)` que produziu o número
- * (metricas.md §Atribuição "Janela explícita do relatório").
+ * Explicit report window. The Shopee commission closes within a ≤90-day window;
+ * every aggregation carries the `[since, until)` interval that produced the
+ * number (metricas.md §Atribuição "Janela explícita do relatório").
  */
 export interface Window {
   readonly since: Date;
@@ -38,10 +38,10 @@ export interface Window {
 }
 
 /**
- * Envelope de um número rotulado: o `valor`, a `fonte_confiabilidade` que diz
- * o quanto se pode confiar nele, e a `janela` que o produziu. Nunca se mistura
- * clique firme com comissão defasada com recibo-piso num mesmo número sem
- * rótulo (metricas.md §Garantias / 03-api §7).
+ * Envelope of a labeled number: the `value`, the `source_reliability` that says
+ * how much you can trust it, and the `window` that produced it. A firm click is
+ * never mixed with a lagged commission or a floor receipt in the same number
+ * without a label (metricas.md §Garantias / 03-api §7).
  */
 export interface Labeled<T = number> {
   readonly value: T;
@@ -50,46 +50,46 @@ export interface Labeled<T = number> {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Visão geral
+// Overview
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * KPIs de topo (03-api §7 GET /metricas/visao-geral). Cada KPI rotulado pela
- * sua fonte; `nao_atribuido` = cliques órfãos (sem envio correspondente),
- * contabilizados à parte, NUNCA descartados calado (metricas.md §Atribuição).
+ * Top-level KPIs (03-api §7 GET /metricas/visao-geral). Each KPI labeled by its
+ * source; `unattributed` = orphan clicks (no matching send), counted separately,
+ * NEVER dropped silently (metricas.md §Atribuição).
  */
 export interface Overview {
   readonly window: Window;
-  /** Cliques de produto (tempo real). FIRME. */
+  /** Product clicks (real-time). FIRM. */
   readonly clicks: Labeled;
-  /** Comissão ao-vivo (conversionReport projetado). DEFASADA. */
+  /** Live commission (projected conversionReport). LAGGED. */
   readonly estimated_commission: Labeled;
-  /** Comissão validada (validatedReport confirmado/pagável). DEFASADA. */
+  /** Validated commission (validatedReport confirmed/payable). LAGGED. */
   readonly confirmed_commission: Labeled;
-  /** Entregas (terminal `entregue` do producer, por batch×grupo). */
+  /** Deliveries (producer terminal `delivered`, per batch×group). */
   readonly deliveries: Labeled;
-  /** Leitores distintos por LID pseudônimo. PISO. */
+  /** Distinct readers by pseudonymous LID. FLOOR. */
   readonly distinct_readers: Labeled;
-  /** Cliques órfãos (batch×grupo sem envio). Contabilizado, nunca descartado. */
+  /** Orphan clicks (batch×group with no send). Counted, never dropped. */
   readonly unattributed: number;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Por campanha / por grupo
+// Per campaign / per group
 // ────────────────────────────────────────────────────────────────────────────
 
-/** Linha por campanha (03-api §7 GET /metricas/por-campanha). */
+/** Row per campaign (03-api §7 GET /metricas/por-campanha). */
 export interface CampaignRow {
   readonly campaign_id: string;
   readonly clicks: number;
-  /** # de conversões (linhas de comissão não-canceladas). */
+  /** # of conversions (non-cancelled commission rows). */
   readonly conversions: number;
   readonly estimated_commission: number;
   readonly confirmed_commission: number;
   readonly deliveries: number;
 }
 
-/** Linha por grupo de uma campanha (03-api §7 GET /metricas/por-grupo). */
+/** Row per group of a campaign (03-api §7 GET /metricas/por-grupo). */
 export interface GroupRow {
   readonly group_id: string;
   readonly clicks: number;
@@ -98,22 +98,22 @@ export interface GroupRow {
   readonly confirmed_commission: number;
   readonly deliveries: number;
   /**
-   * Sinal de GRUPO MORTO: entregou mas o clique não acompanha. A detecção é do
-   * clique (tempo real), antes de qualquer venda (metricas.md §O que entrega).
+   * DEAD GROUP signal: it delivered but the click does not follow. The detection
+   * comes from the click (real-time), before any sale (metricas.md §O que entrega).
    */
   readonly dead_group: boolean;
 }
 
 /**
- * Relatório por-campanha: o agregado é FIRME no clique e DEFASADO na comissão,
- * então o envelope carrega AMBOS os rótulos — quem exibe sabe que cliques são
- * tempo-real e comissão é projeção.
+ * Per-campaign report: the aggregate is FIRM on the click and LAGGED on the
+ * commission, so the envelope carries BOTH labels — the consumer knows clicks are
+ * real-time and commission is a projection.
  */
 export interface ReportByCampaign {
   readonly window: Window;
   readonly rows: readonly CampaignRow[];
-  readonly clicks_source: SourceReliability; // firme
-  readonly commission_source: SourceReliability; // defasada
+  readonly clicks_source: SourceReliability; // firm
+  readonly commission_source: SourceReliability; // lagged
   readonly unattributed: number;
 }
 
@@ -121,83 +121,84 @@ export interface ReportByGroup {
   readonly window: Window;
   readonly campaign_id: string;
   readonly rows: readonly GroupRow[];
-  readonly clicks_source: SourceReliability; // firme
-  readonly commission_source: SourceReliability; // defasada
+  readonly clicks_source: SourceReliability; // firm
+  readonly commission_source: SourceReliability; // lagged
   readonly unattributed: number;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Funil
+// Funnel
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Funil envio → clique (firme) → conversão (defasada) (03-api §7 GET
- * /metricas/funil). Conta SEM chaves Shopee tem funil que PARA no clique
- * (`sem_afiliado=true`): o zero na comissão é AUSÊNCIA de afiliado, não venda
- * perdida — a flag deixa a fronteira explícita (metricas.md §O que entrega).
+ * Send → click (firm) → conversion (lagged) funnel (03-api §7 GET
+ * /metricas/funil). An account WITHOUT Shopee keys has a funnel that STOPS at
+ * the click (`no_affiliate=true`): the zero on commission is the ABSENCE of an
+ * affiliate, not a lost sale — the flag makes the boundary explicit
+ * (metricas.md §O que entrega).
  */
 export interface Funnel {
   readonly window: Window;
   readonly campaign_id: string;
-  readonly send: number; // entregas (producer)
-  readonly click: number; // FIRME
-  readonly conversion: number; // DEFASADA — # de conversões
-  readonly estimated_commission: number; // DEFASADA
-  readonly confirmed_commission: number; // DEFASADA
-  /** Conta sem chaves → funil para no clique (sem afiliado = sem comissão). */
+  readonly send: number; // deliveries (producer)
+  readonly click: number; // FIRM
+  readonly conversion: number; // LAGGED — # of conversions
+  readonly estimated_commission: number; // LAGGED
+  readonly confirmed_commission: number; // LAGGED
+  /** Account without keys → funnel stops at the click (no affiliate = no commission). */
   readonly no_affiliate: boolean;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Leitores (recibo de leitura = PISO)
+// Readers (read receipt = FLOOR)
 // ────────────────────────────────────────────────────────────────────────────
 
-/** Ranking de membro mais engajado por LID pseudônimo (PISO). */
+/** Ranking of most-engaged member by pseudonymous LID (FLOOR). */
 export interface ReaderRow {
   readonly lid: string;
-  /** # de recibos do LID na janela (proxy de engajamento). */
+  /** # of receipts for the LID in the window (engagement proxy). */
   readonly engagement: number;
 }
 
 /**
- * Leitores (03-api §7 GET /metricas/leitores). PISO sempre: `leitores_distintos`
- * é "≥N leram", NUNCA taxa/%/censo. `membros − leitores` não dá os não-leitores
- * (metricas.md §O que NÃO promete).
+ * Readers (03-api §7 GET /metricas/leitores). Always FLOOR: `distinct_readers`
+ * is "≥N read", NEVER a rate/%/census. `members − readers` does not give the
+ * non-readers (metricas.md §O que NÃO promete).
  */
 export interface ReadersReport {
   readonly window: Window;
   readonly campaign_id?: string;
-  /** "≥N leram" — cota inferior, nunca taxa. PISO. */
+  /** "≥N read" — lower bound, never a rate. FLOOR. */
   readonly distinct_readers: Labeled;
   readonly ranking: readonly ReaderRow[];
-  /** Recibos com cobertura baixa (socket instável) — sinal de saúde do piso. */
+  /** Receipts with low coverage (unstable socket) — a floor-health signal. */
   readonly low_coverage: number;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Captação (clique de convite = roteador)
+// Capture (invite click = router)
 // ────────────────────────────────────────────────────────────────────────────
 
-/** Linha por link/origem de convite (03-api §7 GET /metricas/captacao). */
+/** Row per invite link/source (03-api §7 GET /metricas/captacao). */
 export interface CaptureRow {
   readonly invite_link_id: string;
   readonly source_label: string | null;
   readonly clicks: number;
-  /** Cliques roteados a um grupo (novo membro entrando). */
+  /** Clicks routed to a group (new member joining). */
   readonly routed: number;
-  /** "clique sem grupo elegível" — sinal de capacidade esgotada (página de espera). */
+  /** "click with no eligible group" — capacity-exhausted signal (waiting page). */
   readonly no_eligible_group: number;
 }
 
 /**
- * Captação (03-api §7 GET /metricas/captacao). Clique de convite é FIRME (do
- * redirector de convite, tempo real) e DISTINTO do clique de produto. Expõe
- * "clique sem grupo elegível" como sinal de capacidade esgotada (metricas.md
+ * Capture (03-api §7 GET /metricas/captacao). The invite click is FIRM (from the
+ * invite redirector, real-time) and DISTINCT from the product click. Exposes
+ * "click with no eligible group" as a capacity-exhausted signal (metricas.md
  * §O que entrega / §Conversa com roteador-de-convite).
  */
 export interface CaptureReport {
   readonly window: Window;
   readonly rows: readonly CaptureRow[];
-  readonly source_reliability: SourceReliability; // firme
+  readonly source_reliability: SourceReliability; // firm
   readonly clicks_no_eligible_group_total: number;
 }

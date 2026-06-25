@@ -1,11 +1,12 @@
-// Store Postgres do echo-guard — grava em `chip_outbound_durable` sob RLS.
+// Postgres store for the echo-guard — writes to `chip_outbound_durable` under RLS.
 //
-// Vive à parte de `echo-guard.ts` porque importa @divulga/db (Prisma + withConta);
-// assim o núcleo do echo-guard fica testável sem banco (store in-memory). Só os
-// runners de produção que querem durabilidade real importam este módulo.
+// Lives apart from `echo-guard.ts` because it imports @divulga/db (Prisma +
+// withAccount); this keeps the echo-guard core testable without a database
+// (in-memory store). Only the production runners that want real durability import
+// this module.
 //
-// `marcar` é idempotente via upsert no PK composto [chip_id, message_id] —
-// reenvio com o mesmo messageId determinístico é no-op.
+// `mark` is idempotent via upsert on the composite PK [chip_id, message_id] — a
+// resend with the same deterministic messageId is a no-op.
 
 import { withAccount, type PrismaClient } from "@divulga/db";
 import type { ChipId, MessageId } from "@divulga/contracts";
@@ -26,7 +27,7 @@ export function prismaEchoStore(deps: PrismaOutboundStoreDeps): OutboundStore {
         (tx) =>
           tx.chipOutboundDurable.upsert({
             where: { chipId_messageId: { chipId, messageId } },
-            // Já existe (reenvio com mesmo id determinístico) → no-op.
+            // Already exists (resend with the same deterministic id) → no-op.
             update: {},
             create: { chipId, accountId, messageId },
           }),

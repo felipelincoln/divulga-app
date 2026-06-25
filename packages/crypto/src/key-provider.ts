@@ -1,22 +1,22 @@
-// KeyProvider — resolve `keyId` -> chave de 32 bytes, suportando rotação.
+// KeyProvider — resolves `keyId` -> a 32-byte key, supporting rotation.
 //
-// A interface esconde a origem das chaves (env hoje, KMS real depois). Decifrar
-// sempre usa o `keyId` gravado no blob; cifrar usa a chave corrente. Rotacionar
-// = adicionar uma nova chave e apontar a corrente pra ela; blobs antigos ainda
-// decifram pela chave antiga, que continua no mapa.
+// The interface hides the key origin (env today, real KMS later). Decryption
+// always uses the `keyId` stored in the blob; encryption uses the current key.
+// Rotating = adding a new key and pointing current at it; old blobs still decrypt
+// with the old key, which stays in the map.
 
 import { KEY_BYTES } from "./envelope.js";
 
 export interface KeyProvider {
-  /** Resolve a chave bruta (32 bytes) de um `keyId`. Lança se desconhecido. */
+  /** Resolves the raw key (32 bytes) for a `keyId`. Throws if unknown. */
   getKey(keyId: string): Buffer;
-  /** `keyId` alvo de novas cifragens (a chave corrente da rotação). */
+  /** The `keyId` targeted by new encryptions (the current rotation key). */
   currentKeyId(): string;
-  /** Todos os `keyId` conhecidos (corrente + antigas ainda decifráveis). */
+  /** All known `keyId`s (current + old ones still decryptable). */
   keyIds(): string[];
 }
 
-/** KeyProvider em memória a partir de um mapa `keyId -> Buffer(32)`. */
+/** In-memory KeyProvider built from a `keyId -> Buffer(32)` map. */
 export class StaticKeyProvider implements KeyProvider {
   private readonly keys: ReadonlyMap<string, Buffer>;
   private readonly current: string;
@@ -57,13 +57,13 @@ export class StaticKeyProvider implements KeyProvider {
 }
 
 /**
- * Constrói um `StaticKeyProvider` a partir do ambiente.
+ * Builds a `StaticKeyProvider` from the environment.
  *
- * `KMS_KEYS` é um JSON `{"<keyId>": "<base64 de 32 bytes>", ...}`.
- * `KMS_CURRENT_KEY_ID` escolhe a chave corrente; se omitido e houver só uma
- * chave, ela vira a corrente.
+ * `KMS_KEYS` is a JSON `{"<keyId>": "<base64 of 32 bytes>", ...}`.
+ * `KMS_CURRENT_KEY_ID` chooses the current key; if omitted and there's only one
+ * key, it becomes the current one.
  *
- * Ex.: KMS_KEYS='{"k1":"<base64>","k2":"<base64>"}' KMS_CURRENT_KEY_ID=k2
+ * E.g.: KMS_KEYS='{"k1":"<base64>","k2":"<base64>"}' KMS_CURRENT_KEY_ID=k2
  */
 export function keyProviderFromEnv(
   env: NodeJS.ProcessEnv = process.env,

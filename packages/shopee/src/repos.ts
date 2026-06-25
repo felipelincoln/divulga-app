@@ -1,17 +1,17 @@
-// Repos com cache — a verdade durável dos dados Shopee (@divulga/db + withConta).
+// Cached repos — the durable truth of the Shopee data (@divulga/db + withAccount).
 //
-// Quatro caches (01-data-model §4-5):
-//  - produto_canonico   : get-or-create por (shop_id × item_id), CROSS-CONTA
-//                         (sem conta_id, sem RLS) — 1× por produto, dado+imagem.
-//  - resolucao_cache    : por (conta × link_cru_hash) — não re-resolver o mesmo.
-//  - link_afiliado_cache: get-or-create por (conta × produto × campanha × grupo)
-//                         — subId1=campanha e subId2=grupo baked-in; idempotente.
-//  - subid_mapa         : (conta × subid2) → grupo, APPEND-ONLY (subId2 nunca
-//                         reusado p/ outro grupo — relatórios atrasados até 90d
-//                         resolvem ao grupo original).
+// Four caches (01-data-model §4-5):
+//  - produto_canonico   : get-or-create by (shop_id × item_id), CROSS-ACCOUNT
+//                         (no conta_id, no RLS) — 1× per product, data+image.
+//  - resolucao_cache    : by (account × link_cru_hash) — don't re-resolve the same.
+//  - link_afiliado_cache: get-or-create by (account × product × campaign × group)
+//                         — subId1=campaign and subId2=group baked-in; idempotent.
+//  - subid_mapa         : (account × subid2) → group, APPEND-ONLY (a subId2 is
+//                         never reused for another group — reports delayed up to
+//                         90d resolve to the original group).
 //
-// get-or-create é IDEMPOTENTE via upsert (ON CONFLICT DO NOTHING + re-leitura):
-// numa corrida, o 2º writer não duplica e enxerga o link/produto do 1º.
+// get-or-create is IDEMPOTENT via upsert (ON CONFLICT DO NOTHING + re-read): in a
+// race, the 2nd writer does not duplicate and sees the 1st's link/product.
 
 import type { Prisma, PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
@@ -20,16 +20,17 @@ import type { CanonicalProduct } from "./types.js";
 import { hashRawLink } from "./hash.js";
 
 // ────────────────────────────────────────────────────────────────────────────
-// produto_canonico — CROSS-CONTA (sem RLS)
+// produto_canonico — CROSS-ACCOUNT (no RLS)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Get-or-create do produto canônico por (shop_id, item_id). É compartilhado
- * ENTRE contas (sem conta_id) — corta a maioria das chamadas à chave central.
- * Idempotente: numa corrida, o conflito no UNIQUE(shop_id,item_id) faz o 2º
- * writer re-ler a linha do 1º (mesmo `id`).
+ * Get-or-create of the canonical product by (shop_id, item_id). Shared ACROSS
+ * accounts (no conta_id) — cuts most of the central-key calls. Idempotent: in a
+ * race, the conflict on UNIQUE(shop_id,item_id) makes the 2nd writer re-read the
+ * 1st's row (same `id`).
  *
- * NÃO roda sob withConta (a tabela não tem conta_id / RLS). Usa o client direto.
+ * Does NOT run under withAccount (the table has no conta_id / RLS). Uses the
+ * direct client.
  */
 export async function getOrCreateCanonicalProduct(
   prod: CanonicalProduct,
@@ -40,7 +41,7 @@ export async function getOrCreateCanonicalProduct(
     select: { id: true },
   });
   if (existing) {
-    // Atualiza o dado fresco (degradado→resolvido, preço novo) sem mexer no id.
+    // Update the fresh data (degraded→resolved, new price) without touching the id.
     await client.canonicalProduct.update({
       where: { id: existing.id },
       data: productData(prod),
@@ -54,7 +55,7 @@ export async function getOrCreateCanonicalProduct(
     });
     return created;
   } catch (e) {
-    // corrida: outro writer criou entre o findUnique e o create → re-lê.
+    // race: another writer created between findUnique and create → re-read.
     if (isUniqueConflict(e)) {
       const now = await client.canonicalProduct.findUnique({
         where: { shopId_itemId: { shopId: prod.shopId, itemId: prod.itemId } },
@@ -79,7 +80,7 @@ function productData(prod: CanonicalProduct) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// resolucao_cache — por (conta × link_cru_hash), sob RLS
+// resolucao_cache — by (account × link_cru_hash), under RLS
 // ────────────────────────────────────────────────────────────────────────────
 
 export type ResolutionOutcomeDb = "resolved" | "invalid_definitive" | "transient_failure";
@@ -91,7 +92,7 @@ export interface ResolutionRecord {
   nextAttemptAt?: Date | null;
 }
 
-/** Lê o cache de resolução por (conta, link). `null` se não resolvido ainda. */
+/** Reads the resolution cache by (account, link). `null` if not yet resolved. */
 export async function readResolution(
   accountId: string,
   rawLink: string,
@@ -113,7 +114,7 @@ export async function readResolution(
   );
 }
 
-/** Upsert do cache de resolução por (conta, link). */
+/** Upsert of the resolution cache by (account, link). */
 export async function saveResolution(
   accountId: string,
   rawLink: string,
@@ -147,7 +148,7 @@ export async function saveResolution(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// link_afiliado_cache — get-or-create por (conta × produto × campanha × grupo)
+// link_afiliado_cache — get-or-create by (account × product × campaign × group)
 // ────────────────────────────────────────────────────────────────────────────
 
 export interface AffiliateLinkKey {
@@ -158,10 +159,10 @@ export interface AffiliateLinkKey {
 }
 
 /**
- * Get-or-create ATÔMICO do link de afiliado. `gerar()` só roda no MISS — assim
- * uma corrida não gera o link duas vezes (o 2º writer reusa o do 1º via
- * ON CONFLICT DO NOTHING + re-leitura) E nunca devolve o link de outra campanha
- * (subId1=campanha está na chave). (integracao-shopee §subId/§Garantias.)
+ * ATOMIC get-or-create of the affiliate link. `generate()` only runs on a MISS —
+ * so a race never generates the link twice (the 2nd writer reuses the 1st's via
+ * ON CONFLICT DO NOTHING + re-read) AND never returns another campaign's link
+ * (subId1=campaign is in the key). (integracao-shopee §subId/§Garantias.)
  */
 export async function getOrCreateAffiliateLink(
   key: AffiliateLinkKey,
@@ -180,7 +181,7 @@ export async function getOrCreateAffiliateLink(
   );
   if (hit) return { shortLink: hit.shortLink, createdNow: false };
 
-  // MISS → gera FORA da transação (chamada de rede), depois insere idempotente.
+  // MISS → generate OUTSIDE the transaction (network call), then insert idempotently.
   const shortLink = await generate();
 
   try {
@@ -197,10 +198,10 @@ export async function getOrCreateAffiliateLink(
     );
   } catch (e) {
     if (isUniqueConflict(e)) {
-      // corrida: outro writer inseriu primeiro → reusa o link DELE (e descarta
-      // o que acabamos de gerar). A re-leitura roda numa transação NOVA — a
-      // anterior foi abortada pelo conflito (Postgres 25P02). Determinístico:
-      // a PK (conta,produto,campanha,grupo) garante que o vencedor existe.
+      // race: another writer inserted first → reuse ITS link (and discard the
+      // one we just generated). The re-read runs in a NEW transaction — the
+      // previous one was aborted by the conflict (Postgres 25P02). Deterministic:
+      // the PK (account,product,campaign,group) guarantees the winner exists.
       const now = await withAccount(
         key.accountId,
         (tx) => tx.affiliateLinkCache.findUnique({ where, select: { shortLink: true } }),
@@ -213,13 +214,13 @@ export async function getOrCreateAffiliateLink(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// subid_mapa — append-only por (conta × subid2)
+// subid_mapa — append-only by (account × subid2)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Registra o mapa subId2→grupo de forma APPEND-ONLY: se o subId2 já existe, NÃO
- * sobrescreve (um subId2 nunca é reusado p/ outro grupo). Idempotente: regravar
- * o MESMO (subid2→grupo) é no-op.
+ * Registers the subId2→group map APPEND-ONLY: if the subId2 already exists, it
+ * does NOT overwrite (a subId2 is never reused for another group). Idempotent:
+ * rewriting the SAME (subid2→group) is a no-op.
  */
 export async function registerSubidMap(
   accountId: string,
@@ -230,11 +231,11 @@ export async function registerSubidMap(
   await withAccount(
     accountId,
     async (tx) => {
-      // ON CONFLICT DO NOTHING: nunca sobrescreve o grupo de um subId2 existente.
+      // ON CONFLICT DO NOTHING: never overwrites an existing subId2's group.
       await tx.subidMap.upsert({
         where: { accountId_subid2: { accountId, subid2 } },
         create: { accountId, subid2, groupId },
-        update: {}, // append-only: não toca o grupo existente
+        update: {}, // append-only: does not touch the existing group
       });
     },
     client,
@@ -242,12 +243,12 @@ export async function registerSubidMap(
 }
 
 /**
- * Registra o mapa subId1→campanha de forma APPEND-ONLY (espelha registrarSubidMapa
- * p/ subId2→grupo). O pipeline grava subId1 = subIdSeguro(campanha_id) — lossy e
- * namespaced —, então a reconciliação precisa deste mapa inverso p/ resolver o
- * campanha_id interno do utmContent. Idempotente: regravar o mesmo par é no-op;
- * nunca sobrescreve o campanha de um subId1 existente (relatórios atrasados até
- * 90d resolvem à campanha original).
+ * Registers the subId1→campaign map APPEND-ONLY (mirrors registerSubidMap for
+ * subId2→group). The pipeline writes subId1 = safeSubId(campaign_id) — lossy
+ * and namespaced — so reconciliation needs this inverse map to resolve the
+ * internal campaign_id from the utmContent. Idempotent: rewriting the same pair
+ * is a no-op; never overwrites an existing subId1's campaign (reports delayed up
+ * to 90d resolve to the original campaign).
  */
 export async function registerSubidCampaignMap(
   accountId: string,
@@ -261,14 +262,14 @@ export async function registerSubidCampaignMap(
       await tx.subidCampaignMap.upsert({
         where: { accountId_subid1: { accountId, subid1 } },
         create: { accountId, subid1, campaignId },
-        update: {}, // append-only: não toca a campanha existente.
+        update: {}, // append-only: does not touch the existing campaign.
       });
     },
     client,
   );
 }
 
-/** Lê o campanha_id de um subId1 (pra reconciliar o relatório de comissão). */
+/** Reads the campaign_id of a subId1 (to reconcile the commission report). */
 export async function readSubidCampaignMap(
   accountId: string,
   subid1: string,
@@ -287,7 +288,7 @@ export async function readSubidCampaignMap(
   );
 }
 
-/** Lê o grupo de um subId2 (pra reconciliar o relatório de comissão). */
+/** Reads the group of a subId2 (to reconcile the commission report). */
 export async function readSubidMap(
   accountId: string,
   subid2: string,
@@ -310,7 +311,7 @@ export async function readSubidMap(
 // helpers
 // ────────────────────────────────────────────────────────────────────────────
 
-/** `true` se o erro é violação de unique constraint do Prisma (P2002). */
+/** `true` if the error is a Prisma unique-constraint violation (P2002). */
 export function isUniqueConflict(e: unknown): e is Prisma.PrismaClientKnownRequestError {
   return (
     typeof e === "object" &&

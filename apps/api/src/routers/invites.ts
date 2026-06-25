@@ -1,18 +1,18 @@
-// @divulga/api — router CONVITES / roteador de captação.
+// @divulga/api — INVITES router / capture router.
 //
-// 03-api-contratos §9. CRUD dos links de convite (ConviteLink) + ciclo de vida
-// (enable/disable) + copy-url. Cada link tem seu PRÓPRIO subconjunto de grupos
-// (ConviteLinkGrupo) e um critério de roteamento (menos_cheio).
+// 03-api-contratos §9. CRUD of the invite links (ConviteLink) + lifecycle
+// (enable/disable) + copy-url. Each link has its OWN subset of groups
+// (ConviteLinkGrupo) and a routing criterion (least_full).
 //
-// REGRAS GERAIS espelhadas dos contratos (ver campanhas.ts, o EXEMPLAR):
-//  - conta_id NUNCA vem do input — sai de ctx.contaId (single-workspace).
-//  - toda query de domínio roda sob withConta (RLS por conta).
-//  - listas paginadas → { items, nextCursor } (keyset).
-//  - DELETE = arquivar (soft); NUNCA hard-delete (06-ciclo-vida).
+// GENERAL RULES mirrored from the contracts (see campanhas.ts, the EXEMPLAR):
+//  - conta_id NEVER comes from the input — it comes from ctx.contaId (single-workspace).
+//  - every domain query runs under withConta (per-account RLS).
+//  - paginated lists → { items, nextCursor } (keyset).
+//  - DELETE = archive (soft); NEVER hard-delete (06-ciclo-vida).
 //
-// O roteamento (302 + reserva otimista + invite_cache) vive em @divulga/domain
-// (roteador) e é servido pela borda pública (apps/redirector). Este router só
-// faz o CRUD da entidade ConviteLink; só os AGREGADOS de clique aparecem em
+// The routing (302 + optimistic reservation + invite_cache) lives in @divulga/domain
+// (router) and is served by the public edge (apps/redirector). This router only
+// does the CRUD of the ConviteLink entity; only the click AGGREGATES appear in
 // metricas.captacao.
 
 import { z } from "zod";
@@ -29,8 +29,8 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-// O `id` do ConviteLink É o slug (subdomínio/path da conta). Sem default no
-// schema → o cliente escolhe (slug legível); validamos o formato aqui.
+// The ConviteLink `id` IS the slug (account subdomain/path). No default in the
+// schema → the client chooses (a readable slug); we validate the format here.
 const slugInput = z
   .string()
   .min(1)
@@ -54,24 +54,24 @@ const editInviteInput = z.object({
   name: z.string().min(1).optional(),
   sourceLabel: z.string().min(1).nullable().optional(),
   criterion: inviteCriterion.optional(),
-  // re-sincroniza o conjunto de grupos do link quando presente (substitui o set).
+  // re-syncs the link's group set when present (replaces the set).
   groupIds: z.array(z.string().uuid()).optional(),
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Monta a URL pública de redirect do link (consumida pelo botão "copy-url" do
- * front). A borda 302 vive em apps/redirector; aqui só compomos o endereço a
- * partir do domínio configurado por env (REDIRECTOR_BASE_URL). WIRE-RUNTIME:
- * trocar pelo domínio da conta quando o config expor `redirector_dominio`.
+ * Builds the link's public redirect URL (consumed by the front's "copy-url"
+ * button). The 302 edge lives in apps/redirector; here we only compose the address
+ * from the env-configured domain (REDIRECTOR_BASE_URL). WIRE-RUNTIME: swap for the
+ * account's domain once the config exposes `redirector_dominio`.
  */
 function publicUrl(slug: string): string {
   const base = (process.env.REDIRECTOR_BASE_URL ?? "https://r.divulga.app").replace(/\/+$/, "");
   return `${base}/c/${slug}`;
 }
 
-/** Mapeia a row → DTO do contrato (entidade LinkConvite). */
+/** Maps the row → contract DTO (LinkConvite entity). */
 function withUrl<T extends { id: string }>(row: T) {
   return { ...row, publicUrl: publicUrl(row.id) };
 }
@@ -81,7 +81,7 @@ function withUrl<T extends { id: string }>(row: T) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const invitesRouter = router({
-  // ── LISTA ──────────────────────────────────────────────────────────────────
+  // ── LIST ───────────────────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
@@ -110,7 +110,7 @@ export const invitesRouter = router({
       };
     }),
 
-  // ── DETALHE (+ grupos do link) ──────────────────────────────────────────────
+  // ── DETAIL (+ the link's groups) ────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
@@ -134,9 +134,9 @@ export const invitesRouter = router({
       };
     }),
 
-  // ── CRIA (slug escolhido pelo cliente) ──────────────────────────────────────
+  // ── CREATE (slug chosen by the client) ──────────────────────────────────────
   create: publicProcedure.input(createInviteInput).mutation(async ({ ctx, input }) => {
-    // slug é PK → colisão vira CONFLICT amigável (em vez de erro Prisma cru).
+    // slug is the PK → a collision becomes a friendly CONFLICT (instead of a raw Prisma error).
     const existing = await withAccount(
       ctx.accountId,
       (tx) => tx.inviteLink.findUnique({ where: { id: input.slug }, select: { id: true } }),
@@ -165,13 +165,13 @@ export const invitesRouter = router({
     return withUrl(row);
   }),
 
-  // ── EDITA (config + re-sincroniza grupos) ───────────────────────────────────
+  // ── EDIT (config + re-sync groups) ──────────────────────────────────────────
   update: publicProcedure.input(editInviteInput).mutation(async ({ ctx, input }) => {
     const { id, groupIds, ...rest } = input;
     const row = await withAccount(
       ctx.accountId,
       async (tx) => {
-        // re-sincroniza o conjunto de grupos se vier no input (substitui o set).
+        // re-syncs the group set if it comes in the input (replaces the set).
         if (groupIds) {
           await tx.inviteLinkGroup.deleteMany({ where: { inviteLinkId: id } });
           if (groupIds.length > 0) {
@@ -194,7 +194,7 @@ export const invitesRouter = router({
     return withUrl(row);
   }),
 
-  // ── ENABLE / DISABLE (ciclo de vida) ────────────────────────────────────────
+  // ── ENABLE / DISABLE (lifecycle) ────────────────────────────────────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
@@ -225,7 +225,7 @@ export const invitesRouter = router({
       return withUrl(row);
     }),
 
-  // ── DELETE = ARQUIVAR (soft) ────────────────────────────────────────────────
+  // ── DELETE = ARCHIVE (soft) ─────────────────────────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
@@ -240,9 +240,9 @@ export const invitesRouter = router({
       );
     }),
 
-  // ── COPY-URL (endereço público p/ o botão de copiar do front) ───────────────
-  // A borda 302 vive em apps/redirector; aqui só devolvemos a URL canônica do
-  // link já validada (existe + não arquivado).
+  // ── COPY-URL (public address for the front's copy button) ───────────────────
+  // The 302 edge lives in apps/redirector; here we only return the link's
+  // canonical URL, already validated (exists + not archived).
   copyUrl: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .query(async ({ ctx, input }) => {

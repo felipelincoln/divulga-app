@@ -1,23 +1,23 @@
-// rate_key e POLÍTICA DE DISPARO — o que a fila usa para ordenar e liberar.
+// rate_key and BLAST POLICY — what the queue uses to order and release.
 //
-// Fonte: arquitetura.md §Contratos-chave, fila-de-envios.md §"Gating de
+// Source: arquitetura.md §Contratos-chave, fila-de-envios.md §"Gating de
 // horário e cadência", 01-data-model.md §3/§7.
 
 import { z } from "zod";
 
 // ───────────────────────────────────────────────────────────────────────────
-// rate_key — chave de ritmo que a fila usa para espaçar liberações, GLOBAL por
-// chave (entre raias e consumidores concorrentes). QUEM A DEFINE É O PRODUCER:
-//   - campanha:       rate_key = o grupo (espaça disparos por grupo pelo intervalo)
-//   - disparo rápido: chave própria DISJUNTA, intervalo 0 (nasce disponível)
-// É string opaca pra fila; só serve de chave de serialização de liberações.
+// rate_key — the pacing key the queue uses to space releases, GLOBAL per key
+// (across lanes and concurrent consumers). THE PRODUCER DEFINES IT:
+//   - campaign:    rate_key = the group (spaces blasts per group by the interval)
+//   - quick blast: its own DISJOINT key, interval 0 (born available)
+// It's an opaque string to the queue; it only serves as a release-serialization key.
 // ───────────────────────────────────────────────────────────────────────────
 export const rateKeySchema = z.string().min(1).brand<"RateKey">();
 export type RateKey = z.infer<typeof rateKeySchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// Janela ativa — horas/dia em que o pedido pode ser liberado (HH:MM, fuso da
-// conta). Fora da janela, a fila SEGURA (nunca descarta).
+// Active window — hours/day in which the job may be released (HH:MM, account
+// timezone). Outside the window the queue HOLDS (never discards).
 // ───────────────────────────────────────────────────────────────────────────
 const hourMinute = z
   .string()
@@ -30,12 +30,12 @@ export const windowSchema = z.object({
 export type Window = z.infer<typeof windowSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// Política de disparo (janela + dias + intervalo) — OPCIONAL no pedido.
-// Ausente = passagem-livre: janela sempre aberta, sem espera de intervalo na
-// fila; a cadência fina vira o PISO DE SEGURANÇA do chip (nunca zero). Cooldown
-// só na campanha. (arquitetura.md §Contratos-chave "política de disparo?")
-//   dias_semana: 0=domingo .. 6=sábado
-//   intervalo_seg: espaçamento entre liberações da mesma rate_key (campanha)
+// Blast policy (window + days + interval) — OPTIONAL on the job.
+// Absent = free passage: window always open, no interval wait in the queue; the
+// fine cadence becomes the chip's SAFETY FLOOR (never zero). Cooldown only on the
+// campaign. (arquitetura.md §Contratos-chave "política de disparo?")
+//   week_days:    0=Sunday .. 6=Saturday
+//   interval_sec: spacing between releases of the same rate_key (campaign)
 // ───────────────────────────────────────────────────────────────────────────
 export const blastPolicySchema = z.object({
   window: windowSchema,

@@ -1,34 +1,34 @@
-// Payloads GraphQL da Shopee Affiliate API — estrutura REAL.
+// Shopee Affiliate API GraphQL payloads — REAL structure.
 //
-// (integracao-shopee §Confirmado, ao vivo contra o endpoint BR.)
+// (integracao-shopee §Confirmado, live against the BR endpoint.)
 //  - productOfferV2(itemId:<Int>, shopId:<Int>){nodes{productName priceMin
-//    imageUrl commissionRate shopName}} — itemId/shopId vão INLINE como Int
-//    (variável Int64 é rejeitada — erro 10010). Retorno em nodes[].
+//    imageUrl commissionRate shopName}} — itemId/shopId go INLINE as Int (an
+//    Int64 variable is rejected — error 10010). Result in nodes[].
 //  - generateShortLink(input:{originUrl, subIds[]}){shortLink} (≤5 subIds).
 //
-// O body é serializado UMA vez e assinado byte-a-byte (ver assinatura.ts:
-// re-serializar depois de assinar é a causa nº1 de "Invalid Signature").
+// The body is serialized ONCE and signed byte-for-byte (see assinatura.ts:
+// re-serializing after signing is the nº1 cause of "Invalid Signature").
 
 import type { CanonicalPair, SubIds } from "./types.js";
 
 export const ENDPOINT_BR = "https://open-api.affiliate.shopee.com.br/graphql";
 
-/** Códigos de erro Shopee relevantes (integracao-shopee). */
-export const ERR_RATE_LIMIT = 10030; // rate-limit → backoff interno
-export const ERR_INT64 = 10010; // Int64 rejeitado (id deve ir inline como Int)
-export const ERR_SUBID = 11001; // subId com `-`/`_`
-export const ERR_NO_ACCESS = 10035; // Open API não aprovada (sem-acesso)
-// Assinatura inválida — body re-serializado, ts em ms, ou relógio fora da janela
-// ~5min (integracao-shopee §Direção "causa nº1 de Invalid Signature"). A Shopee
-// reporta a falha de assinatura em mais de um código conforme a versão; tratamos
-// o conjunto como "invalid sign".
+/** Relevant Shopee error codes (integracao-shopee). */
+export const ERR_RATE_LIMIT = 10030; // rate-limit → internal backoff
+export const ERR_INT64 = 10010; // Int64 rejected (id must go inline as Int)
+export const ERR_SUBID = 11001; // subId with `-`/`_`
+export const ERR_NO_ACCESS = 10035; // Open API not approved (no-access)
+// Invalid signature — re-serialized body, ts in ms, or clock outside the ~5min
+// window (integracao-shopee §Direção "nº1 cause of Invalid Signature"). Shopee
+// reports the signature failure under more than one code depending on the
+// version; we treat the set as "invalid sign".
 export const ERR_INVALID_SIGN = 10020;
 export const ERRS_INVALID_SIGN: readonly number[] = [10020, 10024];
 
 /**
- * Monta o body JSON da query `productOfferV2`. itemId/shopId vão INLINE na query
- * como Int (não como variável) — exigência confirmada (erro 10010). Como são
- * numéricos validados (bigint), não há injeção de string.
+ * Builds the JSON body of the `productOfferV2` query. itemId/shopId go INLINE in
+ * the query as Int (not as a variable) — confirmed requirement (error 10010).
+ * Since they're validated numerics (bigint), there's no string injection.
  */
 export function bodyProductOffer(pair: CanonicalPair): string {
   const query =
@@ -38,15 +38,16 @@ export function bodyProductOffer(pair: CanonicalPair): string {
 }
 
 /**
- * Monta o body da mutation `generateShortLink`. `originUrl` é o link LIMPO
- * reconstruído do par canônico; `subIds` = [campanha, grupo] (subId1, subId2)
- * por posição. O caller já validou os subIds (alfanum, sem `-`/`_`).
+ * Builds the body of the `generateShortLink` mutation. `originUrl` is the CLEAN
+ * link reconstructed from the canonical pair; `subIds` = [campaign, group]
+ * (subId1, subId2) by position. The caller has already validated the subIds
+ * (alphanumeric, no `-`/`_`).
  *
- * Os args vão INLINE (não via `variables`): o GraphQL da Shopee BR rejeita a
- * declaração de tipo `$input:GenerateShortLinkInput!` ("Unknown type") — só
- * aceita o input literal inline, igual `productOfferV2`/`conversionReport`.
- * Validado e2e contra o endpoint BR. `JSON.stringify` em cada valor escapa
- * aspas/unicode; o body é assinado byte-a-byte (não re-serializar depois).
+ * The args go INLINE (not via `variables`): Shopee BR's GraphQL rejects the
+ * `$input:GenerateShortLinkInput!` type declaration ("Unknown type") — it only
+ * accepts the inline literal input, like `productOfferV2`/`conversionReport`.
+ * Validated e2e against the BR endpoint. `JSON.stringify` on each value escapes
+ * quotes/unicode; the body is signed byte-for-byte (don't re-serialize after).
  */
 export function bodyGenerateShortLink(originUrl: string, subIds: SubIds): string {
   const subs = [subIds.campaign, subIds.group].map((s) => JSON.stringify(s)).join(",");
@@ -56,17 +57,17 @@ export function bodyGenerateShortLink(originUrl: string, subIds: SubIds): string
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Relatório de comissão (conversionReport ao-vivo / validatedReport confirmado)
+// Commission report (conversionReport live / validatedReport confirmed)
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Body do `conversionReport` (ao vivo, projeção) — janela [desdeSeg, ateSeg] em
- * Unix SEGUNDOS, paginado por `scrollId` (cursor de ~30s). Os subIds voltam
- * concatenados no `utmContent` (subId1-subId2-…) → a reconciliação faz o parse
- * posicional.
+ * `conversionReport` body (live, projection) — window [sinceSec, untilSec] in
+ * Unix SECONDS, paginated by `scrollId` (a ~30s cursor). The subIds come back
+ * concatenated in `utmContent` (subId1-subId2-…) → reconciliation does the
+ * positional parse.
  *
- * // VALIDAR-E2E: os nomes exatos dos campos do relatório BR (corpo + cursor),
- * // o formato do `utmContent` com 2 subIds e a vida do `scrollId`.
+ * // VALIDATE-E2E: the exact field names of the BR report (body + cursor), the
+ * // `utmContent` format with 2 subIds, and the `scrollId` lifetime.
  */
 export function bodyConversionReport(
   sinceSec: number,
@@ -85,15 +86,16 @@ export function bodyConversionReport(
 }
 
 /**
- * Body do `validatedReport` (relatório de comissão VALIDADA, confirmado/pagável).
+ * `validatedReport` body (VALIDATED commission report, confirmed/payable).
  *
- * Ao contrário do `conversionReport`, o `validatedReport` NÃO tem janela de tempo
- * (schema REAL BR, confirmado e2e): só aceita `validationId:Int64`, `limit:Int` e
- * `scrollId:String` — passar `purchaseTimeStart`/`purchaseTimeEnd` retorna
- * "Unknown argument" (extensions.code=10010). O relatório INTEIRO já é o conjunto
- * validado, então varremos TUDO paginando por `scrollId`; o caller deduplica por
- * `conversionId` (a reconciliação é idempotente). O node tem `totalCommission` —
- * que É a comissão validada (NÃO existe campo `validatedCommission`).
+ * Unlike `conversionReport`, `validatedReport` has NO time window (REAL BR
+ * schema, confirmed e2e): it only accepts `validationId:Int64`, `limit:Int` and
+ * `scrollId:String` — passing `purchaseTimeStart`/`purchaseTimeEnd` returns
+ * "Unknown argument" (extensions.code=10010). The ENTIRE report is already the
+ * validated set, so we sweep EVERYTHING paginating by `scrollId`; the caller
+ * dedupes by `conversionId` (reconciliation is idempotent). The node has
+ * `totalCommission` — which IS the validated commission (there is NO
+ * `validatedCommission` field).
  */
 export function bodyValidatedReport(scrollId?: string): string {
   return JSON.stringify({
@@ -104,39 +106,40 @@ export function bodyValidatedReport(scrollId?: string): string {
   });
 }
 
-/** Node de uma linha do relatório de comissão (conversion/validated). */
+/** Node of a commission report row (conversion/validated). */
 export interface ConversionReportNode {
   conversionId: string;
   utmContent?: string | null;
   /**
-   * Comissão (reais como string). No `conversionReport` é a projeção ao-vivo; no
-   * `validatedReport` é a comissão JÁ validada (o relatório inteiro é o conjunto
-   * validado). É a fonte de receita em AMBOS os modos.
+   * Commission (reais as a string). In `conversionReport` it's the live
+   * projection; in `validatedReport` it's the ALREADY-validated commission (the
+   * whole report is the validated set). It's the revenue source in BOTH modes.
    */
   totalCommission?: string | null;
   /**
-   * Não existe no schema REAL BR (nem em conversionReport nem em validatedReport);
-   * mantido opcional só por compat. A receita validada vem de `totalCommission`.
+   * Does not exist in the REAL BR schema (neither in conversionReport nor in
+   * validatedReport); kept optional only for compat. Validated revenue comes from
+   * `totalCommission`.
    */
   validatedCommission?: string | null;
 }
 
-/** Página do relatório (nodes + cursor). */
+/** A report page (nodes + cursor). */
 export interface ReportPageGraphQL {
   nodes: ConversionReportNode[];
   pageInfo: { hasNextPage: boolean; scrollId?: string | null };
 }
 
-/** Resposta do relatório (conversionReport OU validatedReport — chave variável). */
+/** Report response (conversionReport OR validatedReport — variable key). */
 export interface ReportResponseGraphQL {
   conversionReport?: ReportPageGraphQL;
   validatedReport?: ReportPageGraphQL;
 }
 
-/** Forma do node retornado por productOfferV2. */
+/** Shape of the node returned by productOfferV2. */
 export interface ProductOfferNode {
   productName?: string | null;
-  priceMin?: string | null; // reais como string
+  priceMin?: string | null; // reais as a string
   imageUrl?: string | null;
   commissionRate?: string | null;
   shopName?: string | null;
@@ -147,7 +150,7 @@ export interface GraphQLResponse<T> {
   errors?: ReadonlyArray<{ message?: string; extensions?: { code?: number } }>;
 }
 
-/** Extrai o 1º código de erro da resposta GraphQL, se houver. */
+/** Extracts the 1st error code from the GraphQL response, if any. */
 export function errorCode(resp: GraphQLResponse<unknown>): number | undefined {
   return resp.errors?.find((e) => e.extensions?.code != null)?.extensions?.code;
 }

@@ -1,13 +1,13 @@
-// REDIRECT — testes da lógica de clique. PUROS: chamam os handlers com fakes em
-// memória, sem subir Fastify nem tocar Postgres.
+// REDIRECT — click-logic tests. PURE: they call the handlers with in-memory
+// fakes, without standing up Fastify or touching Postgres.
 //
-// Cobertura:
-//  - produto: clique (por slug) grava 1 evento + 302 pro destino real
-//  - produto: slug sem wrapper → 404 (e NÃO grava evento)
-//  - produto: APPEND-ONLY — 2 cliques = 2 eventos (nunca dedup)
-//  - convite: grava captação + 302 pro convite do grupo escolhido
-//  - convite: sem grupo elegível → evento sem_grupo_elegivel + 302 página espera
-//  - convite: link inexistente → 404
+// Coverage:
+//  - product: click (by slug) records 1 event + 302 to the real destination
+//  - product: slug with no wrapper → 404 (and does NOT record an event)
+//  - product: APPEND-ONLY — 2 clicks = 2 events (never dedups)
+//  - invite: records the capture + 302 to the chosen group's invite
+//  - invite: no eligible group → no_eligible_group event + 302 wait page
+//  - invite: nonexistent link → 404
 
 import { describe, expect, it } from "vitest";
 
@@ -31,13 +31,13 @@ import type {
 
 const ACCOUNT = "conta-1";
 const BATCH = "batch-abc";
-const GRUPO = "grupo-xyz";
-const SLUG = "aB3kZ9pQx"; // slug curto da rota /r/:slug
+const GROUP = "grupo-xyz";
+const SLUG = "aB3kZ9pQx"; // short slug of the /r/:slug route
 const T0 = new Date("2026-06-24T12:00:00.000Z");
 
-// ─── fakes em memória ───
+// ─── in-memory fakes ───
 
-/** Mapa slug → wrapper resolvido (a resolução pública é pelo slug = id). */
+/** slug → resolved wrapper map (public resolution is by slug = id). */
 function fakeWrappers(bySlug: Record<string, ResolvedWrapper>): WrapperPort {
   return {
     async resolve(slug) {
@@ -46,32 +46,32 @@ function fakeWrappers(bySlug: Record<string, ResolvedWrapper>): WrapperPort {
   };
 }
 
-function fakeCliques(): ClickPort & { eventos: ProductClickEvent[] } {
-  const eventos: ProductClickEvent[] = [];
+function fakeClicks(): ClickPort & { events: ProductClickEvent[] } {
+  const events: ProductClickEvent[] = [];
   return {
-    eventos,
+    events,
     async saveProduct(ev) {
-      // APPEND-ONLY: sempre push, nunca atualiza/dedup.
-      eventos.push(ev);
+      // APPEND-ONLY: always push, never updates/dedups.
+      events.push(ev);
     },
   };
 }
 
-function fakeConvites(opts: {
+function fakeInvites(opts: {
   link?: ResolvedInviteLink | null;
-  convite?: ResolvedInvite | null;
-}): InvitePort & { eventos: InviteClickEvent[] } {
-  const eventos: InviteClickEvent[] = [];
+  invite?: ResolvedInvite | null;
+}): InvitePort & { events: InviteClickEvent[] } {
+  const events: InviteClickEvent[] = [];
   return {
-    eventos,
+    events,
     async resolveLink() {
       return opts.link === undefined ? null : opts.link;
     },
     async chooseInvite() {
-      return opts.convite ?? null;
+      return opts.invite ?? null;
     },
     async saveCapture(ev) {
-      eventos.push(ev);
+      events.push(ev);
     },
   };
 }
@@ -79,15 +79,15 @@ function fakeConvites(opts: {
 const wrapperRow: ResolvedWrapper = {
   accountId: ACCOUNT,
   batchId: BATCH,
-  groupId: GRUPO,
+  groupId: GROUP,
   destination: "https://shopee.com.br/product/123/456",
 };
 
-function depsProduto(over?: Partial<ProductClickDeps>): {
+function productDeps(over?: Partial<ProductClickDeps>): {
   deps: ProductClickDeps;
-  clicks: ReturnType<typeof fakeCliques>;
+  clicks: ReturnType<typeof fakeClicks>;
 } {
-  const clicks = fakeCliques();
+  const clicks = fakeClicks();
   const deps: ProductClickDeps = {
     wrappers: fakeWrappers({ [SLUG]: wrapperRow }),
     clicks,
@@ -101,7 +101,7 @@ function depsProduto(over?: Partial<ProductClickDeps>): {
 
 describe("registrarCliqueProduto", () => {
   it("clique válido (por slug) grava 1 evento e 302 pro destino real", async () => {
-    const { deps, clicks } = depsProduto();
+    const { deps, clicks } = productDeps();
 
     const r = await registerProductClick(deps, {
       slug: SLUG,
@@ -110,12 +110,12 @@ describe("registrarCliqueProduto", () => {
     });
 
     expect(r).toEqual({ type: "redirect", location: wrapperRow.destination });
-    expect(clicks.eventos).toHaveLength(1);
-    // a atribuição usa o par (batch,grupo) do PRÓPRIO wrapper resolvido pelo slug.
-    expect(clicks.eventos[0]).toMatchObject({
+    expect(clicks.events).toHaveLength(1);
+    // attribution uses the (batch,group) pair of the wrapper resolved by the slug ITSELF.
+    expect(clicks.events[0]).toMatchObject({
       accountId: ACCOUNT,
       batchId: BATCH,
-      groupId: GRUPO,
+      groupId: GROUP,
       ts: T0,
       uaHash: "ua#1",
       ipHash: "ip#1",
@@ -123,33 +123,33 @@ describe("registrarCliqueProduto", () => {
   });
 
   it("slug inexistente/forjado → 404 e NÃO grava evento", async () => {
-    const { deps, clicks } = depsProduto();
+    const { deps, clicks } = productDeps();
 
     const r = await registerProductClick(deps, { slug: "naoExiste9" });
 
     expect(r).toEqual({ type: "not_found" });
-    expect(clicks.eventos).toHaveLength(0);
+    expect(clicks.events).toHaveLength(0);
   });
 
   it("APPEND-ONLY: 2 cliques no mesmo slug = 2 eventos", async () => {
-    const { deps, clicks } = depsProduto();
+    const { deps, clicks } = productDeps();
     const params = { slug: SLUG };
 
     await registerProductClick(deps, params);
     await registerProductClick(deps, params);
 
-    expect(clicks.eventos).toHaveLength(2);
-    // mesmo par nas duas linhas (sem dedup)
-    expect(clicks.eventos.map((e) => `${e.batchId}/${e.groupId}`)).toEqual([
-      `${BATCH}/${GRUPO}`,
-      `${BATCH}/${GRUPO}`,
+    expect(clicks.events).toHaveLength(2);
+    // same pair on both rows (no dedup)
+    expect(clicks.events.map((e) => `${e.batchId}/${e.groupId}`)).toEqual([
+      `${BATCH}/${GROUP}`,
+      `${BATCH}/${GROUP}`,
     ]);
   });
 
   it("ua/ip ausentes viram null (não undefined)", async () => {
-    const { deps, clicks } = depsProduto();
+    const { deps, clicks } = productDeps();
     await registerProductClick(deps, { slug: SLUG });
-    expect(clicks.eventos[0]).toMatchObject({ uaHash: null, ipHash: null });
+    expect(clicks.events[0]).toMatchObject({ uaHash: null, ipHash: null });
   });
 });
 
@@ -163,9 +163,9 @@ const linkRow: ResolvedInviteLink = {
 
 describe("registrarCliqueConvite", () => {
   it("grava captação e 302 pro convite do grupo escolhido", async () => {
-    const invites = fakeConvites({
+    const invites = fakeInvites({
       link: linkRow,
-      convite: { groupId: "g-9", inviteCode: "ABCdef123" },
+      invite: { groupId: "g-9", inviteCode: "ABCdef123" },
     });
     const deps: InviteClickDeps = {
       invites,
@@ -182,11 +182,11 @@ describe("registrarCliqueConvite", () => {
       type: "redirect",
       location: inviteUrl("ABCdef123"),
     });
-    expect(invites.eventos).toHaveLength(1);
-    expect(invites.eventos[0]).toMatchObject({
+    expect(invites.events).toHaveLength(1);
+    expect(invites.events[0]).toMatchObject({
       accountId: ACCOUNT,
       inviteLinkId: "link-promo",
-      sourceLabel: "tiktok", // origem do caminho sobrescreve a label do link
+      sourceLabel: "tiktok", // path source overrides the link's label
       ts: T0,
       routedToGroupId: "g-9",
       noEligibleGroup: false,
@@ -194,9 +194,9 @@ describe("registrarCliqueConvite", () => {
   });
 
   it("usa a label default do link quando a origem do caminho falta", async () => {
-    const invites = fakeConvites({
+    const invites = fakeInvites({
       link: linkRow,
-      convite: { groupId: "g-9", inviteCode: "X" },
+      invite: { groupId: "g-9", inviteCode: "X" },
     });
     const deps: InviteClickDeps = {
       invites,
@@ -205,11 +205,11 @@ describe("registrarCliqueConvite", () => {
     };
 
     await registerInviteClick(deps, { inviteLinkId: "link-promo" });
-    expect(invites.eventos[0]).toMatchObject({ sourceLabel: "insta" });
+    expect(invites.events[0]).toMatchObject({ sourceLabel: "insta" });
   });
 
   it("sem grupo elegível → evento sem_grupo_elegivel + 302 página de espera", async () => {
-    const invites = fakeConvites({ link: linkRow, convite: null });
+    const invites = fakeInvites({ link: linkRow, invite: null });
     const deps: InviteClickDeps = {
       invites,
       waitPage: "https://divulga.app/espera",
@@ -222,8 +222,8 @@ describe("registrarCliqueConvite", () => {
     });
 
     expect(r).toEqual({ type: "espera", location: "https://divulga.app/espera" });
-    expect(invites.eventos).toHaveLength(1);
-    expect(invites.eventos[0]).toMatchObject({
+    expect(invites.events).toHaveLength(1);
+    expect(invites.events[0]).toMatchObject({
       routedToGroupId: null,
       noEligibleGroup: true,
       sourceLabel: "fb",
@@ -231,7 +231,7 @@ describe("registrarCliqueConvite", () => {
   });
 
   it("link inexistente → 404 e NÃO grava captação", async () => {
-    const invites = fakeConvites({ link: null });
+    const invites = fakeInvites({ link: null });
     const deps: InviteClickDeps = {
       invites,
       waitPage: "https://divulga.app/espera",
@@ -241,13 +241,13 @@ describe("registrarCliqueConvite", () => {
     const r = await registerInviteClick(deps, { inviteLinkId: "sumiu" });
 
     expect(r).toEqual({ type: "not_found" });
-    expect(invites.eventos).toHaveLength(0);
+    expect(invites.events).toHaveLength(0);
   });
 
   it("APPEND-ONLY: 2 cliques de convite = 2 eventos", async () => {
-    const invites = fakeConvites({
+    const invites = fakeInvites({
       link: linkRow,
-      convite: { groupId: "g-9", inviteCode: "X" },
+      invite: { groupId: "g-9", inviteCode: "X" },
     });
     const deps: InviteClickDeps = {
       invites,
@@ -256,6 +256,6 @@ describe("registrarCliqueConvite", () => {
     };
     await registerInviteClick(deps, { inviteLinkId: "link-promo" });
     await registerInviteClick(deps, { inviteLinkId: "link-promo" });
-    expect(invites.eventos).toHaveLength(2);
+    expect(invites.events).toHaveLength(2);
   });
 });

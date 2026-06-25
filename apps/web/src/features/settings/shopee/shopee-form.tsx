@@ -29,10 +29,10 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 
-// Estado das chaves Shopee (config.shopee.get → estado).
-// sem_acesso = ainda não configurado ou aguardando health-check;
-// ativa = health-check confirmou; invalida/revogada = falha. dot = cor do
-// indicador; label = rótulo PT-BR.
+// Shopee key state (config.shopee.get → state).
+// no_access = not configured yet or awaiting health-check;
+// active = health-check confirmed; invalid/revoked = failure. dot = indicator
+// color; label = PT-BR label.
 const stateInfo: Record<string, { label: string; dot: string }> = {
   active: { label: 'Ativa', dot: 'bg-green-500' },
   no_access: { label: 'Sem acesso', dot: 'bg-muted-foreground' },
@@ -40,13 +40,13 @@ const stateInfo: Record<string, { label: string; dot: string }> = {
   revoked: { label: 'Revogada', dot: 'bg-destructive' },
 }
 
-// Forma serializada (JSON) do output de `config.shopee.get`. O contrato real é
-// `{ estado, appId, ultimaVerificacao }` (datas viram string no transporte).
-// Precisamos declará-la à mão porque a inferência ponta-a-ponta do tRPC degrada
-// o ramo "com chave" (estado = enum Prisma $Enums.ChaveShopeeEstado) para um
-// index-signature `{ [x: string]: any }` ao aplicar Serialize<> no cliente — o
-// que colapsa o useQuery para `() => never`. O `select` abaixo é identidade em
-// runtime; só reancora o TIPO no shape correto sem tocar no backend.
+// Serialized (JSON) shape of `config.shopee.get`'s output. The real contract is
+// `{ estado, appId, ultimaVerificacao }` (dates become strings on the transport).
+// We must declare it by hand because tRPC's end-to-end inference degrades the
+// "with key" branch (estado = Prisma enum $Enums.ChaveShopeeEstado) to an
+// index-signature `{ [x: string]: any }` when applying Serialize<> on the client —
+// which collapses the useQuery to `() => never`. The `select` below is identity at
+// runtime; it only re-anchors the TYPE to the correct shape without touching the backend.
 type ShopeeStatus = {
   state: string
   appId: string | null
@@ -70,8 +70,8 @@ export function ShopeeForm() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  // ── STATUS DAS CHAVES (config.shopee.get) ─────────────────────────────────
-  // { estado, appId, ultimaVerificacao }. O app_secret NUNCA volta (write-only).
+  // ── KEY STATUS (config.shopee.get) ────────────────────────────────────────
+  // { estado, appId, ultimaVerificacao }. The app_secret NEVER comes back (write-only).
   const {
     data: shopee,
     isLoading: shopeeLoading,
@@ -79,8 +79,8 @@ export function ShopeeForm() {
     error: shopeeErr,
   } = useQuery(
     trpc.config.shopee.get.queryOptions(undefined, {
-      // `select` identidade: só reancora o tipo (ver ShopeeStatus). Sem isto, a
-      // inferência do tRPC entrega `() => never` p/ este procedure específico.
+      // identity `select`: only re-anchors the type (see ShopeeStatus). Without it,
+      // tRPC's inference hands back `() => never` for this specific procedure.
       select: (data): ShopeeStatus => data as unknown as ShopeeStatus,
     })
   )
@@ -96,7 +96,7 @@ export function ShopeeForm() {
   const [appId, setAppId] = useState('')
   const [appSecret, setAppSecret] = useState('')
 
-  // Pré-preenche o app_id (não é segredo) quando o status carrega.
+  // Pre-fills the app_id (not a secret) when the status loads.
   useEffect(() => {
     if (shopee?.appId) setAppId(shopee.appId)
   }, [shopee?.appId])
@@ -152,7 +152,7 @@ export function ShopeeForm() {
 
   return (
     <div className='space-y-6'>
-      {/* ── CARD: STATUS + AÇÕES ──────────────────────────────────────────── */}
+      {/* ── CARD: STATUS + ACTIONS ────────────────────────────────────────── */}
       <Card>
         <CardHeader>
           <div className='flex items-center justify-between'>
@@ -293,16 +293,16 @@ export function ShopeeForm() {
 
       <Separator />
 
-      {/* ── CARD: CONFIG DA CONTA (fuso / cooldown / janela) ──────────────── */}
+      {/* ── CARD: ACCOUNT CONFIG (timezone / cooldown / window) ───────────── */}
       <AccountConfigCard />
     </div>
   )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CONFIG DA CONTA (opcional na tela): fuso horário, cooldown e janela ativa.
+// ACCOUNT CONFIG (optional on the screen): timezone, cooldown and active window.
 // config.get → { timezone, cooldownDurationSec, defaultActiveWindow?, ... }
-// config.update → PATCH dos mesmos campos.
+// config.update → PATCH of the same fields.
 // ─────────────────────────────────────────────────────────────────────────────
 function AccountConfigCard() {
   const trpc = useTRPC()
@@ -346,7 +346,7 @@ function AccountConfigCard() {
       toast.error('Cooldown deve ser um número de segundos (≥ 0)')
       return
     }
-    // janela só é enviada se ambos os campos HH:MM estiverem preenchidos.
+    // the window is only sent if both HH:MM fields are filled in.
     const window =
       windowStart && windowEnd
         ? { start: windowStart, end: windowEnd }
@@ -422,9 +422,9 @@ function AccountConfigCard() {
                   onChange={(e) => setWindowEnd(e.target.value)}
                 />
               </div>
-              {/* WIRE: o backend guarda a janela em HORAS inteiras
-                  (hora_ini/hora_fim) — os minutos do time picker são truncados
-                  no router (janelaParaContrato/horaDe). */}
+              {/* WIRE: the backend stores the window in whole HOURS
+                  (hora_ini/hora_fim) — the time picker's minutes are truncated
+                  in the router (janelaParaContrato/horaDe). */}
               <p className='text-xs text-muted-foreground'>
                 A janela é gravada em horas inteiras; os minutos são ignorados.
               </p>

@@ -1,37 +1,40 @@
-// REDIRECT — repo do redirect_wrapper (GET-OR-CREATE).
+// REDIRECT — redirect_wrapper repo (GET-OR-CREATE).
 //
-// O wrapper embrulha TODO link de produto postado (genérico OU afiliado): é o
-// link curto que vai na mensagem, no formato /r/:slug — UM segmento só. O `id`
-// (PK) É o slug: um token curto base62 ALEATÓRIO (~9-11 chars, ~64 bits) gerado
-// na criação. Sendo inadivinhável, ele é a própria chave anti-forja: sem token
-// HMAC separado no caminho — quem não tem o slug não acha o wrapper (404).
+// The wrapper wraps EVERY posted product link (generic OR affiliate): it is the
+// short link that goes in the message, in the form /r/:slug — a SINGLE segment.
+// The `id` (PK) IS the slug: a short RANDOM base62 token (~9-11 chars, ~64 bits)
+// generated on creation. Being unguessable, it is its own anti-forgery key: no
+// separate HMAC token in the path — whoever lacks the slug cannot find the
+// wrapper (404).
 //
-// Há EXATAMENTE UM wrapper por (batch_id, grupo_id, produto_canonico_id) — a
-// UNIQUE do schema. O produto entra na chave pra que cada PRODUTO da campanha
-// (mesmo batch_id=campanha_id) tenha seu próprio destino+slug; sem ele todos os
-// produtos reusariam o wrapper do 1º e o /r/ levaria pro produto errado. O
-// clique ainda atribui pela chave (batch_id, grupo_id) (metricas.md §atribuição;
-// o produto só refina o destino). A resolução PÚBLICA é pelo `id`/slug.
+// There is EXACTLY ONE wrapper per (batch_id, group_id, canonical_product_id) —
+// the schema UNIQUE. The product enters the key so each PRODUCT of the campaign
+// (same batch_id=campaign_id) has its own destination+slug; without it all
+// products would reuse the first one's wrapper and /r/ would lead to the wrong
+// product. The click still attributes by the key (batch_id, group_id)
+// (metricas.md §atribuição; the product only refines the destination). PUBLIC
+// resolution is by the `id`/slug.
 //
-// `destino` é o link REAL do produto, reconstruído do par canônico — NUNCA o
-// originUrl colado (schema: redirect_wrapper.destino).
+// `destination` is the REAL product link, reconstructed from the canonical pair —
+// NEVER the pasted originUrl (schema: redirect_wrapper.destino).
 //
-// Get-or-create idempotente: chamadas concorrentes pro mesmo par convergem num
-// único wrapper (upsert ON CONFLICT (batch_id, grupo_id)). A função é pura sobre
-// a porta WrapperStore; a borda liga o store ao Prisma (dentro de withConta).
+// Idempotent get-or-create: concurrent calls for the same pair converge on a
+// single wrapper (upsert ON CONFLICT (batch_id, group_id)). The function is pure
+// over the WrapperStore port; the edge binds the store to Prisma (inside withAccount).
 
 import { randomBytes } from "node:crypto";
 
 const BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-/** Bytes de entropia → ~10-11 chars base62 (~64 bits). Inadivinhável online. */
+/** Entropy bytes → ~10-11 base62 chars (~64 bits). Unguessable online. */
 const SLUG_BYTES = 8;
 
 /**
- * Gera o slug curto (PK pública na rota /r/:slug). base62 sobre `randomBytes`
- * (CSPRNG, sem dependência nova). ~64 bits → colisão desprezível; a UNIQUE de
- * `id` (PK) ainda barra qualquer colisão real (a criação 404 não acontece: o
- * INSERT por par é get-or-create; uma colisão de slug entre PARES distintos
- * lançaria no INSERT e a chamada seria reexecutada pelo replay do producer).
+ * Generates the short slug (public PK on the /r/:slug route). base62 over
+ * `randomBytes` (CSPRNG, no new dependency). ~64 bits → negligible collision; the
+ * `id` (PK) UNIQUE still bars any real collision (creation 404 does not happen:
+ * the per-pair INSERT is get-or-create; a slug collision between DISTINCT pairs
+ * would throw on the INSERT and the call would be re-executed by the producer's
+ * replay).
  */
 export function generateShortSlug(): string {
   const buf = randomBytes(SLUG_BYTES);
@@ -50,15 +53,15 @@ export interface WrapperRow {
 }
 
 export interface WrapperStore {
-  /** Lê o wrapper da tripla (batch, grupo, produto), se já existe. */
+  /** Reads the wrapper for the triple (batch, group, product), if it exists. */
   find(
     batchId: string,
     groupId: string,
     canonicalProductId: string,
   ): Promise<WrapperRow | null>;
   /**
-   * Insere o wrapper; ON CONFLICT (batch_id, grupo_id, produto_canonico_id) NÃO
-   * recria — retorna o existente. Idempotente sob concorrência.
+   * Inserts the wrapper; ON CONFLICT (batch_id, group_id, canonical_product_id)
+   * does NOT recreate — returns the existing one. Idempotent under concurrency.
    */
   insert(row: WrapperRow): Promise<WrapperRow>;
 }
@@ -69,26 +72,27 @@ export interface GenerateSlug {
 
 export interface WrapperRepoDeps {
   store: WrapperStore;
-  /** Base pública do redirector (ex. https://r.divulga.app). Sem barra final. */
+  /** Public base of the redirector (e.g. https://r.divulga.app). No trailing slash. */
   baseUrl: string;
-  /** Gera o slug curto (PK pública) do wrapper. Default na borda = gerarSlugCurto. */
+  /** Generates the wrapper's short slug (public PK). Default at the edge = generateShortSlug. */
   generateSlug: GenerateSlug;
 }
 
 export interface PublicWrapper {
-  /** Slug curto (PK) — o identificador PÚBLICO na rota /r/:slug. */
+  /** Short slug (PK) — the PUBLIC identifier on the /r/:slug route. */
   id: string;
-  /** URL completa /r/:slug pronta pra ir na mensagem. */
+  /** Full /r/:slug URL ready to go in the message. */
   url: string;
   destination: string;
 }
 
 /**
- * GET-OR-CREATE: garante um único wrapper pro par (batch_id, grupo_id) e devolve
- * a URL curta /r/:slug (o slug = id é a chave inadivinhável). Reentrante/idempotente.
+ * GET-OR-CREATE: guarantees a single wrapper for the pair (batch_id, group_id) and
+ * returns the short /r/:slug URL (the slug = id is the unguessable key).
+ * Reentrant/idempotent.
  *
- * `destino` é exigido só na criação (link real do produto). Em chamadas
- * subsequentes o destino persistido é mantido (estável no link já postado).
+ * `destination` is required only on creation (real product link). On subsequent
+ * calls the persisted destination is kept (stable in the already-posted link).
  */
 export async function getOrCreateWrapper(
   deps: WrapperRepoDeps,

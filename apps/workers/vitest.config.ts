@@ -1,10 +1,10 @@
-// Config de testes do @divulga/workers.
+// Test config for @divulga/workers.
 //
-// O e2e de runtime (orquestracao.e2e.test.ts) é de INTEGRAÇÃO: roda contra o
-// Postgres real (DATABASE_URL), como os testes de @divulga/domain/@divulga/queue.
-// Serializamos a execução (um único fork, sem paralelismo de arquivos) p/ que a
-// suíte tenha o banco só p/ si — os ciclos de limpeza não colidem com fixtures de
-// outras suítes da mesma conta.
+// The runtime e2e (orquestracao.e2e.test.ts) is an INTEGRATION test: it runs
+// against the real Postgres (DATABASE_URL), like the @divulga/domain/@divulga/queue
+// tests. We serialize execution (a single fork, no file parallelism) so the
+// suite has the database to itself — the cleanup cycles don't collide with
+// fixtures from other suites of the same account.
 
 import { defineConfig } from "vitest/config";
 
@@ -15,8 +15,8 @@ export default defineConfig({
     poolOptions: {
       forks: { singleFork: true },
     },
-    // O pipeline ponta-a-ponta (connect→relay→runner→ack) usa loops dirigidos por
-    // relógio + poll; dá folga ao timeout default.
+    // The end-to-end pipeline (connect→relay→runner→ack) uses clock-driven loops
+    // + polling; give the default timeout some slack.
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },

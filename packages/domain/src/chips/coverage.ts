@@ -1,24 +1,27 @@
-// VARREDOR DE COBERTURA — quem MARCA `aguardando_cobertura`. campanha.md / ingestao.md.
+// COVERAGE SWEEP — what MARKS `awaiting_coverage`. campanha.md / ingestao.md.
 //
-// O modelo de consumo é PULL: o chip chama `fila.reservarProximo({ raias })` e só
-// puxa pedidos das raias que detém. Um pedido de CAMPANHA num grupo sem chip
-// curado nasce `elegivel` e NINGUÉM o puxa — ficaria `elegivel` para sempre. Sem
-// este varredor o `sub_estado='aguardando_cobertura'` é estado MORTO e:
-//   - o gate de `emitir('grupo_descoberto')` (consulta aguardando_cobertura) nunca
-//     passa → a notificação nunca dispara;
-//   - o link-status travaria em ⌛ eterno (o terminal nunca vem p/ esse grupo).
+// The consumption model is PULL: the chip calls `queue.reserveNext({ lanes })` and
+// only pulls jobs from the lanes it holds. A CAMPAIGN job in a group without a
+// curated chip is born `eligible` and NOBODY pulls it — it would stay `eligible`
+// forever. Without this sweep the `sub_estado='aguardando_cobertura'` is DEAD state
+// and:
+//   - the `emit('group_discovered')` gate (which queries awaiting_coverage) never
+//     passes → the notification never fires;
+//   - the link-status would stall on an eternal ⌛ (the terminal never arrives for
+//     that group).
 //
-// Este tick (irmão do Reaper, mesmo loop por-relógio) detecta o pedido de campanha
-// `elegivel` num grupo SEM cobertura (sem atribuicao_grupo com chip preferido) e:
-//   1. marca `aguardando_cobertura` (destrava o gate de grupo_descoberto);
-//   2. DECREMENTA `grupos_esperados` da linha campanha_link_status correspondente
-//      e RE-CHECA o CAS de fechamento — assim o link fecha ⚠️/❌ sem esperar o
-//      impossível (nada se perde calado: o grupo aparece como descoberto na UI via
-//      a notificação, não como ⌛ eterno). Quando a cobertura voltar, o pedido
-//      re-entra como NOVO ciclo (re-reserva pelo pipeline).
+// This tick (sibling of the Reaper, same wall-clock loop) detects the `eligible`
+// campaign job in a group WITHOUT coverage (no group_assignment with a preferred
+// chip) and:
+//   1. marks `awaiting_coverage` (unblocks the group_discovered gate);
+//   2. DECREMENTS `expected_groups` of the matching campaign_link_status row and
+//      RE-CHECKS the closing CAS — so the link closes ⚠️/❌ without waiting for the
+//      impossible (nothing is lost silently: the group shows up as discovered in the
+//      UI via the notification, not as an eternal ⌛). When coverage returns, the
+//      job re-enters as a NEW cycle (re-reserved by the pipeline).
 //
-// Devolve os grupos recém-descobertos p/ a borda emitir `grupo_descoberto` (o
-// próprio emitir() reconfere o gate — agora true porque acabamos de marcar).
+// Returns the newly-discovered groups for the edge to emit `group_discovered`
+// (emit() itself rechecks the gate — now true because we just marked it).
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -41,12 +44,12 @@ interface MarkedRow {
 }
 
 /**
- * Varre pedidos de campanha `elegivel` em grupos sem cobertura, marca
- * `aguardando_cobertura`, e ajusta a contabilidade do link-status para não travar
- * em ⌛. Idempotente: re-rodar não re-marca (o WHERE exige sub_estado='elegivel').
+ * Sweeps `eligible` campaign jobs in groups without coverage, marks
+ * `awaiting_coverage`, and adjusts the link-status accounting so it doesn't stall
+ * on ⌛. Idempotent: re-running doesn't re-mark (the WHERE requires sub_state='eligible').
  *
- * Devolve os grupos recém-marcados (1 entrada por pedido) p/ a borda emitir
- * `grupo_descoberto`.
+ * Returns the newly-marked groups (1 entry per job) for the edge to emit
+ * `group_discovered`.
  */
 export async function sweepCoverage(
   deps: CoverageDeps,
@@ -57,9 +60,9 @@ export async function sweepCoverage(
   return withAccount(
     accountId,
     async (tx) => {
-      // (1) marca aguardando_cobertura os pedidos de campanha `elegivel` em grupos
-      //     SEM chip preferido (sem cobertura). LEFT JOIN à reserva p/ recuperar
-      //     produto+ciclo (imutáveis) e fechar a contabilidade do link-status.
+      // (1) mark awaiting_coverage the `eligible` campaign jobs in groups WITHOUT a
+      //     preferred chip (no coverage). LEFT JOIN to the reservation to recover
+      //     product+cycle (immutable) and close the link-status accounting.
       const marked = await tx.$queryRaw<MarkedRow[]>`
         UPDATE job p
         SET sub_state = 'awaiting_coverage', updated_at = ${now}
@@ -79,14 +82,14 @@ export async function sweepCoverage(
                   rc.canonical_product_id, rc.cooldown_cycle
       `;
 
-      // (2) por pedido marcado: decrementa grupos_esperados do link-status do
-      //     mesmo (campanha×produto×ciclo) e re-checa o fechamento. Se ao
-      //     decrementar terminais === esperados, fecha agora (sem o pedido órfão).
+      // (2) per marked job: decrement expected_groups of the link-status for the
+      //     same (campaign×product×cycle) and re-check the close. If after
+      //     decrementing terminal === expected, close now (without the orphan job).
       for (const m of marked) {
         if (!m.canonical_product_id) continue;
-        // O ciclo viaja no RETURNING como bigint do Postgres → Prisma o devolve
-        // como bigint; reusamos via subquery por id_pedido p/ não depender do tipo
-        // serializado. Decrementa só enquanto a linha está em_andamento.
+        // The cycle travels in the RETURNING as a Postgres bigint → Prisma returns
+        // it as bigint; we reuse it via a subquery keyed by job_id so as not to
+        // depend on the serialized type. Decrement only while the row is in_progress.
         await tx.$executeRaw`
           WITH alvo AS (
             SELECT cls.id
@@ -106,9 +109,9 @@ export async function sweepCoverage(
           FROM alvo
           WHERE cls.id = alvo.id
         `;
-        // RE-CHECA fechamento: se terminais alcançou esperados após o decremento,
-        // fecha monotônico (CAS em ampulheta). entregues===esperados→✅,
-        // entregues===0→❌, senão ⚠️.
+        // RE-CHECK close: if terminal reached expected after the decrement, close
+        // monotonically (hourglass CAS). delivered===expected→✅,
+        // delivered===0→❌, otherwise ⚠️.
         await tx.$executeRaw`
           UPDATE campaign_link_status cls
           SET status = (CASE WHEN cls.delivered_groups >= cls.expected_groups THEN 'completed'

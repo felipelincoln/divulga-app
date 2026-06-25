@@ -48,9 +48,9 @@ import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Status da SESSÃO do chip (EstadoSessao no backend): desconectado | qr_pendente
-// | aberto | deslogado | estacionado. Mapeamos os 5 -> rótulo PT-BR + cor do dot.
-// Para o card mostramos a sessão como status principal (é o que o operador age).
+// Chip SESSION status (SessionState in the backend): disconnected | qr_pending |
+// open | logged_out | parked. We map the 5 → PT-BR label + dot color.
+// On the card we show the session as the primary status (it's what the operator acts on).
 // ─────────────────────────────────────────────────────────────────────────────
 const sessionInfo: Record<string, { label: string; dot: string }> = {
   open: { label: 'Conectado', dot: 'bg-green-500' },
@@ -60,8 +60,8 @@ const sessionInfo: Record<string, { label: string; dot: string }> = {
   logged_out: { label: 'Deslogado', dot: 'bg-red-500' },
 }
 
-// Estado de VIDA do chip (EstadoCiclo): ativo | desabilitado | arquivado.
-// A lista nunca traz "arquivado" (filtrado no router).
+// Chip LIFE state (LifecycleState): active | disabled | archived.
+// The list never includes "archived" (filtered in the router).
 function lifeLabel(state: string) {
   return state === 'disabled' ? 'Desabilitado' : 'Ativo'
 }
@@ -92,19 +92,19 @@ function SessionBadge({ chip }: { chip: Chip }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// STREAM SSE da sessão do chip — /stream/chips/:id/session.
+// Chip session SSE STREAM — /stream/chips/:id/session.
 //
-// O QR NÃO vem do tRPC: chips.connect só marca o slot como `qr_pendente` e
-// retorna { chipId }. O QR cru (e depois o `open`) chegam pelo canal SSE que a
-// camada de transporte publica via sseBus.publicar(Topicos.chipSession(id), ...)
-// (apps/api/src/sse.ts). Aqui abrimos um EventSource nativo no caminho RELATIVO
-// — o proxy do Vite (/stream → :3000) encaminha — e escutamos os eventos
-// nomeados: `qr` { qr } | `open` { telefone } | `logged_out` { … }.
+// The QR does NOT come from tRPC: chips.connect only marks the slot as
+// `qr_pending` and returns { chipId }. The raw QR (and later the `open`) arrive on
+// the SSE channel the transport layer publishes via sseBus.publicar(Topicos.chipSession(id), ...)
+// (apps/api/src/sse.ts). Here we open a native EventSource on the RELATIVE path
+// — the Vite proxy (/stream → :3000) forwards it — and listen for the named
+// events: `qr` { qr } | `open` { phone } | `logged_out` { … }.
 //
-// Os nomes/payloads são o CONTRATO de @divulga/contracts (transport.ts):
-//   qrEventoSchema     = { qr: string }       → string crua p/ pintar o QR
-//   openEventoSchema   = { telefone: string } → sessão abriu
-//   loggedOutEvento    = { classe, … }        → terminal (pede QR novo)
+// The names/payloads are the CONTRACT from @divulga/contracts (transport.ts):
+//   qrEventSchema       = { qr: string }     → raw string for rendering the QR
+//   openEventSchema     = { phone: string }  → session opened
+//   loggedOutEvent      = { klass, … }       → terminal (request a fresh QR)
 // ─────────────────────────────────────────────────────────────────────────────
 type SessionStreamState =
   | { phase: 'connecting' }
@@ -117,14 +117,14 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
   const [state, setState] = useState<SessionStreamState>({
     phase: 'connecting',
   })
-  // mantém o último estado entre renders sem reabrir o stream.
+  // keeps the last state across renders without reopening the stream.
   const esRef = useRef<EventSource | null>(null)
 
   useEffect(() => {
     if (!chipId) return
     setState({ phase: 'connecting' })
 
-    // caminho RELATIVO: o proxy do Vite encaminha p/ a API (evita CORS).
+    // RELATIVE path: the Vite proxy forwards to the API (avoids CORS).
     const es = new EventSource(`/stream/chips/${chipId}/session`)
     esRef.current = es
 
@@ -133,13 +133,13 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
         const { qr } = JSON.parse((ev as MessageEvent).data) as { qr: string }
         setState({ phase: 'qr', qr })
       } catch {
-        /* payload malformado: ignora, mantém estado atual */
+        /* malformed payload: ignore, keep current state */
       }
     })
 
     es.addEventListener('open', (ev) => {
-      // OBS: `open` aqui é o EVENTO DE DOMÍNIO (sessão abriu), nomeado pelo
-      // backend — não confundir com EventSource.onopen (handshake do transporte).
+      // NOTE: `open` here is the DOMAIN EVENT (session opened), named by the
+      // backend — not to be confused with EventSource.onopen (transport handshake).
       try {
         const { phone } = JSON.parse((ev as MessageEvent).data) as {
           phone: string
@@ -161,8 +161,8 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
       }
     })
 
-    // erro de transporte (rede/proxy). O browser reconecta sozinho; só
-    // sinalizamos visualmente se ainda não temos QR/aberto.
+    // transport error (network/proxy). The browser reconnects on its own; we
+    // only signal it visually if we don't yet have a QR/open.
     es.onerror = () => {
       setState((prev) =>
         prev.phase === 'qr' || prev.phase === 'open' ? prev : { phase: 'error' }
@@ -178,8 +178,8 @@ function useChipSessionStream(chipId: string | null): SessionStreamState {
   return state
 }
 
-// Conteúdo do QR no Dialog — reage ao estado do stream. Compartilhado pelo
-// fluxo "Conectar número" (cria + conecta) e pela ação "Conectar" do card.
+// QR content in the Dialog — reacts to the stream state. Shared by the "Connect
+// number" flow (create + connect) and by the card's "Connect" action.
 function QrContent({
   chipId,
   onOpen,
@@ -189,7 +189,7 @@ function QrContent({
 }) {
   const session = useChipSessionStream(chipId)
 
-  // ao abrir a sessão, avisa o pai (invalida lista + fecha em seguida).
+  // when the session opens, notify the parent (invalidates list + closes after).
   useEffect(() => {
     if (session.phase === 'open') onOpen()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -222,7 +222,7 @@ function QrContent({
   return (
     <div className='flex flex-col items-center justify-center gap-3 py-6'>
       {session.phase === 'qr' ? (
-        // QR REAL: string crua do evento `qr` → SVG (alto contraste p/ leitura).
+        // REAL QR: raw string from the `qr` event → SVG (high contrast for scanning).
         <div className='rounded-md bg-white p-3'>
           <QRCodeSVG value={session.qr} size={192} level='M' />
         </div>
@@ -244,10 +244,10 @@ function QrContent({
 }
 
 export function Numbers() {
-  // ── PADRÃO tRPC + TanStack Query (v5) ──────────────────────────────────────
-  // useTRPC() devolve proxies tipados pelo AppRouter. A lista bate em
-  // /trpc/chips.list e devolve { items: Chip[] }. As ações são mutations que,
-  // ao concluir, invalidam a lista p/ refletir o novo estado.
+  // ── tRPC + TanStack Query (v5) PATTERN ─────────────────────────────────────
+  // useTRPC() returns proxies typed by the AppRouter. The list hits
+  // /trpc/chips.list and returns { items: Chip[] }. The actions are mutations
+  // that, on completion, invalidate the list to reflect the new state.
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
@@ -261,11 +261,12 @@ export function Numbers() {
       queryKey: trpc.chips.list.queryKey(),
     })
 
-  // chip cuja SESSÃO está em pareamento (assina o stream + pinta o QR). Pode vir
-  // do fluxo "Conectar número" (chip recém-criado) ou da ação "Conectar" do card.
+  // chip whose SESSION is pairing (subscribes the stream + renders the QR). Can
+  // come from the "Connect number" flow (freshly created chip) or the card's
+  // "Connect" action.
   const [connectingId, setConnectingId] = useState<string | null>(null)
 
-  // Dialog de CRIAÇÃO ("Conectar número"): cria o slot e dispara o connect.
+  // CREATE Dialog ("Connect number"): creates the slot and fires the connect.
   const [createOpen, setCreateOpen] = useState(false)
   const [newLabel, setNewLabel] = useState('')
 
@@ -299,8 +300,8 @@ export function Numbers() {
     })
   )
 
-  // CREATE → CONNECT encadeados: cria o slot e, no sucesso, marca-o como
-  // pareando (connect) e abre o Dialog de QR sobre ele.
+  // CREATE → CONNECT chained: creates the slot and, on success, marks it as
+  // pairing (connect) and opens the QR Dialog over it.
   const create = useMutation(
     trpc.chips.create.mutationOptions({
       onSuccess: (chip) => {
@@ -332,7 +333,7 @@ export function Numbers() {
     create.mutate({ label })
   }
 
-  // QR aberto com sucesso: refaz a lista e fecha o Dialog logo em seguida.
+  // QR opened successfully: refreshes the list and closes the Dialog right after.
   function onSessionOpen() {
     void invalidateList()
     toast.success('Número conectado')
@@ -359,7 +360,7 @@ export function Numbers() {
         </div>
 
         {isError ? (
-          // ── ERRO ──────────────────────────────────────────────────────────
+          // ── ERROR ─────────────────────────────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
             <p className='text-sm font-medium'>
@@ -392,7 +393,7 @@ export function Numbers() {
             ))}
           </div>
         ) : items.length === 0 ? (
-          // ── EMPTY (CTA "Conectar número") ─────────────────────────────────
+          // ── EMPTY (CTA "Connect number") ──────────────────────────────────
           <div className='flex flex-col items-center justify-center gap-3 rounded-md border border-dashed py-16 text-center'>
             <Smartphone className='size-8 text-muted-foreground' />
             <div>
@@ -407,7 +408,7 @@ export function Numbers() {
             </Button>
           </div>
         ) : (
-          // ── DADOS REAIS (grid de cards) ───────────────────────────────────
+          // ── REAL DATA (card grid) ─────────────────────────────────────────
           <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
             {items.map((chip) => {
               const connected = chip.sessionState === 'open'
@@ -443,10 +444,10 @@ export function Numbers() {
                       )}
                     </div>
 
-                    {/* WIRE: a lista (chips.list) NÃO traz nº de grupos nem o
-                        saldo consumido do dia — isso vive em chips.health
-                        (porChip: { saldo, limiteEfetivo }). Quando essa query
-                        for ligada, mapear envios/grupos aqui. */}
+                    {/* WIRE: the list (chips.list) does NOT carry the group
+                        count nor the day's consumed balance — that lives in
+                        chips.health (perChip: { balance, effectiveLimit }). When
+                        that query is wired up, map sends/groups here. */}
                     <div className='flex items-baseline justify-between'>
                       <span className='text-xs text-muted-foreground'>
                         Limite do dia
@@ -461,7 +462,7 @@ export function Numbers() {
 
                     <div className='flex items-center justify-between pt-1'>
                       <span className='text-xs text-muted-foreground'>
-                        {/* WIRE: contagem de grupos (chips.health / grupos). */}
+                        {/* WIRE: group count (chips.health / groups). */}
                         — grupos
                       </span>
 
@@ -529,13 +530,13 @@ export function Numbers() {
         )}
       </Main>
 
-      {/* ── DIALOG "CONECTAR NÚMERO" (criar slot) ──────────────────────────────
-          Passo 1: nomeia o número e cria o slot (chips.create). No sucesso,
-          dispara chips.connect e abre o Dialog de QR (conectandoId). */}
+      {/* ── "CONNECT NUMBER" DIALOG (create slot) ──────────────────────────────
+          Step 1: name the number and create the slot (chips.create). On success,
+          fires chips.connect and opens the QR Dialog (connectingId). */}
       <Dialog
         open={createOpen}
         onOpenChange={(o) => {
-          if (creating) return // não fecha no meio da criação.
+          if (creating) return // don't close mid-creation.
           setCreateOpen(o)
           if (!o) setNewLabel('')
         }}
@@ -579,10 +580,10 @@ export function Numbers() {
         </DialogContent>
       </Dialog>
 
-      {/* ── DIALOG DE QR (pareamento) ──────────────────────────────────────────
-          Assina /stream/chips/:id/session via EventSource e pinta o QR real
-          quando chega `qr`; ao chegar `open`, mostra "conectado", invalida a
-          lista e fecha. Aberto quando há um chip em pareamento (conectandoId). */}
+      {/* ── QR DIALOG (pairing) ────────────────────────────────────────────────
+          Subscribes /stream/chips/:id/session via EventSource and renders the real
+          QR when `qr` arrives; on `open`, shows "connected", invalidates the list
+          and closes. Open whenever a chip is pairing (connectingId). */}
       <Dialog
         open={connectingId !== null}
         onOpenChange={(o) => !o && setConnectingId(null)}

@@ -1,8 +1,8 @@
-// FEEDBACK TERMINAL chip ↔ fila e fila → producer.
+// TERMINAL FEEDBACK chip ↔ queue and queue → producer.
 //
-// "ack = entregue; nack terminal = não_entregue" — as duas saídas do contrato
-// chip↔fila. A fila é agnóstica (devolve o terminal por id_pedido); o producer
-// reage (campanha fecha/libera cooldown; disparo agrega por batch_id).
+// "ack = delivered; terminal nack = not_delivered" — the two outcomes of the
+// chip↔queue contract. The queue is agnostic (returns the terminal by job_id); the
+// producer reacts (campaign closes/releases the cooldown; blast aggregates by batch_id).
 // (fila-de-envios.md §Conversa; orquestracao-chips.md §Conversa; arquitetura.md
 // §Contratos-chave "Feedback").
 
@@ -18,11 +18,11 @@ import { sourceSchema } from "./source.js";
 import { terminalStateSchema } from "./enums.js";
 
 // ───────────────────────────────────────────────────────────────────────────
-// FEEDBACK chip → fila — o consumidor (chip) fecha o pedido na fila.
-//   ack  = entregue      → o chip confirmou o envio (ack do WhatsApp).
-//   nack = nao_entregue  → falha DEFINITIVA de envio (com motivo).
-// NB: largar grupo por overflow/membership inválida NÃO é nack — o pedido volta
-// à raia (o ack/nack é só p/ desfecho terminal). (orquestracao-chips.md §Consumo)
+// FEEDBACK chip → queue — the consumer (chip) closes the job in the queue.
+//   ack  = delivered      → the chip confirmed the send (WhatsApp ack).
+//   nack = not_delivered  → DEFINITIVE send failure (with a reason).
+// NB: dropping a group due to overflow/invalid membership is NOT a nack — the job
+// returns to the lane (ack/nack is only for a terminal outcome). (orquestracao-chips.md §Consumo)
 // ───────────────────────────────────────────────────────────────────────────
 export const chipAckSchema = z.object({
   type: z.literal("ack"),
@@ -35,11 +35,11 @@ export const chipNackSchema = z.object({
   type: z.literal("nack"),
   job_id: jobIdSchema,
   terminal: z.literal("not_delivered"),
-  reason: z.string(), // falha definitiva de envio
+  reason: z.string(), // definitive send failure
 });
 export type ChipNack = z.infer<typeof chipNackSchema>;
 
-/** O feedback terminal que o consumidor sinaliza à fila (ack | nack). */
+/** The terminal feedback the consumer signals to the queue (ack | nack). */
 export const feedbackChipQueueSchema = z.discriminatedUnion("type", [
   chipAckSchema,
   chipNackSchema,
@@ -47,15 +47,15 @@ export const feedbackChipQueueSchema = z.discriminatedUnion("type", [
 export type FeedbackChipQueue = z.infer<typeof feedbackChipQueueSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// FEEDBACK fila → producer — a fila reporta o estado terminal a quem produziu,
-// roteado pela `origem`. "Nada se perde calado": todo pedido COBERTO termina em
-// entregue ou nao_entregue. (fila-de-envios.md §Estado terminal/§Feedback)
+// FEEDBACK queue → producer — the queue reports the terminal state to whoever
+// produced it, routed by `source`. "Nothing is lost silently": every COVERED job
+// ends in delivered or not_delivered. (fila-de-envios.md §Estado terminal/§Feedback)
 //
-//   causa:
-//     ack_consumidor   — entregue por ack do chip
-//     nack_consumidor  — nao_entregue por falha definitiva (nack)
-//     cancelado        — nao_entregue por cancelamento do producer
-//     despacho_incerto — entregue fechado pelo reaper (caiu pós-send; provável)
+//   cause:
+//     consumer_ack       — delivered via chip ack
+//     consumer_nack      — not_delivered via definitive failure (nack)
+//     cancelled          — not_delivered via producer cancellation
+//     dispatch_uncertain — delivered closed by the reaper (crashed post-send; likely)
 // ───────────────────────────────────────────────────────────────────────────
 export const FEEDBACK_CAUSE = [
   "consumer_ack",
@@ -69,7 +69,7 @@ export type FeedbackCause = z.infer<typeof feedbackCauseSchema>;
 export const terminalFeedbackSchema = z.object({
   job_id: jobIdSchema,
   account_id: accountIdSchema,
-  // batch_id + origem dão ao producer tudo p/ rotear/agregar o feedback.
+  // batch_id + source give the producer everything to route/aggregate the feedback.
   batch_id: batchIdSchema,
   source: sourceSchema,
   state: terminalStateSchema,
@@ -80,26 +80,26 @@ export const terminalFeedbackSchema = z.object({
 export type TerminalFeedback = z.infer<typeof terminalFeedbackSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// REGISTRO DE DESPACHO — o mapa DONO id_pedido ↔ messageId ↔ batch_id, gravado
-// (commit durável) ANTES do envio. Exposto a controles (revoke por messageId) e
-// a métricas (atribuição). send_chamado separa pré/pós-envio no reaper.
+// DISPATCH RECORD — the OWNING map job_id ↔ messageId ↔ batch_id, written
+// (durable commit) BEFORE the send. Exposed to controls (revoke by messageId) and
+// to metrics (attribution). send_called separates pre/post-send in the reaper.
 // (orquestracao-chips.md §Consumo; 01-data-model.md §10 despacho)
 // ───────────────────────────────────────────────────────────────────────────
 export const dispatchRecordSchema = z.object({
   job_id: jobIdSchema,
   account_id: accountIdSchema,
-  chip_id: chipIdSchema, // o NÚMERO que despachou — pedido preso a ele
-  message_id: messageIdSchema, // derivado deterministicamente do id_pedido
+  chip_id: chipIdSchema, // the NUMBER that dispatched — job pinned to it
+  message_id: messageIdSchema, // deterministically derived from the job_id
   batch_id: batchIdSchema,
-  send_called: z.boolean(), // marcado logo antes de invocar o transporte
+  send_called: z.boolean(), // marked just before invoking the transport
   ack_received: z.boolean(),
   dispatched_at: z.date(),
 });
 export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;
 
 // ───────────────────────────────────────────────────────────────────────────
-// CANCELAMENTO (producer → fila) — cancel(id_pedido) ou lote por batch_id.
-// Transição pendente → cancelado → terminal nao_entregue (compare-and-set).
+// CANCELLATION (producer → queue) — cancel(job_id) or batch by batch_id.
+// Transition pending → cancelled → terminal not_delivered (compare-and-set).
 // (fila-de-envios.md §Cancelamento)
 // ───────────────────────────────────────────────────────────────────────────
 export const cancelJobSchema = z.object({

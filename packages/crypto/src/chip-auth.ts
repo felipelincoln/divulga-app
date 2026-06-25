@@ -1,5 +1,5 @@
-// Atalhos de alto nível: cifrar/decifrar o auth-state do chip em um passo.
-// Junta a serialização BufferJSON-like com o envelope AES-256-GCM.
+// High-level shortcuts: encrypt/decrypt the chip's auth-state in one step.
+// Joins the BufferJSON-like serialization with the AES-256-GCM envelope.
 
 import { decrypt, encrypt, type EncryptedBlob } from "./envelope.js";
 import type { KeyProvider } from "./key-provider.js";
@@ -10,8 +10,8 @@ import {
 } from "./buffer-json.js";
 
 /**
- * Serializa `{creds, keys}` preservando Buffers e cifra em um `EncryptedBlob`.
- * É o que o `saveAuth` do transporte persiste no banco.
+ * Serializes `{creds, keys}` preserving Buffers and encrypts into an `EncryptedBlob`.
+ * It's what the transport's `saveAuth` persists in the database.
  */
 export function encryptChipAuth(
   state: ChipAuthState,
@@ -22,8 +22,8 @@ export function encryptChipAuth(
 }
 
 /**
- * Decifra e restaura `{creds, keys}` (com Buffers). É o que o `loadAuth` do
- * transporte usa pra reabrir a sessão.
+ * Decrypts and restores `{creds, keys}` (with Buffers). It's what the transport's
+ * `loadAuth` uses to reopen the session.
  */
 export function decryptChipAuth(blob: EncryptedBlob, keys: KeyProvider): ChipAuthState {
   return deserializeChipAuth(decrypt(blob, keys));

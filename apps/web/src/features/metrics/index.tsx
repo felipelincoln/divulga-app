@@ -35,17 +35,17 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// ── Formatadores ─────────────────────────────────────────────────────────────
-// Comissão = Decimal(12,2) já Number()-ado no domínio → reais (ex.: 38.5).
-// 0 deve aparecer como R$ 0,00, nunca "—".
+// ── Formatters ───────────────────────────────────────────────────────────────
+// Commission = Decimal(12,2) already Number()-ed in the domain → reais (e.g. 38.5).
+// 0 must show as R$ 0,00, never "—".
 const brl = (v: number) =>
   v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-// Inteiros (cliques, leitores, entregas) → 0 aparece como 0.
+// Integers (clicks, readers, deliveries) → 0 shows as 0.
 const num = (v: number) => v.toLocaleString('pt-BR')
 
-// ── Selo de confiabilidade ───────────────────────────────────────────────────
-// Cada KPI carrega `fonte_confiabilidade`: firme (clique, tempo real) |
-// defasada (comissão Shopee, ~D+1) | piso (recibo de leitura, cota inferior).
+// ── Reliability badge ────────────────────────────────────────────────────────
+// Each KPI carries `source_reliability`: firm (click, real time) |
+// lagged (Shopee commission, ~D+1) | floor (read receipt, lower bound).
 type SourceReliability = 'firm' | 'lagged' | 'floor'
 const reliabilityInfo: Record<SourceReliability, { label: string; dot: string }> = {
   firm: { label: 'Firme', dot: 'bg-green-500' },
@@ -66,7 +66,7 @@ function ReliabilityBadge({ source }: { source: string }) {
   )
 }
 
-// Janela padrão: últimos 30 dias.
+// Default window: last 30 days.
 function window30d() {
   const until = new Date()
   const since = new Date(until.getTime() - 30 * 24 * 60 * 60 * 1000)
@@ -76,16 +76,16 @@ function window30d() {
 export function Metrics() {
   const trpc = useTRPC()
 
-  // date-range default 30d — memoizado p/ não recriar Date a cada render
-  // (evita refetch em loop, já que o input vira a queryKey).
+  // date-range default 30d — memoized so we don't recreate Date on every render
+  // (avoids a refetch loop, since the input becomes the queryKey).
   const period = useMemo(() => window30d(), [])
 
-  // ── VISÃO GERAL (cards de resumo) ──────────────────────────────────────────
+  // ── OVERVIEW (summary cards) ───────────────────────────────────────────────
   const overview = useQuery(trpc.metrics.overview.queryOptions(period))
 
-  // ── Campanha-alvo p/ por-grupo e funnel (ambos exigem campaignId) ────────────
-  // por-grupo e funnel são por-campanha; selecionamos uma campanha (default =
-  // a primeira da lista) p/ alimentar as duas consultas.
+  // ── Target campaign for by-group and funnel (both require campaignId) ─────────
+  // by-group and funnel are per-campaign; we select a campaign (default =
+  // the first in the list) to feed the two queries.
   const campaignsQuery = useQuery(trpc.campaigns.list.queryOptions({}))
   const campaigns = campaignsQuery.data?.items ?? []
   const [campaignId, setCampaignId] = useState<string | undefined>(undefined)
@@ -122,7 +122,7 @@ export function Metrics() {
           <span className='text-xs text-muted-foreground'>Últimos 30 dias</span>
         </div>
 
-        {/* ── CARDS DE RESUMO (overview) ──────────────────────────────────── */}
+        {/* ── SUMMARY CARDS (overview) ────────────────────────────────────── */}
         {overview.isError ? (
           <div className='mb-4 flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-12 text-center'>
             <AlertCircle className='size-8 text-destructive' />
@@ -137,7 +137,7 @@ export function Metrics() {
           </div>
         ) : (
           <div className='mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-            {/* Cliques — FIRME */}
+            {/* Clicks — FIRM */}
             <Card>
               <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                 <CardTitle className='text-sm font-medium'>Cliques</CardTitle>
@@ -164,7 +164,7 @@ export function Metrics() {
               </CardContent>
             </Card>
 
-            {/* Comissão confirmada — DEFASADA */}
+            {/* Confirmed commission — LAGGED */}
             <Card>
               <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                 <CardTitle className='text-sm font-medium'>
@@ -193,7 +193,7 @@ export function Metrics() {
               </CardContent>
             </Card>
 
-            {/* Leitores distintos — PISO */}
+            {/* Distinct readers — FLOOR */}
             <Card>
               <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                 <CardTitle className='text-sm font-medium'>
@@ -224,11 +224,11 @@ export function Metrics() {
           </div>
         )}
 
-        {/* ── FUNIL (envio → clique → conversão) ────────────────────────────── */}
+        {/* ── FUNNEL (send → click → conversion) ────────────────────────────── */}
         <Card className='mb-4'>
           <CardHeader className='flex flex-row items-center justify-between space-y-0'>
             <CardTitle>Funil</CardTitle>
-            {/* Seletor de campanha — alimenta funil + por-grupo (ambos exigem
+            {/* Campaign selector — feeds funnel + by-group (both require
                 campaignId). */}
             <Select
               value={selectedCampaign ?? ''}
@@ -304,7 +304,7 @@ export function Metrics() {
           </CardContent>
         </Card>
 
-        {/* ── POR GRUPO (byGroup da campanha selecionada) ──────────────────── */}
+        {/* ── BY GROUP (byGroup of the selected campaign) ──────────────────── */}
         <Card>
           <CardHeader>
             <CardTitle>Desempenho por grupo</CardTitle>
@@ -374,8 +374,8 @@ export function Metrics() {
                     >
                       <TableCell className='font-medium'>
                         <div className='flex items-center gap-2'>
-                          {/* WIRE: byGroup traz group_id, não o nome do grupo.
-                              Exibimos o id até o router expor um rótulo. */}
+                          {/* WIRE: byGroup brings group_id, not the group name.
+                              We show the id until the router exposes a label. */}
                           <span className='font-mono text-xs'>{g.group_id}</span>
                           {g.dead_group && (
                             <Badge variant='secondary'>
