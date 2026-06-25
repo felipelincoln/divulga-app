@@ -608,13 +608,6 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       void save();
     });
 
-    // PAIRING CODE (alternative to the QR). On a FRESH/unregistered socket with a
-    // known phone, request the 8-char code ONCE — Baileys requires this on the
-    // not-yet-registered socket, right after makeWASocket. The QR still fires from
-    // connection.update (both options reach the front). Best-effort: on error we
-    // only warn — NEVER crash the socket (the QR remains the fallback).
-    void this.maybeRequestPairingCode(sock);
-
     this.mountHandlers(sock);
   }
 
@@ -733,6 +726,11 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     // Raw QR for the front to render (fresh pairing).
     if (qr) {
       this.emit(this.qrHooks, { qr } satisfies QrEvent);
+      // Pairing code (alternative to the QR): request it HERE, not right after
+      // makeWASocket — the `qr` event is the signal that the socket is connected
+      // and waiting to pair (calling it earlier fails with "Connection Closed").
+      // Guarded to fire ONCE per socket; the QR stays as the parallel option.
+      if (this.sock) void this.maybeRequestPairingCode(this.sock);
     }
 
     if (connection === "open") {
