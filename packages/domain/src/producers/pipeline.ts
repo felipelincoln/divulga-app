@@ -213,7 +213,6 @@ async function groupLink(
 export interface PreparedPost {
   groupId: string;
   post: Job["post"];
-  templateVersion: number;
   link: string;
   rateKey: string;
 }
@@ -261,17 +260,17 @@ export async function prepareCampaignPosts(
   for (const groupId of groups) {
     const jobId = campaignJobId({ accountId: e.accountId, canonicalProductId, groupId, cycle });
     const link = await groupLink(deps, e, canonicalProductId, product, groupId);
-    const { post, templateVersion } = buildPost({
+    const { post } = buildPost({
       jobId,
       product: toAssembly(product),
       link,
-      template: e.campaign.template,
+      templateBody: e.campaign.templateBody,
       variables: e.campaign.variables,
       coupon: e.campaign.coupon ?? null,
       preview: e.campaign.preview,
       mode: e.campaign.previewMode === "media" ? "media" : "card",
     });
-    posts.push({ groupId, post, templateVersion, link, rateKey: groupId });
+    posts.push({ groupId, post, link, rateKey: groupId });
   }
 
   return { outcome: "resolved", canonicalProductId, cycle, posts };
@@ -373,11 +372,11 @@ export async function processLink(
         }
 
         // (2) ASSEMBLE — pure function (zero I/O). Throws → rollback (reservation included).
-        const { post, templateVersion } = buildPost({
+        const { post } = buildPost({
           jobId,
           product: toAssembly(product),
           link,
-          template: e.campaign.template,
+          templateBody: e.campaign.templateBody,
           variables: e.campaign.variables,
           coupon: e.campaign.coupon ?? null,
           preview: e.campaign.preview,
@@ -393,7 +392,6 @@ export async function processLink(
           batch_id: e.campaign.campaignId as Job["batch_id"],
           rate_key: groupId as string as Job["rate_key"], // campaign: rate_key = group
           post,
-          template_version: templateVersion,
           ...(e.campaign.policy
             ? {
                 blast_policy: {
@@ -462,7 +460,6 @@ export function jobRow(envelope: Job, now: Date): Prisma.JobCreateManyInput {
     batchId: envelope.batch_id,
     rateKey: envelope.rate_key,
     post: envelope.post as Prisma.InputJsonValue,
-    templateVersion: envelope.template_version ?? null,
     blastPolicy: envelope.blast_policy
       ? (envelope.blast_policy as Prisma.InputJsonValue)
       : Prisma.JsonNull,

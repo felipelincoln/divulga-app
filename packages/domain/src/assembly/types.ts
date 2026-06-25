@@ -91,16 +91,11 @@ export const PREVIEW_DEFAULT: PreviewConfig = {
 
 // ───────────────────────────────────────────────────────────────────────────
 // Assembly INPUT — what the campaign gathers and passes in.
-//   - `jobId`     : deterministic seed for the variable draw (render 1×).
-//   - `template`  : body + version (already validated on edit; revalidated here).
-//   - `link`      : ALREADY ready/validated by the layer above (generic/affiliate).
-//   - `mode`      : card (link preview) vs media (image file).
+//   - `jobId`        : deterministic seed for the variable draw (render 1×).
+//   - `templateBody` : inline template body (validated on edit; revalidated here).
+//   - `link`         : ALREADY ready/validated by the layer above (generic/affiliate).
+//   - `mode`         : card (link preview) vs media (image file).
 // ───────────────────────────────────────────────────────────────────────────
-export interface TemplateRef {
-  readonly body: string;
-  readonly version: number;
-}
-
 export type PostMode = "card" | "media";
 
 export interface AssemblyInput {
@@ -108,7 +103,8 @@ export interface AssemblyInput {
   readonly product: CanonicalProduct;
   /** product link ALREADY resolved (generic or affiliate) — only inserted. */
   readonly link: string;
-  readonly template: TemplateRef;
+  /** inline template body (campaign.templateBody). */
+  readonly templateBody: string;
   readonly variables: readonly VariableLib[];
   readonly coupon?: Coupon | null;
   readonly preview: PreviewConfig;
@@ -116,11 +112,10 @@ export interface AssemblyInput {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// OUTPUT — the contracts Post + the template_version that travels on the job.
+// OUTPUT — the contracts Post.
 // ───────────────────────────────────────────────────────────────────────────
 export interface AssemblyResult {
   readonly post: Post;
-  readonly templateVersion: number;
 }
 
 // Degraded branch: invalid product → assembly REFUSES to build (blocks, doesn't

@@ -16,11 +16,10 @@ import type { CampaignSnapshot } from "./types.js";
 
 /** Campaign row already with the includes the builder needs. */
 type CampaignWithInclude = Prisma.CampaignGetPayload<{
-  include: { template: true; coupon: true; groups: { include: { group: true } } };
+  include: { coupon: true; groups: { include: { group: true } } };
 }>;
 
 const SNAPSHOT_INCLUDE = {
-  template: true,
   coupon: true,
   groups: { include: { group: true } },
 } satisfies Prisma.CampaignInclude;
@@ -35,8 +34,7 @@ async function buildSnapshot(
   c: CampaignWithInclude,
 ): Promise<CampaignSnapshot> {
   const account = await tx.account.findUnique({ where: { id: accountId } });
-  const cooldownDurationMs =
-    c.cooldownDurationOverrideMs ?? account?.cooldownDurationMs ?? 43_200_000;
+  const cooldownDurationMs = account?.cooldownDurationMs ?? 43_200_000;
 
   // eligible target groups (active state, membership ∈ {active,curated}, enabled).
   const groups: GroupId[] = c.groups
@@ -72,16 +70,14 @@ async function buildSnapshot(
       }
     : null;
 
-  const window = c.window as { start: string; end: string } | null;
+  // `window`/`intervalMs` are now required (non-null) on the campaign.
+  const window = c.window as { start: string; end: string };
 
   return {
     campaignId: c.id,
     accountId: accountId as AccountId,
     groups,
-    template: {
-      body: c.template?.body ?? "$link_produto",
-      version: c.template?.version ?? 1,
-    },
+    templateBody: c.templateBody,
     variables,
     coupon,
     preview: {
@@ -91,14 +87,11 @@ async function buildSnapshot(
       backgroundColor: c.previewBackgroundColor,
     },
     previewMode: c.previewMode,
-    policy:
-      window && c.intervalMs != null
-        ? {
-            window,
-            week_days: c.daysOfWeek,
-            interval_sec: Math.round(c.intervalMs / 1000),
-          }
-        : undefined,
+    policy: {
+      window,
+      week_days: c.daysOfWeek,
+      interval_sec: Math.round(c.intervalMs / 1000),
+    },
     convertAffiliate: c.convertAffiliate,
     cooldownDurationMs,
   } satisfies CampaignSnapshot;
@@ -128,11 +121,9 @@ export async function loadCampaignSnapshot(
 
 /**
  * Resolves the ACTIVE campaign that listens to an entry group and returns its
- * snapshot (the worker's `onInbound` ingest route). Matches the `entryGroupJid`:
- *   - `account.entryGroupJid === entryGroupJid` (central 1-group model), OR
- *   - `campaign.sourceConfig.entry_group_jid === entryGroupJid` (per-campaign).
- * Tie (>1 active) → most recent (deterministic). None → null
- * (`onInbound` returns `ignored_no_campaign`).
+ * snapshot (the worker's `onInbound` ingest route). Matches the campaign's own
+ * `entryGroupJid === entryGroupJid`. Tie (>1 active) → most recent
+ * (deterministic). None → null (`onInbound` returns `ignored_no_campaign`).
  */
 export async function loadCampaignByEntryGroup(
   db: PrismaClient,
@@ -142,31 +133,17 @@ export async function loadCampaignByEntryGroup(
   return withAccount(
     accountId,
     async (tx) => {
-      const account = await tx.account.findUnique({
-        where: { id: accountId },
-        select: { entryGroupJid: true },
-      });
-      const central = account?.entryGroupJid === entryGroupJid;
-
-      // Active campaigns with source=entry_group (ordered most-recent-first for
-      // deterministic tie-breaking).
-      const candidates = await tx.campaign.findMany({
+      // Active campaigns listening to this entry group (ordered most-recent-first
+      // for deterministic tie-breaking).
+      const target = await tx.campaign.findFirst({
         where: {
           accountId,
           status: "active",
           state: "active",
-          source: "entry_group",
+          entryGroupJid,
         },
         include: SNAPSHOT_INCLUDE,
         orderBy: { createdAt: "desc" },
-      });
-
-      const target = candidates.find((c) => {
-        // central model: the account has 1 entry group → any active campaign matches.
-        if (central) return true;
-        // per-campaign: sourceConfig.entry_group_jid matches the jid.
-        const cfg = c.sourceConfig as { entry_group_jid?: string } | null;
-        return cfg?.entry_group_jid === entryGroupJid;
       });
       if (!target) return null;
 

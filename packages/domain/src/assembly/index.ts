@@ -37,6 +37,5 @@ export type {
   PreviewImage,
   PreviewConfig,
   CanonicalProduct,
-  TemplateRef,
   VariableLib,
 } from "./types.js";

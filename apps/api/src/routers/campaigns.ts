@@ -50,15 +50,13 @@ const previewInput = z
 
 const createCampaignInput = z.object({
   name: z.string().min(1),
-  templateId: z.string().uuid().optional(),
+  templateBody: z.string(),
   couponId: z.string().uuid().optional(),
-  source: z.enum(["entry_group", "paste"]).optional(),
-  sourceConfig: z.record(z.unknown()).optional(),
   targetGroupIds: z.array(z.string().uuid()).optional(),
-  window: z.object({ start: z.string(), end: z.string() }).optional(),
+  window: z.object({ start: z.string(), end: z.string() }),
   daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
-  intervalMs: z.number().int().positive().optional(),
-  cooldownDurationOverrideMs: z.number().int().positive().optional(),
+  intervalMs: z.number().int().positive(),
+  entryGroupJid: z.string().optional(),
   convertAffiliate: z.boolean().optional(),
   preview: previewInput,
 });
@@ -123,7 +121,7 @@ export const campaignsRouter = router({
         (tx) =>
           tx.campaign.findUnique({
             where: { id: input.id },
-            include: { groups: true, template: true, coupon: true },
+            include: { groups: true, coupon: true },
           }),
         ctx.db,
       );
@@ -142,14 +140,12 @@ export const campaignsRouter = router({
             data: {
               accountId: ctx.accountId,
               name: input.name,
-              templateId: input.templateId,
+              templateBody: input.templateBody,
               couponId: input.couponId,
-              source: input.source ?? "entry_group",
-              sourceConfig: input.sourceConfig as never,
               window: input.window as never,
               daysOfWeek: input.daysOfWeek ?? [],
               intervalMs: input.intervalMs,
-              cooldownDurationOverrideMs: input.cooldownDurationOverrideMs,
+              entryGroupJid: input.entryGroupJid,
               convertAffiliate: input.convertAffiliate ?? false,
               ...previewFields(input.preview),
               ...(input.targetGroupIds && input.targetGroupIds.length > 0
@@ -186,16 +182,12 @@ export const campaignsRouter = router({
             where: { id },
             data: {
               ...(rest.name !== undefined && { name: rest.name }),
-              ...(rest.templateId !== undefined && { templateId: rest.templateId }),
+              ...(rest.templateBody !== undefined && { templateBody: rest.templateBody }),
               ...(rest.couponId !== undefined && { couponId: rest.couponId }),
-              ...(rest.source !== undefined && { source: rest.source }),
-              ...(rest.sourceConfig !== undefined && { sourceConfig: rest.sourceConfig as never }),
               ...(rest.window !== undefined && { window: rest.window as never }),
               ...(rest.daysOfWeek !== undefined && { daysOfWeek: rest.daysOfWeek }),
               ...(rest.intervalMs !== undefined && { intervalMs: rest.intervalMs }),
-              ...(rest.cooldownDurationOverrideMs !== undefined && {
-                cooldownDurationOverrideMs: rest.cooldownDurationOverrideMs,
-              }),
+              ...(rest.entryGroupJid !== undefined && { entryGroupJid: rest.entryGroupJid }),
               ...(rest.convertAffiliate !== undefined && {
                 convertAffiliate: rest.convertAffiliate,
               }),

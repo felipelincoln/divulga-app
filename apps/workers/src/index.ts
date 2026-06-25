@@ -360,12 +360,12 @@ type BaileysTransportSend = (
   messageId: MessageId,
 ) => Promise<import("@divulga/contracts").SendAck>;
 
-/** Hours of the account's active chips window (basis for the cadence floor). */
-function windowHoursOfAccount(
-  window: { hour_start: number; hour_end: number } | null | undefined,
-): number {
-  return window ? Math.max(1, window.hour_end - window.hour_start) : 24;
-}
+/**
+ * Default active-window basis for the cadence floor (whole day). A separate phase
+ * redesigns cadence; until then this is a constant (the account-wide active window
+ * is no longer a config input).
+ */
+const DEFAULT_ACTIVE_WINDOW_HOURS = 24;
 
 /**
  * A7 — builds a chip's `CadenceConfig` for an effective day limit. The SAME
@@ -825,10 +825,9 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
 
   // Effective limit + day balance.
   const chipRow = await prisma.chip.findUnique({ where: { id: chipId } });
-  const window = (await prisma.account.findUnique({ where: { id: accountId } }))?.chipsActiveWindow as
-    | { hour_start: number; hour_end: number }
-    | undefined;
-  const windowHours = windowHoursOfAccount(window);
+  // Cadence active-window basis defaults to the whole day (24h). A separate phase
+  // redesigns cadence; until then the account-wide window is not a config input.
+  const windowHours = DEFAULT_ACTIVE_WINDOW_HOURS;
   const effectiveLimit = chipRow?.effectiveLimitToday ?? 200;
   cadence.configure(chipId, cadenceConfigOfChip(chipRow, windowHours, effectiveLimit));
   const day = () => dayInTz(new Date(), accountTz);
@@ -1430,9 +1429,7 @@ export function startWarmupRamp(opts: {
   const tick = async (): Promise<void> => {
     const now = new Date();
     const day = dayInTz(now, opts.accountTz);
-    const window = (await prisma.account.findUnique({ where: { id: opts.accountId } }))
-      ?.chipsActiveWindow as { hour_start: number; hour_end: number } | undefined;
-    const windowHours = windowHoursOfAccount(window);
+    const windowHours = DEFAULT_ACTIVE_WINDOW_HOURS;
 
     const chips = await prisma.chip.findMany({
       where: { accountId: opts.accountId, state: "active", warmupOn: true },
@@ -1506,9 +1503,7 @@ export function startDailyReset(opts: {
     const dayStr = day.toISOString().slice(0, 10);
     if (dayStr === lastDay) return; // same day → no-op.
 
-    const window = (await prisma.account.findUnique({ where: { id: opts.accountId } }))
-      ?.chipsActiveWindow as { hour_start: number; hour_end: number } | undefined;
-    const windowHours = windowHoursOfAccount(window);
+    const windowHours = DEFAULT_ACTIVE_WINDOW_HOURS;
 
     const chips = await prisma.chip.findMany({
       where: { accountId: opts.accountId, state: "active" },
@@ -1980,20 +1975,12 @@ async function applyFinalReaction(
 ): Promise<void> {
   const cls = await prisma.campaignLinkStatus.findUnique({
     where: { id: linkStatusId },
-    select: { messageId: true, key: true, campaign: { select: { sourceConfig: true } } },
+    select: { messageId: true, key: true, campaign: { select: { entryGroupJid: true } } },
   });
   if (!cls) return;
 
-  // entry-group jid: per-campaign (sourceConfig) ?? central (account).
-  const cfg = cls.campaign.sourceConfig as { entry_group_jid?: string } | null;
-  let entryJid = cfg?.entry_group_jid;
-  if (!entryJid) {
-    const account = await prisma.account.findUnique({
-      where: { id: accountId },
-      select: { entryGroupJid: true },
-    });
-    entryJid = account?.entryGroupJid ?? undefined;
-  }
+  // entry-group jid: the campaign's own entry group (inline on the campaign now).
+  const entryJid = cls.campaign.entryGroupJid ?? undefined;
   if (!entryJid) return; // no known entry group → nothing to react to.
 
   // Any live chip works (they're all in the same entry group).

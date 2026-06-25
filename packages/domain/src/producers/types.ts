@@ -75,8 +75,8 @@ export interface CampaignSnapshot {
   accountId: AccountId;
   /** eligible target groups (already filtered by membership/curation by the API). */
   groups: GroupId[];
-  /** template body + version (validated on edit; assembly re-validates). */
-  template: { body: string; version: number };
+  /** inline template body (validated on edit; assembly re-validates). */
+  templateBody: string;
   variables: readonly VariableLib[];
   coupon?: Coupon | null;
   preview: PreviewConfig;
@@ -90,7 +90,7 @@ export interface CampaignSnapshot {
   };
   /** convert to the account's affiliate link (only with the account's keys). */
   convertAffiliate: boolean;
-  /** cooldown cycle duration in ms (campaign override ?? account). */
+  /** cooldown cycle duration in ms (account-wide dedup cooldown). */
   cooldownDurationMs: number;
 }
 

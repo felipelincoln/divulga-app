@@ -28,7 +28,7 @@ function makeInput(over: Partial<AssemblyInput> = {}): AssemblyInput {
     jobId: "ped-1",
     product: PRODUCT,
     link: "https://x.short/abc",
-    template: { body: TPL_FROM_TO, version: 3 },
+    templateBody: TPL_FROM_TO,
     variables: [{ slug: "saudacao", values: ["Oi!"] }],
     coupon: null,
     preview: PREVIEW_DEFAULT,
@@ -39,7 +39,7 @@ function makeInput(over: Partial<AssemblyInput> = {}): AssemblyInput {
 
 describe("From/To with coupon and strikethrough", () => {
   it("WITH coupon: From ~R$99~ / To *R$66* 🎟️ CODE", () => {
-    const { post, templateVersion } = buildPost(
+    const { post } = buildPost(
       makeInput({
         coupon: {
           type: "fixed_reais",
@@ -54,7 +54,6 @@ describe("From/To with coupon and strikethrough", () => {
         },
       }),
     );
-    expect(templateVersion).toBe(3);
     expect(post.text).toContain("De: ~R$ 99,00~");
     expect(post.text).toContain("Por: *R$ 66,00* 🎟️ ACHADINHO");
     expect(post.text).toContain("Oi!");
@@ -159,7 +158,7 @@ describe("degraded branch — refuses to assemble", () => {
   });
 
   it("malformed template → MalformedTemplateError", () => {
-    expect(() => buildPost(makeInput({ template: { body: "{{cupom}}x", version: 1 } }))).toThrow(
+    expect(() => buildPost(makeInput({ templateBody: "{{cupom}}x" }))).toThrow(
       MalformedTemplateError,
     );
   });

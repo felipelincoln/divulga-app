@@ -1,34 +1,21 @@
-// @divulga/api — LIBRARY router: coupons + templates + variables.
+// @divulga/api — LIBRARY router: coupons + variables.
 //
-// 03-api-contratos §5 and §6. Nested sub-routers (coupons/templates/variables)
-// to match the REST paths. Follows the PATTERN of campaigns.ts/chips.ts:
+// 03-api-contratos §5 and §6. Nested sub-routers (coupons/variables) to match the
+// REST paths. Follows the PATTERN of campaigns.ts/chips.ts:
 //  - account_id NEVER comes from the input — derived from ctx.accountId (single-workspace).
 //  - every domain query runs under withAccount (per-account RLS).
 //  - paginated lists → { items, nextCursor } (keyset by id desc).
 //  - DELETE = archive (soft); NEVER hard-delete (06-ciclo-vida).
 //  - enable/disable = lifecycle (active/disabled state + disabledAt).
 //
-// Simple CRUD = Prisma directly under withAccount. The assembly ACTIONS (validate
-// / preview / tags) use READY-MADE domain functions: validateTemplate (parser),
-// buildPost (hermetic render with a sample product+coupon).
+// Simple CRUD = Prisma directly under withAccount. Templates are inline on
+// campaigns now (no standalone Template entity); the validate/preview/tags
+// helpers will be re-added campaign-scoped in a later phase.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { withAccount, Prisma } from "@divulga/db";
-import {
-  validateTemplate as validateTemplateDomain,
-  buildPost,
-  PREVIEW_DEFAULT,
-  InvalidProductError,
-  MalformedTemplateError,
-} from "@divulga/domain";
-import type {
-  Coupon as CouponAssembly,
-  PreviewConfig,
-  CanonicalProduct,
-  VariableLib,
-} from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -42,16 +29,6 @@ const cursorInput = z.object({
 });
 
 const statusInactiveActive = z.enum(["active", "inactive"]);
-
-// System tags (mirrors buildPost.SYSTEM_TAGS / 03-api §6 /templates/tags).
-const SYSTEM_TAGS = [
-  "nome_produto",
-  "preco",
-  "preco_com_cupom",
-  "cupom",
-  "link_cupom",
-  "link_produto",
-] as const;
 
 // ═════════════════════════════════════════════════════════════════════════════
 // COUPONS (03-api §5) — CRUD + enable/disable. Percentage REQUIRES discount cap.
@@ -242,307 +219,6 @@ const couponsRouter = router({
         ctx.db,
       );
     }),
-});
-
-// ═════════════════════════════════════════════════════════════════════════════
-// TEMPLATES (03-api §6) — CRUD + enable/disable + validate + preview + tags.
-// ═════════════════════════════════════════════════════════════════════════════
-
-const createTemplateInput = z.object({
-  name: z.string().min(1),
-  body: z.string(),
-});
-
-const editTemplateInput = z.object({
-  id: z.string().uuid(),
-  name: z.string().min(1).optional(),
-  body: z.string().optional(),
-});
-
-// Sample product/coupon for the preview (03-api §6 /templates/preview).
-const sampleProductInput = z
-  .object({
-    shopId: z.union([z.string(), z.number()]).optional(),
-    itemId: z.union([z.string(), z.number()]).optional(),
-    name: z.string().nullish(),
-    price: z.number().nullish(),
-    safeImage: z.string().nullish(),
-    degraded: z.boolean().optional(),
-  })
-  .optional();
-
-const sampleCouponInput = z
-  .object({
-    type: z.enum(["fixed_reais", "percentage"]),
-    value: z.number(),
-    discountCap: z.number().nullish(),
-    code: z.string(),
-    shopIdRestriction: z.union([z.string(), z.number()]).nullish(),
-    minPurchase: z.number().nullish(),
-    validFrom: z.string().datetime().nullish(),
-    validUntil: z.string().datetime().nullish(),
-    active: z.boolean().optional(),
-  })
-  .nullish();
-
-const previewTemplateInput = z.object({
-  body: z.string(),
-  sampleProduct: sampleProductInput,
-  sampleCoupon: sampleCouponInput,
-  preview: z
-    .object({
-      title: z.boolean().optional(),
-      description: z.boolean().optional(),
-      image: z.enum(["original", "landscape"]).optional(),
-      backgroundColor: z
-        .string()
-        .regex(/^#[0-9a-fA-F]{6}$/)
-        .optional(),
-    })
-    .optional(),
-  mode: z.enum(["card", "media"]).optional(),
-});
-
-// Default sample product (card "how it'll look on WhatsApp" without user data).
-const DEFAULT_SAMPLE_PRODUCT: CanonicalProduct = {
-  shopId: 123456,
-  itemId: 987654,
-  name: "Fone Bluetooth XYZ",
-  price: 99.9,
-  safeImage: "https://exemplo/imagem-produto.jpg",
-  degraded: false,
-};
-
-const templatesRouter = router({
-  // ── LIST ────────────────────────────────────────────────────────────────────
-  list: publicProcedure
-    .input(cursorInput.optional())
-    .query(async ({ ctx, input }) => {
-      const limit = input?.limit ?? 50;
-      const rows = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.template.findMany({
-            where: { accountId: ctx.accountId, state: { not: "archived" } },
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            take: limit + 1,
-            ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
-          }),
-        ctx.db,
-      );
-      const hasMore = rows.length > limit;
-      const items = hasMore ? rows.slice(0, limit) : rows;
-      return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
-    }),
-
-  // ── DETAIL ───────────────────────────────────────────────────────────────────
-  get: publicProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .query(async ({ ctx, input }) => {
-      const t = await withAccount(
-        ctx.accountId,
-        (tx) => tx.template.findUnique({ where: { id: input.id } }),
-        ctx.db,
-      );
-      if (!t) throw new TRPCError({ code: "NOT_FOUND", message: "template não encontrado" });
-      return t;
-    }),
-
-  // ── CREATE (only persists if the body is valid — balanced block) ────────────
-  create: publicProcedure.input(createTemplateInput).mutation(async ({ ctx, input }) => {
-    const v = validateTemplateDomain(input.body);
-    if (!v.valid) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `template inválido: ${v.reason}` });
-    }
-    return withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.template.create({
-          data: { accountId: ctx.accountId, name: input.name, body: input.body, validated: true },
-        }),
-      ctx.db,
-    );
-  }),
-
-  // ── EDIT (re-validates + bumps version when the body changes) ───────────────
-  update: publicProcedure.input(editTemplateInput).mutation(async ({ ctx, input }) => {
-    const bodyChanges = input.body !== undefined;
-    if (bodyChanges) {
-      const v = validateTemplateDomain(input.body!);
-      if (!v.valid) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: `template inválido: ${v.reason}` });
-      }
-    }
-    return withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.template.update({
-          where: { id: input.id },
-          data: {
-            ...(input.name !== undefined && { name: input.name }),
-            ...(bodyChanges && {
-              body: input.body!,
-              validated: true,
-              version: { increment: 1 },
-            }),
-          },
-        }),
-      ctx.db,
-    );
-  }),
-
-  // ── DELETE = ARCHIVE (soft) ──────────────────────────────────────────────────
-  remove: publicProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.template.update({
-            where: { id: input.id },
-            data: { state: "archived", archivedAt: new Date() },
-          }),
-        ctx.db,
-      );
-    }),
-
-  // ── ENABLE / DISABLE ─────────────────────────────────────────────────────────
-  enable: publicProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.template.update({
-            where: { id: input.id },
-            data: { state: "active", disabledAt: null },
-          }),
-        ctx.db,
-      );
-    }),
-
-  disable: publicProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.template.update({
-            where: { id: input.id },
-            data: { state: "disabled", disabledAt: new Date() },
-          }),
-        ctx.db,
-      );
-    }),
-
-  // ── VALIDATE (POST /templates/validar) ──────────────────────────────────────
-  // 03-api §6: { corpo } → { ok, erros:[{linha,msg}] }. Uses the domain's
-  // validateTemplate (block parser). Persists nothing — it's the editor's gate.
-  validate: publicProcedure
-    .input(z.object({ body: z.string() }))
-    .mutation(({ input }) => {
-      const v = validateTemplateDomain(input.body);
-      if (v.valid) return { ok: true as const, errors: [] as Array<{ row: number; msg: string }> };
-      return { ok: false as const, errors: [{ row: 1, msg: v.reason }] };
-    }),
-
-  // ── PREVIEW (POST /templates/preview) ───────────────────────────────────────
-  // 03-api §6: { corpo, produto_exemplo?, cupom_exemplo? } → { post }. Live render
-  // "how it'll look on WhatsApp" via buildPost (pure domain function).
-  preview: publicProcedure
-    .input(previewTemplateInput)
-    .mutation(async ({ ctx, input }) => {
-      // user's variables resolved for real (the editor's autocomplete matches the
-      // preview: the template's $slug pulls a genuinely randomized value).
-      const variablesRaw = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.variable.findMany({
-            where: { accountId: ctx.accountId, state: "active" },
-            include: { values: true },
-          }),
-        ctx.db,
-      );
-      const variables: VariableLib[] = variablesRaw.map((v) => ({
-        slug: v.slug.replace(/^\$/, ""),
-        values: v.values.map((x) => x.value),
-      }));
-
-      const pe = input.sampleProduct;
-      const product: CanonicalProduct = pe
-        ? {
-            shopId: pe.shopId !== undefined ? BigInt(pe.shopId) : DEFAULT_SAMPLE_PRODUCT.shopId,
-            itemId: pe.itemId !== undefined ? BigInt(pe.itemId) : DEFAULT_SAMPLE_PRODUCT.itemId,
-            name: pe.name ?? DEFAULT_SAMPLE_PRODUCT.name,
-            price: pe.price ?? DEFAULT_SAMPLE_PRODUCT.price,
-            safeImage: pe.safeImage ?? DEFAULT_SAMPLE_PRODUCT.safeImage,
-            degraded: pe.degraded ?? false,
-          }
-        : DEFAULT_SAMPLE_PRODUCT;
-
-      const ce = input.sampleCoupon;
-      const coupon: CouponAssembly | null = ce
-        ? {
-            type: ce.type,
-            value: ce.value,
-            discountCap: ce.discountCap ?? null,
-            code: ce.code,
-            shopIdRestriction:
-              ce.shopIdRestriction === undefined || ce.shopIdRestriction === null
-                ? null
-                : BigInt(ce.shopIdRestriction),
-            minPurchase: ce.minPurchase ?? null,
-            validFrom: ce.validFrom ? new Date(ce.validFrom) : null,
-            validUntil: ce.validUntil ? new Date(ce.validUntil) : null,
-            active: ce.active ?? true,
-          }
-        : null;
-
-      const preview: PreviewConfig = {
-        title: input.preview?.title ?? PREVIEW_DEFAULT.title,
-        description: input.preview?.description ?? PREVIEW_DEFAULT.description,
-        image: input.preview?.image ?? PREVIEW_DEFAULT.image,
-        backgroundColor: input.preview?.backgroundColor ?? PREVIEW_DEFAULT.backgroundColor,
-      };
-
-      try {
-        const { post, templateVersion } = buildPost({
-          jobId: "preview", // fixed seed → stable preview (deterministic randomization)
-          product,
-          link: "https://exemplo/produto",
-          template: { body: input.body, version: 1 },
-          variables,
-          coupon,
-          preview,
-          mode: input.mode ?? "card",
-        });
-        return { post, templateVersion };
-      } catch (err) {
-        if (err instanceof MalformedTemplateError || err instanceof InvalidProductError) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-        }
-        throw err;
-      }
-    }),
-
-  // ── TAGS (GET /templates/tags) ──────────────────────────────────────────────
-  // System tags + user's $variables → editor autocomplete.
-  tags: publicProcedure.query(async ({ ctx }) => {
-    const vars = await withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.variable.findMany({
-          where: { accountId: ctx.accountId, state: "active" },
-          select: { slug: true },
-          orderBy: { slug: "asc" },
-        }),
-      ctx.db,
-    );
-    return {
-      system: SYSTEM_TAGS.map((t) => `$${t}`),
-      variables: vars.map((v) => (v.slug.startsWith("$") ? v.slug : `$${v.slug}`)),
-    };
-  }),
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -742,6 +418,5 @@ const variablesRouter = router({
 
 export const libraryRouter = router({
   coupons: couponsRouter,
-  templates: templatesRouter,
   variables: variablesRouter,
 });

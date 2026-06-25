@@ -128,7 +128,6 @@ class QueueImpl implements Queue {
               batchId: envelope.batch_id,
               rateKey: envelope.rate_key,
               post: envelope.post as Prisma.InputJsonValue,
-              templateVersion: envelope.template_version ?? null,
               blastPolicy: envelope.blast_policy
                 ? (envelope.blast_policy as Prisma.InputJsonValue)
                 : Prisma.JsonNull,

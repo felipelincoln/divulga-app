@@ -1,6 +1,6 @@
 // ASSEMBLY §4–§5 — orchestrator. montagem-do-post.md (the whole front).
 //
-// `buildPost(input)` → { post, templateVersion }, a HERMETIC and DETERMINISTIC
+// `buildPost(input)` → { post }, a HERMETIC and DETERMINISTIC
 // render by job_id (same job_id ⇒ same Post):
 //   1) revalidates the template (rejects malformed) and parses → AST;
 //   2) resolves the environment: system tags + applied coupon + $variables
@@ -86,13 +86,13 @@ export function buildPost(
   input: AssemblyInput,
   now: Date = new Date(),
 ): AssemblyResult {
-  const { product, link, template, variables, coupon, preview, mode, jobId } = input;
+  const { product, link, templateBody, variables, coupon, preview, mode, jobId } = input;
 
   // (0) degraded branch: invalid product → blocks.
   validateProduct(product, link);
 
   // (1) template parse + validation (rejects malformed).
-  const ast = parseTemplate(template.body);
+  const ast = parseTemplate(templateBody);
 
   // (2) applied coupon (or not) + prices.
   const appliedCoupon = applyCoupon(product, coupon, now);
@@ -146,5 +146,5 @@ export function buildPost(
     };
   }
 
-  return { post, templateVersion: template.version };
+  return { post };
 }

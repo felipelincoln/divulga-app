@@ -1,6 +1,6 @@
 // NOTIFICATIONS — TYPED catalog + coalescence windows. 05-specs §"Notificações".
 //
-// The 12 types come from the schema's `NotificationType` enum (source of truth).
+// The types come from the schema's `NotificationType` enum (source of truth).
 // Each type carries:
 //  - default severity (info|warning|error — NotificationSeverity enum);
 //  - target entity type (for the UI deep-link);
@@ -147,15 +147,6 @@ export const CATALOG = {
     windowMs: 1 * HOUR,
     title: "Grupo sem chip habilitado",
     body: "Nenhum chip curado participa mais deste grupo. Recure ou reatribua.",
-  },
-
-  // A template in use was removed — the campaign/blast that referenced it needs another.
-  template_removed: {
-    severity: "warning",
-    entity: "template",
-    windowMs: 1 * HOUR,
-    title: "Template removido",
-    body: "Um template em uso foi removido. Escolha outro para as próximas montagens.",
   },
 
   // Group deleted by the user with pending jobs in flight (draining).

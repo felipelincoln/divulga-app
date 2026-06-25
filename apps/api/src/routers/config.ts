@@ -6,8 +6,8 @@
 //  - simple CRUD = Prisma directly under withAccount; no rebuilding deps.
 //
 // Areas:
-//   get        → { timezone, cooldown_duration_sec, default_active_window?,
-//                  redirector_domain? }  (reads the Account of the DEFAULT_ACCOUNT).
+//   get        → { timezone, cooldown_duration_sec, redirector_domain? }
+//                  (reads the Account of the DEFAULT_ACCOUNT).
 //   update     → PATCH (timezone defines the daily reset of the limits; cooldown in sec).
 //   shopee.get        → { state, last_verification }  (NEVER returns the secret).
 //   shopee.put        → { app_id, app_secret } — envelope encryption on the back
@@ -32,17 +32,9 @@ import { router, publicProcedure } from "../trpc.js";
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
-const windowInput = z
-  .object({
-    start: z.string().regex(/^\d{2}:\d{2}$/, "HH:MM"),
-    end: z.string().regex(/^\d{2}:\d{2}$/, "HH:MM"),
-  })
-  .optional();
-
 const editConfigInput = z.object({
   timezone: z.string().min(1).optional(),
   cooldownDurationSec: z.number().int().nonnegative().optional(),
-  defaultActiveWindow: windowInput,
 });
 
 const putShopeeKeysInput = z.object({
@@ -61,24 +53,6 @@ function keyProvider(): KeyProvider {
   return keyProviderFromEnv();
 }
 
-/** Flattens the active window (jsonb {hour_start,hour_end}) → { start, end } HH:MM. */
-function windowToContract(
-  raw: unknown,
-): { start: string; end: string } | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const j = raw as Record<string, unknown>;
-  const hourStart = typeof j.hour_start === "number" ? j.hour_start : undefined;
-  const hourEnd = typeof j.hour_end === "number" ? j.hour_end : undefined;
-  if (hourStart === undefined || hourEnd === undefined) return undefined;
-  const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
-  return { start: hh(hourStart), end: hh(hourEnd) };
-}
-
-/** "HH:MM" → whole hour (the Account jsonb stores hour_start/hour_end in hours). */
-function hourOf(hhmm: string): number {
-  return Number(hhmm.slice(0, 2));
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Router
 // ─────────────────────────────────────────────────────────────────────────────
@@ -95,7 +69,6 @@ export const configRouter = router({
     return {
       timezone: account.timezone,
       cooldownDurationSec: Math.round(account.cooldownDurationMs / 1000),
-      defaultActiveWindow: windowToContract(account.chipsActiveWindow),
       // redirector_domain is not modeled on the Account today (it comes from the
       // redirect layer); we keep the field in the contract as null until the
       // SHOPEE/redirect track models it.
@@ -115,12 +88,6 @@ export const configRouter = router({
             ...(input.cooldownDurationSec !== undefined && {
               cooldownDurationMs: input.cooldownDurationSec * 1000,
             }),
-            ...(input.defaultActiveWindow !== undefined && {
-              chipsActiveWindow: {
-                hour_start: hourOf(input.defaultActiveWindow.start),
-                hour_end: hourOf(input.defaultActiveWindow.end),
-              } as never,
-            }),
           },
         }),
       ctx.db,
@@ -128,7 +95,6 @@ export const configRouter = router({
     return {
       timezone: account.timezone,
       cooldownDurationSec: Math.round(account.cooldownDurationMs / 1000),
-      defaultActiveWindow: windowToContract(account.chipsActiveWindow),
       redirectorDomain: null as string | null,
     };
   }),

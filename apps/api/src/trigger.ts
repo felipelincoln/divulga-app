@@ -207,7 +207,6 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
         idempotencyKey: `${e.idempotencyKey}:${p.groupId}`,
         who: e.who,
         post: p.post,
-        templateVersion: p.templateVersion,
         rateKey: p.rateKey,
         ...(blastPolicy ? { blastPolicy } : {}),
         cooldownDurationMs: campaign.cooldownDurationMs,

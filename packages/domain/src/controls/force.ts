@@ -58,7 +58,6 @@ export interface ForceInput {
   who: string;
   /** Already-built post (typed envelope). */
   post: Job["post"];
-  templateVersion?: number;
   /** The job's rate_key (campaign: = group). */
   rateKey: string;
   /** The campaign's blast policy (absent = free-pass). */
@@ -178,7 +177,6 @@ export async function force(
         batch_id: e.campaignId as Job["batch_id"],
         rate_key: e.rateKey as Job["rate_key"],
         post: e.post,
-        template_version: e.templateVersion,
         ...(e.blastPolicy ? { blast_policy: e.blastPolicy } : {}),
       };
       await tx.job.createMany({

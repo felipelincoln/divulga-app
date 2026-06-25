@@ -53,7 +53,15 @@ export async function criarCampanha(
   const campaignId = randomUUID();
   await withAccount(ACCOUNT, async (tx) => {
     await tx.campaign.create({
-      data: { id: campaignId, accountId: ACCOUNT, name: "campanha adversarial", daysOfWeek: [] },
+      data: {
+        id: campaignId,
+        accountId: ACCOUNT,
+        name: "campanha adversarial",
+        templateBody: "$nome_produto $link_produto",
+        window: { start: "00:00", end: "24:00" },
+        intervalMs: 1000,
+        daysOfWeek: [],
+      },
     });
     for (const groupId of groups) {
       await tx.campaignGroup.create({ data: { campaignId, groupId } });
@@ -63,7 +71,7 @@ export async function criarCampanha(
     campaignId,
     accountId: ACCOUNT as AccountId,
     groups,
-    template: { body: "$nome_produto $link_produto", version: 1 },
+    templateBody: "$nome_produto $link_produto",
     variables: [],
     coupon: null,
     preview: { title: true, description: true, image: "original", backgroundColor: "#ffffff" },
