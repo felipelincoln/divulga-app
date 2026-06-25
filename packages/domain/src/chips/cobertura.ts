@@ -61,22 +61,22 @@ export async function sweepCoverage(
       //     SEM chip preferido (sem cobertura). LEFT JOIN à reserva p/ recuperar
       //     produto+ciclo (imutáveis) e fechar a contabilidade do link-status.
       const marked = await tx.$queryRaw<MarkedRow[]>`
-        UPDATE pedido p
-        SET sub_estado = 'aguardando_cobertura', atualizado_em = ${now}
-        FROM reserva_cooldown rc
-        WHERE p.conta_id = ${accountId}
-          AND p.estado = 'pendente'
-          AND p.sub_estado = 'elegivel'
-          AND p.origem = 'campanha'
-          AND rc.conta_id = p.conta_id
-          AND rc.id_pedido = p.id_pedido
+        UPDATE job p
+        SET sub_state = 'awaiting_coverage', updated_at = ${now}
+        FROM reservation_cooldown rc
+        WHERE p.account_id = ${accountId}
+          AND p.state = 'pending'
+          AND p.sub_state = 'eligible'
+          AND p.source = 'campaign'
+          AND rc.account_id = p.account_id
+          AND rc.job_id = p.job_id
           AND NOT EXISTS (
-            SELECT 1 FROM atribuicao_grupo a
-            WHERE a.grupo_id = p.grupo_id
-              AND a.chip_preferido_id IS NOT NULL
+            SELECT 1 FROM group_assignment a
+            WHERE a.group_id = p.group_id
+              AND a.preferred_chip_id IS NOT NULL
           )
-        RETURNING p.id_pedido, p.grupo_id, p.batch_id AS campanha_id,
-                  rc.produto_canonico_id, rc.ciclo_cooldown
+        RETURNING p.job_id, p.group_id, p.batch_id AS campaign_id,
+                  rc.canonical_product_id, rc.cooldown_cycle
       `;
 
       // (2) por pedido marcado: decrementa grupos_esperados do link-status do
@@ -90,19 +90,19 @@ export async function sweepCoverage(
         await tx.$executeRaw`
           WITH alvo AS (
             SELECT cls.id
-            FROM campanha_link_status cls
-            JOIN reserva_cooldown rc
-              ON rc.conta_id = cls.conta_id
-             AND rc.produto_canonico_id = cls.produto_canonico_id
-             AND rc.ciclo_cooldown = cls.ciclo_cooldown
-            WHERE cls.campanha_id = ${m.campaign_id}
-              AND rc.id_pedido = ${m.job_id}
-              AND cls.status = 'em_andamento'
+            FROM campaign_link_status cls
+            JOIN reservation_cooldown rc
+              ON rc.account_id = cls.account_id
+             AND rc.canonical_product_id = cls.canonical_product_id
+             AND rc.cooldown_cycle = cls.cooldown_cycle
+            WHERE cls.campaign_id = ${m.campaign_id}
+              AND rc.job_id = ${m.job_id}
+              AND cls.status = 'in_progress'
             LIMIT 1
           )
-          UPDATE campanha_link_status cls
-          SET grupos_esperados = GREATEST(cls.grupos_esperados - 1, cls.grupos_terminais),
-              atualizado_em = ${now}
+          UPDATE campaign_link_status cls
+          SET expected_groups = GREATEST(cls.expected_groups - 1, cls.terminal_groups),
+              updated_at = ${now}
           FROM alvo
           WHERE cls.id = alvo.id
         `;
@@ -110,22 +110,22 @@ export async function sweepCoverage(
         // fecha monotônico (CAS em ampulheta). entregues===esperados→✅,
         // entregues===0→❌, senão ⚠️.
         await tx.$executeRaw`
-          UPDATE campanha_link_status cls
-          SET status = (CASE WHEN cls.grupos_entregues >= cls.grupos_esperados THEN 'concluido'
-                             WHEN cls.grupos_entregues = 0                      THEN 'nao_disparou'
-                             ELSE 'parcial' END)::"LinkStatus",
-              reacao_aplicada = (CASE WHEN cls.grupos_entregues >= cls.grupos_esperados THEN 'check'
-                                      WHEN cls.grupos_entregues = 0                      THEN 'x'
-                                      ELSE 'warn' END)::"ReacaoAplicada",
-              atualizado_em = ${now}
-          FROM reserva_cooldown rc
-          WHERE rc.id_pedido = ${m.job_id}
-            AND cls.campanha_id = ${m.campaign_id}
-            AND cls.produto_canonico_id = rc.produto_canonico_id
-            AND cls.ciclo_cooldown = rc.ciclo_cooldown
-            AND cls.status = 'em_andamento'
-            AND cls.reacao_aplicada = 'ampulheta'
-            AND cls.grupos_terminais >= cls.grupos_esperados
+          UPDATE campaign_link_status cls
+          SET status = (CASE WHEN cls.delivered_groups >= cls.expected_groups THEN 'completed'
+                             WHEN cls.delivered_groups = 0                      THEN 'not_blasted'
+                             ELSE 'partial' END)::"LinkStatus",
+              applied_reaction = (CASE WHEN cls.delivered_groups >= cls.expected_groups THEN 'check'
+                                      WHEN cls.delivered_groups = 0                      THEN 'x'
+                                      ELSE 'warn' END)::"ReactionApplied",
+              updated_at = ${now}
+          FROM reservation_cooldown rc
+          WHERE rc.job_id = ${m.job_id}
+            AND cls.campaign_id = ${m.campaign_id}
+            AND cls.canonical_product_id = rc.canonical_product_id
+            AND cls.cooldown_cycle = rc.cooldown_cycle
+            AND cls.status = 'in_progress'
+            AND cls.applied_reaction = 'hourglass'
+            AND cls.terminal_groups >= cls.expected_groups
         `;
       }
 

@@ -45,12 +45,12 @@ export async function resolveTerminalReservation(
   await withAccount(
     args.accountId,
     (tx) => tx.$executeRaw`
-      UPDATE reserva_cooldown
-      SET estado = ${newItem}::"ReservaCooldownEstado",
-          atualizado_em = ${now}
-      WHERE conta_id = ${args.accountId}
-        AND id_pedido = ${args.jobId}
-        AND estado = 'tentativa'
+      UPDATE reservation_cooldown
+      SET state = ${newItem}::"CooldownReservationState",
+          updated_at = ${now}
+      WHERE account_id = ${args.accountId}
+        AND job_id = ${args.jobId}
+        AND state = 'attempt'
     `,
     deps.db,
   );
@@ -87,15 +87,15 @@ export async function countCampaignTerminal(
       const incr = await tx.$queryRaw<
         { id: string; expected_groups: number; terminal_groups: number; delivered_groups: number }[]
       >`
-        UPDATE campanha_link_status
-        SET grupos_terminais = grupos_terminais + 1,
-            grupos_entregues = grupos_entregues + (CASE WHEN ${args.delivered} THEN 1 ELSE 0 END),
-            atualizado_em = ${now}
-        WHERE campanha_id = ${args.campaignId}
-          AND produto_canonico_id = ${args.canonicalProductId}
-          AND ciclo_cooldown = ${args.cycle}
-          AND status = 'em_andamento'
-        RETURNING id, grupos_esperados, grupos_terminais, grupos_entregues
+        UPDATE campaign_link_status
+        SET terminal_groups = terminal_groups + 1,
+            delivered_groups = delivered_groups + (CASE WHEN ${args.delivered} THEN 1 ELSE 0 END),
+            updated_at = ${now}
+        WHERE campaign_id = ${args.campaignId}
+          AND canonical_product_id = ${args.canonicalProductId}
+          AND cooldown_cycle = ${args.cycle}
+          AND status = 'in_progress'
+        RETURNING id, expected_groups, terminal_groups, delivered_groups
       `;
       const row = incr[0];
       if (!row) return { closed: null }; // linha inexistente / já fechada.
@@ -120,13 +120,13 @@ export async function countCampaignTerminal(
             : "parte dos grupos entregou";
 
       const closed = await tx.$executeRaw`
-        UPDATE campanha_link_status
+        UPDATE campaign_link_status
         SET status = ${status}::"LinkStatus",
-            reacao_aplicada = ${reaction}::"ReacaoAplicada",
-            motivo = ${reason},
-            atualizado_em = ${now}
+            applied_reaction = ${reaction}::"ReactionApplied",
+            reason = ${reason},
+            updated_at = ${now}
         WHERE id = ${row.id}
-          AND reacao_aplicada = 'ampulheta'
+          AND applied_reaction = 'hourglass'
       `;
       return { closed: closed > 0 ? reaction : null };
     },

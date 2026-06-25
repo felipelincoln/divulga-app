@@ -58,22 +58,22 @@ export class DispatchStore {
 
     // (a) DÉBITO atômico e condicional: só debita se ainda há saldo. NUNCA estoura.
     const deb = await tx.$executeRaw`
-      UPDATE saldo_diario
-      SET consumido = consumido + 1, atualizado_em = ${now}
-      WHERE chip_id = ${chipId} AND dia = ${day}::date
-        AND consumido < limite_efetivo
+      UPDATE daily_balance
+      SET consumed = consumed + 1, updated_at = ${now}
+      WHERE chip_id = ${chipId} AND day = ${day}::date
+        AND consumed < effective_limit
     `;
     if (deb === 0) return { abort: true }; // lotou na corrida → rollback limpo
 
     // (b) REGISTRO de despacho — idempotente pelo id_pedido. send_chamado/ack=false.
     await tx.$executeRaw`
-      INSERT INTO despacho
-        (id_pedido, conta_id, chip_id, message_id, batch_id,
-         send_chamado, ack_recebido, despachado_em, criado_em, atualizado_em)
+      INSERT INTO dispatch
+        (job_id, account_id, chip_id, message_id, batch_id,
+         send_called, ack_received, dispatched_at, created_at, updated_at)
       VALUES (${reservation.job_id}, ${reservation.job.account_id}, ${chipId},
               ${messageId}, ${reservation.job.batch_id},
               false, false, ${now}, ${now}, ${now})
-      ON CONFLICT (id_pedido) DO NOTHING
+      ON CONFLICT (job_id) DO NOTHING
     `;
     return {};
   }
@@ -110,8 +110,8 @@ export class DispatchStore {
     await withAccount(
       accountId,
       (tx) => tx.$executeRaw`
-        UPDATE despacho SET send_chamado = true, atualizado_em = ${now}
-        WHERE id_pedido = ${jobId}
+        UPDATE dispatch SET send_called = true, updated_at = ${now}
+        WHERE job_id = ${jobId}
       `,
       this.db,
     );
@@ -126,8 +126,8 @@ export class DispatchStore {
     await withAccount(
       accountId,
       (tx) => tx.$executeRaw`
-        UPDATE despacho SET send_chamado = false, atualizado_em = ${now}
-        WHERE id_pedido = ${jobId}
+        UPDATE dispatch SET send_called = false, updated_at = ${now}
+        WHERE job_id = ${jobId}
       `,
       this.db,
     );
@@ -138,8 +138,8 @@ export class DispatchStore {
     await withAccount(
       accountId,
       (tx) => tx.$executeRaw`
-        UPDATE despacho SET ack_recebido = true, atualizado_em = ${now}
-        WHERE id_pedido = ${jobId}
+        UPDATE dispatch SET ack_received = true, updated_at = ${now}
+        WHERE job_id = ${jobId}
       `,
       this.db,
     );

@@ -146,15 +146,15 @@ export class Router {
         // UPDATE faz o lock do subselect e o re-lock do UPDATE se atropelarem e o
         // SKIP LOCKED "pular pra vazio"; separar em 2 statements evita isso.)
         const escolha = await tx.$queryRaw<{ group_id: string }[]>`
-          SELECT clg.grupo_id AS grupo_id
-            FROM convite_link_grupo clg
-            JOIN grupo g ON g.id = clg.grupo_id
-           WHERE clg.convite_link_id = ${inviteLinkId}::text
-             AND clg.espaco_estimado > 0
-             AND g.estado = 'ativo'
-             AND g.membership NOT IN ('cheio', 'inelegivel', 'saiu')
-             AND NOT (clg.grupo_id = ANY(${excluidosArr}::text[]))
-           ORDER BY clg.espaco_estimado DESC, clg.grupo_id
+          SELECT clg.group_id AS group_id
+            FROM invite_link_group clg
+            JOIN group g ON g.id = clg.group_id
+           WHERE clg.invite_link_id = ${inviteLinkId}::text
+             AND clg.estimated_space > 0
+             AND g.state = 'active'
+             AND g.membership NOT IN ('full', 'ineligible', 'left')
+             AND NOT (clg.group_id = ANY(${excluidosArr}::text[]))
+           ORDER BY clg.estimated_space DESC, clg.group_id
            FOR UPDATE OF clg SKIP LOCKED
            LIMIT 1
         `;

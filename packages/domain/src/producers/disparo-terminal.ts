@@ -71,10 +71,10 @@ export async function countBlastTerminal(
       const [row] = await tx.$queryRaw<AggregateRow[]>`
         SELECT
           COUNT(*)                                            AS total,
-          COUNT(*) FILTER (WHERE estado = 'pendente')         AS pendentes,
-          COUNT(*) FILTER (WHERE estado = 'entregue')         AS entregues
-        FROM pedido
-        WHERE conta_id = ${args.accountId} AND batch_id = ${args.blastId}
+          COUNT(*) FILTER (WHERE state = 'pending')         AS pendentes,
+          COUNT(*) FILTER (WHERE state = 'delivered')         AS entregues
+        FROM job
+        WHERE account_id = ${args.accountId} AND batch_id = ${args.blastId}
       `;
       if (!row) return null;
 
@@ -87,11 +87,11 @@ export async function countBlastTerminal(
 
       // CAS monotônico: só sai de `enviando` UMA vez.
       const upd = await tx.$executeRaw`
-        UPDATE disparo
-        SET status_agregado = ${status}::"DisparoStatus",
-            atualizado_em = ${now}
-        WHERE disparo_id = ${args.blastId}
-          AND status_agregado = 'enviando'
+        UPDATE blast
+        SET aggregate_status = ${status}::"BlastStatus",
+            updated_at = ${now}
+        WHERE blast_id = ${args.blastId}
+          AND aggregate_status = 'sending'
       `;
       return upd > 0 ? status : null; // 0 = já fechado (idempotente).
     },

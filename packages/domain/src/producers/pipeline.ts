@@ -344,18 +344,18 @@ export async function processLink(
         // re-tentativa no mesmo ciclo (sem isto `liberada` seria beco sem saída).
         // O WHERE no DO UPDATE devolve 1 só quando de fato re-armou.
         const reserved = await tx.$executeRaw`
-          INSERT INTO reserva_cooldown
-            (conta_id, produto_canonico_id, grupo_id, ciclo_cooldown, forcado_seq,
-             id_pedido, estado, criado_em, atualizado_em)
+          INSERT INTO reservation_cooldown
+            (account_id, canonical_product_id, group_id, cooldown_cycle, forced_seq,
+             job_id, state, created_at, updated_at)
           VALUES (${e.accountId}, ${canonicalProductId}, ${groupId},
-                  ${cycle}, '', ${jobId}, 'tentativa'::"ReservaCooldownEstado",
+                  ${cycle}, '', ${jobId}, 'attempt'::"CooldownReservationState",
                   ${now}, ${now})
-          ON CONFLICT (conta_id, produto_canonico_id, grupo_id, ciclo_cooldown, forcado_seq)
+          ON CONFLICT (account_id, canonical_product_id, group_id, cooldown_cycle, forced_seq)
           DO UPDATE SET
-            estado = 'tentativa'::"ReservaCooldownEstado",
-            id_pedido = EXCLUDED.id_pedido,
-            atualizado_em = ${now}
-          WHERE reserva_cooldown.estado = 'liberada'::"ReservaCooldownEstado"
+            state = 'attempt'::"CooldownReservationState",
+            job_id = EXCLUDED.job_id,
+            updated_at = ${now}
+          WHERE reservation_cooldown.state = 'released'::"CooldownReservationState"
         `;
         if (reserved === 0) {
           return false; // já reservado (tentativa/definitiva) neste ciclo → PULA.

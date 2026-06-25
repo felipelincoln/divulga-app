@@ -272,16 +272,16 @@ class QueueImpl implements Queue {
         // 2. Pull FIFO entre elegíveis com FOR UPDATE SKIP LOCKED, sobre as raias
         //    detidas. SKIP LOCKED garante que pulls concorrentes nunca colidem.
         const rows = await tx.$queryRaw<JobRow[]>`
-          SELECT id_pedido, conta_id, grupo_id, origem, batch_id, rate_key,
-                 post, template_version, politica_disparo, estado, sub_estado,
-                 disponivel_em, depositado_em, terminal_motivo
-          FROM pedido
-          WHERE conta_id = ${req.account_id}
-            AND grupo_id = ANY(${held}::text[])
-            AND estado = 'pendente'
-            AND sub_estado = 'elegivel'
-            AND (disponivel_em IS NULL OR disponivel_em <= ${now})
-          ORDER BY depositado_em ASC, id_pedido ASC
+          SELECT job_id, account_id, group_id, source, batch_id, rate_key,
+                 post, template_version, blast_policy, state, sub_state,
+                 available_at, deposited_at, terminal_reason
+          FROM job
+          WHERE account_id = ${req.account_id}
+            AND group_id = ANY(${held}::text[])
+            AND state = 'pending'
+            AND sub_state = 'eligible'
+            AND (available_at IS NULL OR available_at <= ${now})
+          ORDER BY deposited_at ASC, job_id ASC
           FOR UPDATE SKIP LOCKED
           LIMIT 1
         `;
@@ -293,12 +293,12 @@ class QueueImpl implements Queue {
         const leaseId = randomLeaseId();
         const leaseExpires = new Date(now.getTime() + req.lease_ttl_ms);
         await tx.$executeRaw`
-          UPDATE pedido
-          SET sub_estado = 'em_lease',
-              disponivel_em = ${leaseExpires},
-              terminal_motivo = ${leaseId},
-              atualizado_em = ${now}
-          WHERE id_pedido = ${row.job_id}
+          UPDATE job
+          SET sub_state = 'on_lease',
+              available_at = ${leaseExpires},
+              terminal_reason = ${leaseId},
+              updated_at = ${now}
+          WHERE job_id = ${row.job_id}
         `;
 
         const reservation = rowToReservation(row, leaseId, leaseExpires, heldLanes);
@@ -431,12 +431,12 @@ class QueueImpl implements Queue {
       async (tx) => {
         // Heartbeat: estende SÓ se ainda for o dono com o epoch esperado.
         const r = await tx.$executeRaw`
-          UPDATE lease_raia
-          SET expira_em = ${newExpires}, atualizado_em = ${now}
-          WHERE grupo_id = ${group_id}
+          UPDATE lane_lease
+          SET expires_at = ${newExpires}, updated_at = ${now}
+          WHERE group_id = ${group_id}
             AND chip_id = ${owner}
             AND epoch = ${epoch}
-            AND expira_em > ${now}
+            AND expires_at > ${now}
         `;
         return r > 0;
       },
@@ -457,9 +457,9 @@ class QueueImpl implements Queue {
         // Soltar (overflow/handoff): só o dono atual c/ epoch certo libera.
         // Marca expirado (não deleta — preserva epoch p/ anti-ABA do próximo).
         await tx.$executeRaw`
-          UPDATE lease_raia
-          SET expira_em = ${now}, atualizado_em = ${now}
-          WHERE grupo_id = ${group_id}
+          UPDATE lane_lease
+          SET expires_at = ${now}, updated_at = ${now}
+          WHERE group_id = ${group_id}
             AND chip_id = ${owner}
             AND epoch = ${epoch}
         `;
@@ -477,8 +477,8 @@ class QueueImpl implements Queue {
         // chip assumir. Não deletamos: o expira_em < now já a torna adquirível;
         // retornamos as raias afetadas p/ o orquestrador reagir.
         const rows = await tx.$queryRaw<{ group_id: string }[]>`
-          SELECT grupo_id FROM lease_raia
-          WHERE conta_id = ${account_id} AND expira_em < ${now}
+          SELECT group_id FROM lane_lease
+          WHERE account_id = ${account_id} AND expires_at < ${now}
         `;
         return rows.map((r) => r.group_id as GroupId);
       },
@@ -494,17 +494,17 @@ class QueueImpl implements Queue {
         // Lease de PEDIDO expirado (consumidor caiu sem ack/nack) → reapresenta:
         // volta em_lease → elegivel. Lease expirado sozinho NÃO é terminal.
         const rows = await tx.$queryRaw<{ job_id: string }[]>`
-          UPDATE pedido
-          SET sub_estado = 'elegivel',
-              disponivel_em = NULL,
-              terminal_motivo = NULL,
-              atualizado_em = ${now}
-          WHERE conta_id = ${account_id}
-            AND estado = 'pendente'
-            AND sub_estado = 'em_lease'
-            AND disponivel_em IS NOT NULL
-            AND disponivel_em < ${now}
-          RETURNING id_pedido
+          UPDATE job
+          SET sub_state = 'eligible',
+              available_at = NULL,
+              terminal_reason = NULL,
+              updated_at = ${now}
+          WHERE account_id = ${account_id}
+            AND state = 'pending'
+            AND sub_state = 'on_lease'
+            AND available_at IS NOT NULL
+            AND available_at < ${now}
+          RETURNING job_id
         `;
         return rows.map((r) => r.job_id as JobId);
       },
@@ -538,38 +538,38 @@ class QueueImpl implements Queue {
         //      no depósito, então não entra aqui.
         const promoted = await tx.$queryRaw<{ job_id: string }[]>`
           WITH travados AS (
-            SELECT id_pedido, rate_key, disponivel_em, depositado_em,
-                   COALESCE((politica_disparo->>'intervalo_seg')::int, 0) AS intervalo_seg
-            FROM pedido
-            WHERE conta_id = ${account_id}
-              AND estado = 'pendente'
-              AND sub_estado = 'aguardando_janela'
-              AND (disponivel_em IS NULL OR disponivel_em <= ${now})
+            SELECT job_id, rate_key, available_at, deposited_at,
+                   COALESCE((blast_policy->>'intervalo_seg')::int, 0) AS intervalo_seg
+            FROM job
+            WHERE account_id = ${account_id}
+              AND state = 'pending'
+              AND sub_state = 'awaiting_window'
+              AND (available_at IS NULL OR available_at <= ${now})
             FOR UPDATE SKIP LOCKED
           ),
           eleitos AS (
-            SELECT DISTINCT ON (t.rate_key) t.id_pedido, t.rate_key
+            SELECT DISTINCT ON (t.rate_key) t.job_id, t.rate_key
             FROM travados t
-            LEFT JOIN rate_key_liberacao l
-              ON l.conta_id = ${account_id} AND l.rate_key = t.rate_key
-            WHERE l.ultima_em IS NULL
-               OR l.ultima_em + (t.intervalo_seg || ' seconds')::interval <= ${now}
-            ORDER BY t.rate_key, t.disponivel_em ASC NULLS FIRST, t.depositado_em ASC
+            LEFT JOIN rate_key_release l
+              ON l.account_id = ${account_id} AND l.rate_key = t.rate_key
+            WHERE l.last_at IS NULL
+               OR l.last_at + (t.intervalo_seg || ' seconds')::interval <= ${now}
+            ORDER BY t.rate_key, t.available_at ASC NULLS FIRST, t.deposited_at ASC
           ),
           promovidos AS (
-            UPDATE pedido p
-            SET sub_estado = 'elegivel', atualizado_em = ${now}
+            UPDATE job p
+            SET sub_state = 'eligible', updated_at = ${now}
             FROM eleitos e
-            WHERE p.id_pedido = e.id_pedido
-            RETURNING p.id_pedido, p.rate_key
+            WHERE p.job_id = e.job_id
+            RETURNING p.job_id, p.rate_key
           ),
           carimbo AS (
-            INSERT INTO rate_key_liberacao (conta_id, rate_key, ultima_em)
+            INSERT INTO rate_key_release (account_id, rate_key, last_at)
             SELECT ${account_id}, rate_key, ${now} FROM promovidos
-            ON CONFLICT (conta_id, rate_key)
-              DO UPDATE SET ultima_em = EXCLUDED.ultima_em
+            ON CONFLICT (account_id, rate_key)
+              DO UPDATE SET last_at = EXCLUDED.last_at
           )
-          SELECT id_pedido FROM promovidos
+          SELECT job_id FROM promovidos
         `;
         return promoted.map((r) => r.job_id as JobId);
       },
@@ -685,16 +685,16 @@ async function acquireLane(
   const rows = await tx.$queryRaw<
     { group_id: string; account_id: string; chip_id: string; epoch: number; expires_at: Date }[]
   >`
-    INSERT INTO lease_raia (grupo_id, conta_id, chip_id, expira_em, epoch, criado_em, atualizado_em)
+    INSERT INTO lane_lease (group_id, account_id, chip_id, expires_at, epoch, created_at, updated_at)
     VALUES (${group_id}, ${account_id}, ${owner}, ${expira}, 0, ${now}, ${now})
-    ON CONFLICT (grupo_id) DO UPDATE
+    ON CONFLICT (group_id) DO UPDATE
       SET chip_id = EXCLUDED.chip_id,
-          expira_em = EXCLUDED.expira_em,
-          epoch = lease_raia.epoch + 1,
-          atualizado_em = ${now}
-      WHERE lease_raia.expira_em < ${now}
-         OR lease_raia.chip_id = ${owner}
-    RETURNING grupo_id, conta_id, chip_id, epoch, expira_em
+          expires_at = EXCLUDED.expires_at,
+          epoch = lane_lease.epoch + 1,
+          updated_at = ${now}
+      WHERE lane_lease.expires_at < ${now}
+         OR lane_lease.chip_id = ${owner}
+    RETURNING group_id, account_id, chip_id, epoch, expires_at
   `;
   const r = rows[0];
   if (!r) return null; // outro chip detém o lease vivo.
@@ -727,10 +727,10 @@ async function acquireLaneIfPossible(
     return lease ? lease.epoch : null;
   }
   const rows = await tx.$queryRaw<{ epoch: number }[]>`
-    SELECT epoch FROM lease_raia
-    WHERE grupo_id = ${group_id}
+    SELECT epoch FROM lane_lease
+    WHERE group_id = ${group_id}
       AND chip_id = ${owner}
-      AND expira_em > ${now}
+      AND expires_at > ${now}
   `;
   return rows.length > 0 ? rows[0]!.epoch : null;
 }

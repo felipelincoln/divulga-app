@@ -101,16 +101,16 @@ export async function seedLinkStatusCount(
   await withAccount(
     accountId,
     (tx) => tx.$executeRaw`
-      UPDATE campanha_link_status
-      SET status = 'em_andamento'::"LinkStatus",
-          grupos_esperados = ${r.firedGroups},
-          grupos_terminais = 0,
-          grupos_entregues = 0,
-          produto_canonico_id = COALESCE(produto_canonico_id, ${r.canonicalProductId ?? null}),
-          ciclo_cooldown = ${cycle},
-          atualizado_em = ${now}
+      UPDATE campaign_link_status
+      SET status = 'in_progress'::"LinkStatus",
+          expected_groups = ${r.firedGroups},
+          terminal_groups = 0,
+          delivered_groups = 0,
+          canonical_product_id = COALESCE(canonical_product_id, ${r.canonicalProductId ?? null}),
+          cooldown_cycle = ${cycle},
+          updated_at = ${now}
       WHERE id = ${linkStatusId}
-        AND reacao_aplicada = 'ampulheta'
+        AND applied_reaction = 'hourglass'
     `,
     deps.db,
   );
@@ -164,15 +164,15 @@ export async function closeLinkStatusFanout(
     accountId,
     async (tx) => {
       const upd = await tx.$executeRaw`
-        UPDATE campanha_link_status
+        UPDATE campaign_link_status
         SET status = ${t.status}::"LinkStatus",
-            reacao_aplicada = ${t.reaction}::"ReacaoAplicada",
-            motivo = ${t.reason ?? null},
-            grupos_esperados = ${r.expectedGroups},
-            grupos_terminais = ${r.firedGroups},
-            atualizado_em = ${now}
+            applied_reaction = ${t.reaction}::"ReactionApplied",
+            reason = ${t.reason ?? null},
+            expected_groups = ${r.expectedGroups},
+            terminal_groups = ${r.firedGroups},
+            updated_at = ${now}
         WHERE id = ${linkStatusId}
-          AND reacao_aplicada = 'ampulheta'
+          AND applied_reaction = 'hourglass'
       `;
       // upd === 1 → fixamos agora (devolve a reação p/ aplicar no WhatsApp).
       // upd === 0 → já terminal (idempotente) ou linha inexistente.

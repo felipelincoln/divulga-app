@@ -737,7 +737,7 @@ model AffiliateLinkCache {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@id([accountId, canonicalProductId, campaignId, groupId])
-  @@map("link_afiliado_cache")
+  @@map("affiliate_link_cache")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

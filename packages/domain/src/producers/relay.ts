@@ -46,8 +46,8 @@ export async function drainOutbox(
     accountId,
     (tx) => tx.$queryRaw<OutboxClaim[]>`
       SELECT id, payload FROM outbox
-      WHERE conta_id = ${accountId} AND entregue_a_fila = false
-      ORDER BY criado_em ASC
+      WHERE account_id = ${accountId} AND delivered_to_queue = false
+      ORDER BY created_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT ${batch}
     `,

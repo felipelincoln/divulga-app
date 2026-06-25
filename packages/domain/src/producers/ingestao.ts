@@ -85,11 +85,11 @@ export async function onInbound(
   const won = await withAccount(
     m.accountId,
     (tx) => tx.$executeRaw`
-      INSERT INTO ingestao_dedup
-        (conta_id, grupo_entrada_jid, message_id, vencedor_key, entregue_campanha, criado_em)
+      INSERT INTO ingestion_dedup
+        (account_id, entry_group_jid, message_id, winner_key, delivered_campaign, created_at)
       VALUES (${m.accountId}, ${m.entryGroupJid}, ${m.messageId},
               ${JSON.stringify(m.key)}::jsonb, false, ${now})
-      ON CONFLICT (conta_id, grupo_entrada_jid, message_id) DO NOTHING
+      ON CONFLICT (account_id, entry_group_jid, message_id) DO NOTHING
     `,
     deps.db,
   );

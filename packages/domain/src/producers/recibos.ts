@@ -41,14 +41,14 @@ export async function persistReceipts(
         if (!r.user_jid) continue; // sem identidade → não persiste (evita balde "")
         const userHash = deps.hashUser(r.user_jid);
         await tx.$executeRaw`
-          INSERT INTO recibo_leitura
-            (id, conta_id, message_id, user_hash, delivered_at, read_at, cobertura, criado_em)
+          INSERT INTO read_receipt
+            (id, account_id, message_id, user_hash, delivered_at, read_at, coverage, created_at)
           VALUES
             (gen_random_uuid(), ${accountId}, ${r.message_id}, ${userHash},
-             ${r.delivered_at ?? null}, ${r.read_at ?? null}, 'normal'::"ReciboCobertura", ${now})
-          ON CONFLICT (conta_id, message_id, user_hash) DO UPDATE SET
-            delivered_at = COALESCE(EXCLUDED.delivered_at, recibo_leitura.delivered_at),
-            read_at      = COALESCE(EXCLUDED.read_at,      recibo_leitura.read_at)
+             ${r.delivered_at ?? null}, ${r.read_at ?? null}, 'normal'::"ReceiptCoverage", ${now})
+          ON CONFLICT (account_id, message_id, user_hash) DO UPDATE SET
+            delivered_at = COALESCE(EXCLUDED.delivered_at, read_receipt.delivered_at),
+            read_at      = COALESCE(EXCLUDED.read_at,      read_receipt.read_at)
         `;
       }
     },

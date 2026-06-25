@@ -93,10 +93,10 @@ export class Reaper {
       accountId,
       async (tx) => {
         const expired = await tx.$queryRaw<ExpiredRow[]>`
-          SELECT id_pedido, grupo_id FROM pedido
-          WHERE conta_id = ${accountId}
-            AND estado = 'pendente' AND sub_estado = 'em_lease'
-            AND disponivel_em IS NOT NULL AND disponivel_em < ${now}
+          SELECT job_id, group_id FROM job
+          WHERE account_id = ${accountId}
+            AND state = 'pending' AND sub_state = 'on_lease'
+            AND available_at IS NOT NULL AND available_at < ${now}
           FOR UPDATE SKIP LOCKED
         `;
 
@@ -109,22 +109,22 @@ export class Reaper {
           if (!d) {
             // NÃO-DESPACHADO: número caiu antes de despachar → livre p/ failover.
             await tx.$executeRaw`
-              UPDATE pedido SET sub_estado = 'elegivel', disponivel_em = NULL,
-                terminal_motivo = NULL, atualizado_em = ${now}
-              WHERE id_pedido = ${p.job_id}
+              UPDATE job SET sub_state = 'eligible', available_at = NULL,
+                terminal_reason = NULL, updated_at = ${now}
+              WHERE job_id = ${p.job_id}
             `;
             reopenedFailover.push(p.job_id);
           } else if (!d.sendCalled) {
             // DESPACHADO, PRÉ-ENVIO: wire não tocado → estorna + limpa + reabre.
             await tx.$executeRaw`
-              UPDATE saldo_diario SET consumido = consumido - 1, atualizado_em = ${now}
-              WHERE chip_id = ${d.chipId} AND dia = ${day}::date AND consumido > 0
+              UPDATE daily_balance SET consumed = consumed - 1, updated_at = ${now}
+              WHERE chip_id = ${d.chipId} AND day = ${day}::date AND consumed > 0
             `;
-            await tx.$executeRaw`DELETE FROM despacho WHERE id_pedido = ${p.job_id}`;
+            await tx.$executeRaw`DELETE FROM dispatch WHERE job_id = ${p.job_id}`;
             await tx.$executeRaw`
-              UPDATE pedido SET sub_estado = 'elegivel', disponivel_em = NULL,
-                terminal_motivo = NULL, atualizado_em = ${now}
-              WHERE id_pedido = ${p.job_id}
+              UPDATE job SET sub_state = 'eligible', available_at = NULL,
+                terminal_reason = NULL, updated_at = ${now}
+              WHERE job_id = ${p.job_id}
             `;
             reverted.push(p.job_id);
           } else {
@@ -132,10 +132,10 @@ export class Reaper {
             // fecha ENTREGUE conservador. NUNCA reabre p/ outro número. Tombstone
             // garante que a retentativa tardia do número falhe o CAS (no-op).
             await tx.$executeRaw`
-              UPDATE pedido SET estado = 'entregue', sub_estado = NULL,
-                terminal_motivo = 'despacho_incerto', disponivel_em = NULL,
-                atualizado_em = ${now}
-              WHERE id_pedido = ${p.job_id} AND estado = 'pendente'
+              UPDATE job SET state = 'delivered', sub_state = NULL,
+                terminal_reason = 'dispatch_uncertain', available_at = NULL,
+                updated_at = ${now}
+              WHERE job_id = ${p.job_id} AND state = 'pending'
             `;
             await tx.jobTombstone.create({
               data: {
