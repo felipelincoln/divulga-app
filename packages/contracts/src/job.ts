@@ -57,32 +57,15 @@ export type Job = z.infer<typeof jobSchema>;
 /**
  * The job's state IN the queue (does not travel in the producer envelope — it is
  * the state the queue keeps). Modeled separately from the envelope: `pending` is
- * the cancelable umbrella; `round_at` is the dispatch-core round schedule;
- * deposited_at gives the FIFO order among claimables. (01-data-model.md §7)
+ * the cancelable umbrella; deposited_at gives the FIFO order among claimables. The
+ * per-round GCRA gate owns the schedule now (no per-job round stamp). (01-data-model.md §7)
  */
 export const jobQueueStateSchema = z.object({
   job_id: jobIdSchema,
   state: jobStateSchema,
-  // the round's scheduled instant; the release step gates campaign jobs on it.
-  round_at: z.date().optional(),
   // FIFO order among claimables of the same lane.
   deposited_at: z.date(),
   // terminal reason (nack: definitive failure; cancelled; etc.).
   terminal_reason: z.string().optional(),
 });
 export type JobQueueState = z.infer<typeof jobQueueStateSchema>;
-
-/**
- * OUTBOX row (producer → queue, crash-safe, at-least-once relay).
- * Reservation + job + outbox written in the SAME Postgres transaction; the relay
- * drains → the Postgres queue. A deterministic job_id covers the replay (upsert in the queue).
- * (arquitetura.md §2 Outbox; 01-data-model.md §7 outbox)
- */
-export const outboxItemSchema = z.object({
-  job_id: jobIdSchema,
-  account_id: accountIdSchema,
-  payload: jobSchema,
-  delivered_to_queue: z.boolean(),
-  created_at: z.date(),
-});
-export type OutboxItem = z.infer<typeof outboxItemSchema>;

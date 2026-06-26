@@ -13,11 +13,17 @@
 //   c.status = 'active'                                          status === 'active'
 //   (now AT TIME ZONE tz)::time >= window->>'start'             now wall-time >= start
 //   (now AT TIME ZONE tz)::time <  window->>'end'               now wall-time <  end   (EXCLUSIVE)
-//   weekday in week_days (extract dow; empty = all days)        dayActive(weekday, weekDays)
+//   cardinality(week_days)=0 OR dow = ANY(week_days)            dayActive(weekday, weekDays)
 //   now >= COALESCE(next_allowed_at, '-infinity')              now >= (tat ?? -inf)
 //   NOT EXISTS pending+unlocked of current_round_key  (GUARD)   currentRoundHandedOut === true
-//   EXISTS pending of a DISTINCT round_key                      hasNewRound === true
+//   EXISTS pending+unlocked of a DISTINCT round_key IN the      hasCoveredNewRound === true
+//     chip's covered groups w/ no in-flight on that group (S2)
 //   next_allowed_at = GREATEST(now, COALESCE(tat,now)) + iv     newTat = max(now, tat ?? now) + iv
+//
+// PASSO 2 (the claim) is a separate, post-gate step. Its window re-check (S3) — no
+// NEW claim after the window closes — is modeled by `passo2Claims(now, end, tz)`
+// below, exercised independently of gateAllows (PASSO 1 opens a round; PASSO 2 may
+// still refuse to hand out a job once the window has closed).
 //
 // The window/weekday wall-clock evaluation mirrors the SQL's
 // `(now AT TIME ZONE tz)::time` — the wall clock in the account tz. We read it with
@@ -78,8 +84,14 @@ interface GateInput {
   status: "active" | "paused" | "stopped" | string;
   /** GUARD: is the current round fully handed out (no pending+unlocked job of it)? */
   currentRoundHandedOut: boolean;
-  /** Is there a pending job of a DISTINCT round_key (a newer round to open)? */
-  hasNewRound: boolean;
+  /**
+   * S2 COVERAGE-AWARE: is there a pending + UNLOCKED job of a DISTINCT round_key
+   * IN this chip's covered groups, with NO in-flight on that group? The SQL
+   * round-pick subquery AND the EXISTS-new-round guard both carry this predicate,
+   * so the gate only OPENS (advances the TAT for) a round this chip can contribute
+   * to. A round whose groups the chip doesn't cover → false → denied (no TAT burn).
+   */
+  hasCoveredNewRound: boolean;
   tz: string;
 }
 
@@ -117,12 +129,26 @@ function gateAllows(i: GateInput): GateDecision {
   // GUARD: current round fully handed out (don't orphan a round's other groups).
   if (!i.currentRoundHandedOut) return DENIED;
 
-  // EXISTS a newer round_key to open.
-  if (!i.hasNewRound) return DENIED;
+  // S2: EXISTS a newer round this chip CAN OPEN AND contribute to (covered group,
+  // no in-flight on that group). A round outside the chip's coverage → no TAT burn.
+  if (!i.hasCoveredNewRound) return DENIED;
 
   // ALLOWED — re-anchor: GREATEST(now, COALESCE(tat, now)) + interval.
   const anchor = Math.max(i.now.getTime(), (i.tat ?? i.now).getTime());
   return { allowed: true, newTat: new Date(anchor + i.intervalMs) };
+}
+
+/**
+ * Pure mirror of reserveNext PASSO 2's window re-check (S3). PASSO 2 claims a job of
+ * the already-open current round, but its `cand` CTE re-checks the window:
+ *   (now AT TIME ZONE tz)::time < (window->>'end')::time
+ * So once the window closes, PASSO 2 hands out NO new job even though PASSO 1 opened
+ * the round in-window — the round's backlog resumes next window. (The other PASSO 2
+ * predicates — round_key match, coverage, INV.A, SKIP LOCKED — are exercised by the
+ * live DB de-risk; here we pin only the window gate, the part S3 added.)
+ */
+function passo2ClaimsInWindow(now: Date, windowEnd: string, tz: string): boolean {
+  return localWall(now, tz).minutes < hhmmToMinutes(windowEnd);
 }
 
 // ── Fixtures. ──────────────────────────────────────────────────────────────────
@@ -142,7 +168,7 @@ const OPEN: GateInput = {
   intervalMs: 5 * MIN,
   status: "active",
   currentRoundHandedOut: true,
-  hasNewRound: true,
+  hasCoveredNewRound: true,
   tz: TZ,
 };
 
@@ -181,8 +207,46 @@ describe("gateAllows — denials (mirrors reserveNext PASSO 1 WHERE predicates)"
   });
 
   it("denied when there is NO new round_key to open", () => {
-    const d = gateAllows({ ...OPEN, hasNewRound: false });
+    const d = gateAllows({ ...OPEN, hasCoveredNewRound: false });
     expect(d.allowed).toBe(false);
+  });
+
+  // S2 — coverage-aware open. A newer round EXISTS but its only pending job is in a
+  // group this chip does NOT cover (or that group already has an in-flight job): the
+  // SQL round-pick subquery + EXISTS-new-round guard filter it out → no covered new
+  // round → gate denied → the TAT is NOT burned. (The campaign row-lock serializes
+  // concurrent opens, so only a chip that can contribute advances the gate.)
+  it("S2 — denied when the only newer round is OUTSIDE the chip's coverage (no TAT burn)", () => {
+    const d = gateAllows({ ...OPEN, hasCoveredNewRound: false });
+    expect(d.allowed).toBe(false);
+    expect(d.newTat).toBeNull(); // TAT untouched — the round's coverage belongs to another chip.
+  });
+
+  it("S2 — allowed when the newer round HAS a job in a covered, in-flight-free group", () => {
+    const d = gateAllows({ ...OPEN, hasCoveredNewRound: true });
+    expect(d.allowed).toBe(true);
+    expect(d.newTat).not.toBeNull();
+  });
+});
+
+// ── S3 — PASSO 2 re-checks the window: no NEW claim after the window closes. ─────
+describe("passo2ClaimsInWindow — PASSO 2 window re-check (S3)", () => {
+  it("claims INSIDE the window", () => {
+    expect(passo2ClaimsInWindow(sp("2026-06-25T17:59"), "18:00", TZ)).toBe(true);
+  });
+
+  it("does NOT claim AT/after the window end (EXCLUSIVE) — backlog resumes next window", () => {
+    expect(passo2ClaimsInWindow(sp("2026-06-25T18:00"), "18:00", TZ)).toBe(false); // == end
+    expect(passo2ClaimsInWindow(sp("2026-06-25T18:30"), "18:00", TZ)).toBe(false);
+  });
+
+  it("a round opened in-window by PASSO 1 stops draining once the window closes", () => {
+    // PASSO 1 opened the round at 17:59 (in-window). As wall-time crosses 18:00,
+    // PASSO 2 hands out nothing more — the whole round does NOT bleed post-close.
+    const end = "18:00";
+    expect(gateAllows({ ...OPEN, now: sp("2026-06-25T17:59") }).allowed).toBe(true); // PASSO 1 opens.
+    expect(passo2ClaimsInWindow(sp("2026-06-25T17:59"), end, TZ)).toBe(true); // drains in-window.
+    expect(passo2ClaimsInWindow(sp("2026-06-25T18:01"), end, TZ)).toBe(false); // no new claim post-close.
   });
 });
 
@@ -237,7 +301,8 @@ describe("round-grouping — one TAT advance per round, N group-jobs drain free"
     // (R1 then R2) and track every gate decision + TAT.
     //
     // State: pendingInCurrentRound counts un-handed-out jobs of current_round_key.
-    //        hasNewRound is true while a not-yet-opened round_key still has jobs.
+    //        hasCoveredNewRound is true while a not-yet-opened round_key still has
+    //        jobs the chip covers (this sim's chip covers all of them).
     let tat: Date | null = base.tat;
     let pendingInCurrentRound = 0; // before the first round opens, nothing is current
     const roundsRemaining = [3, 3]; // R1, R2 each have 3 group-jobs
@@ -254,15 +319,15 @@ describe("round-grouping — one TAT advance per round, N group-jobs drain free"
     for (let tick = 0; tick < 30; tick++) {
       const now = new Date(t);
 
-      // PASSO 1 (gate): fires only when current round fully handed out AND a new
-      // round exists. currentRoundHandedOut = (pendingInCurrentRound === 0).
-      const hasNewRound = nextUnopenedIdx < roundsRemaining.length;
+      // PASSO 1 (gate): fires only when current round fully handed out AND a covered
+      // new round exists. currentRoundHandedOut = (pendingInCurrentRound === 0).
+      const hasCoveredNewRound = nextUnopenedIdx < roundsRemaining.length;
       const decision = gateAllows({
         ...base,
         now,
         tat,
         currentRoundHandedOut: pendingInCurrentRound === 0,
-        hasNewRound,
+        hasCoveredNewRound,
       });
 
       if (decision.allowed) {
@@ -311,7 +376,7 @@ describe("round-grouping — one TAT advance per round, N group-jobs drain free"
         now: new Date(tat!.getTime() + k * MIN), // time marches on
         tat,
         currentRoundHandedOut: false, // round still draining
-        hasNewRound: true,
+        hasCoveredNewRound: true,
       });
       expect(d.allowed).toBe(false);
       expect(d.newTat).toBeNull();

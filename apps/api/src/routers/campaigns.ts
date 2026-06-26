@@ -20,6 +20,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
+import { windowSchema } from "@divulga/contracts";
 import { withAccount, Prisma } from "@divulga/db";
 import {
   revertJob as revertJobDomain,
@@ -62,13 +63,23 @@ const previewInput = z
   })
   .optional();
 
+// The campaign window: the contract's HH:MM (24h) regex on start/end PLUS an order
+// refine (start < end). A malformed/inverted window must fail HERE at create/edit —
+// never as a `(window->>'start')::time` cast exception inside reserveNext's TX or a
+// zombie campaign the gate can never open. (Lexicographic "HH:MM" < works because
+// both are zero-padded 24h.)
+const campaignWindow = windowSchema.refine(
+  (w) => w.start < w.end,
+  "janela: start deve ser < end",
+);
+
 const createCampaignInput = z.object({
   name: z.string().min(1),
   templateBody: z.string().min(1),
   templateValidated: z.boolean().optional(),
   couponId: z.string().uuid().optional(),
   targetGroupIds: z.array(z.string().uuid()).optional(),
-  window: z.object({ start: z.string(), end: z.string() }),
+  window: campaignWindow,
   daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
   intervalMs: z.number().int().positive(),
   entryGroupJid: z.string().optional(),

@@ -933,6 +933,9 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     // recovers the global FIFO fairness across campaigns). Re-derived live each
     // tick from `lanes` so it tracks chips entering/leaving groups.
     eligibleCampaigns: () => eligibleCampaignsForLanes(accountId, accountTz, lanes as string[]),
+    // INDEPENDENT blast tz — same account tz `eligibleCampaignsForLanes` hardcodes,
+    // but decoupled so a quick_blast fires even with no active campaign.
+    accountTz: () => accountTz,
     sessionOpen: () => session.operable(),
     remainingBalance: () => remainingBalance({ db: prisma }, accountId, chipId, day()),
     day,

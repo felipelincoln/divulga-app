@@ -260,9 +260,9 @@ class QueueImpl implements Queue {
     if (!req.campaignId || !req.tz) return null;
     const now = this.now();
     const leaseId = randomLeaseId();
-    const leaseExpires = new Date(
-      now.getTime() + (req.lease_ttl_ms ?? LEASE_TTL_MS),
-    );
+    // lease_expires_at is computed in PG now() (not this.now+ttl) so it aligns with
+    // the gate's PG clock — the reaper compares lease_expires_at against now() too.
+    const ttlMs = req.lease_ttl_ms ?? LEASE_TTL_MS;
     const campaignId = req.campaignId;
     const tz = req.tz;
 
@@ -283,13 +283,25 @@ class QueueImpl implements Queue {
               current_round_key = (
                 SELECT j.round_key FROM job j
                 WHERE j.batch_id = c.id AND j.source = 'campaign' AND j.state = 'pending'
+                  AND j.locked_by IS NULL
                   AND j.round_key IS DISTINCT FROM c.current_round_key
+                  -- COVERAGE: only OPEN a round this chip can contribute to (a job in
+                  -- its covered groups with no in-flight on the same group). Without
+                  -- this a chip could advance the TAT for a round it sends nothing of.
+                  AND j.group_id = ANY(${req.coveredGroups}::text[])
+                  AND NOT EXISTS (
+                    SELECT 1 FROM job x WHERE x.group_id = j.group_id
+                      AND x.state = 'pending' AND x.locked_by IS NOT NULL
+                  )
                 ORDER BY j.deposited_at, j.seq LIMIT 1
               ),
               updated_at = now()
             WHERE c.id = ${campaignId} AND c.status = 'active'
               AND (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
               AND (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+              -- week_days gate (empty = all days). dow = 0=Sun..6=Sat (matches
+              -- estimate.ts/dayActive and the daysOfWeek int[] @map("week_days")).
+              AND (cardinality(c.week_days) = 0 OR extract(dow FROM (now() AT TIME ZONE ${tz}))::int = ANY(c.week_days))
               AND (now() AT TIME ZONE 'UTC') >= COALESCE(c.next_allowed_at, '-infinity'::timestamp)
               -- GUARD: current round fully handed out (don't orphan a round's other groups).
               AND NOT EXISTS (
@@ -297,9 +309,18 @@ class QueueImpl implements Queue {
                   AND j.state = 'pending' AND j.locked_by IS NULL
                   AND j.round_key = c.current_round_key
               )
+              -- EXISTS a newer round this chip can OPEN AND contribute to (same
+              -- coverage predicate as the round-pick subquery, so the gate never
+              -- advances the TAT for a round whose groups this chip doesn't cover).
               AND EXISTS (
                 SELECT 1 FROM job j WHERE j.batch_id = c.id AND j.source = 'campaign'
-                  AND j.state = 'pending' AND j.round_key IS DISTINCT FROM c.current_round_key
+                  AND j.state = 'pending' AND j.locked_by IS NULL
+                  AND j.round_key IS DISTINCT FROM c.current_round_key
+                  AND j.group_id = ANY(${req.coveredGroups}::text[])
+                  AND NOT EXISTS (
+                    SELECT 1 FROM job x WHERE x.group_id = j.group_id
+                      AND x.state = 'pending' AND x.locked_by IS NOT NULL
+                  )
               )
           `;
 
@@ -314,6 +335,11 @@ class QueueImpl implements Queue {
                 AND j.state = 'pending' AND j.locked_by IS NULL
                 AND j.round_key = c.current_round_key
                 AND j.group_id = ANY(${req.coveredGroups}::text[])
+                -- WINDOW re-check: no NEW claim after the window closes (the in-flight
+                -- ones finish ~2s; backlog of an open round resumes next window —
+                -- consistent with "backlog drains next window"). PASSO 1 may have
+                -- opened this round in-window; without this the whole round bleeds post-close.
+                AND (now() AT TIME ZONE ${tz})::time < (c."window"->>'end')::time
                 -- INVARIANT A: ≤1 in-flight per group (self-releasing predicate).
                 AND NOT EXISTS (
                   SELECT 1 FROM job x WHERE x.group_id = j.group_id
@@ -324,7 +350,8 @@ class QueueImpl implements Queue {
             )
             UPDATE job
             SET locked_by = ${req.chip}, lease_id = ${leaseId},
-                lease_expires_at = ${leaseExpires}, attempts = attempts + 1,
+                lease_expires_at = (now() AT TIME ZONE 'UTC') + (${ttlMs}||' milliseconds')::interval,
+                attempts = attempts + 1,
                 updated_at = ${now}
             FROM cand WHERE job.job_id = cand.job_id
             RETURNING job.job_id, job.account_id, job.group_id, job.source,

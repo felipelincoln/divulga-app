@@ -20,3 +20,8 @@ CREATE INDEX IF NOT EXISTS "job_claim_fifo_idx" ON "job" ("account_id","batch_id
   WHERE "state" = 'pending' AND "locked_by" IS NULL;
 CREATE INDEX IF NOT EXISTS "job_inflight_idx" ON "job" ("group_id")
   WHERE "state" = 'pending' AND "locked_by" IS NOT NULL;
+
+-- Drop the vestigial reaper partial index — redundant with job_inflight_idx
+-- (same WHERE locked_by IS NOT NULL; the reaper scans by lease_expires_at over the
+-- in-flight set, which job_inflight_idx already covers for the hot path).
+DROP INDEX IF EXISTS "job_reaper_idx";

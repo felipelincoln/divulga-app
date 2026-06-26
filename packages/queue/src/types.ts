@@ -106,7 +106,7 @@ export interface ReservationReq {
 }
 
 export interface Reservation {
-  /** Full envelope (opaque post included) PLUS `round_at` (queue state). */
+  /** Full envelope (the opaque post included). */
   job: QueueJob;
   job_id: JobId;
   /** The group (lane) the job came from. */

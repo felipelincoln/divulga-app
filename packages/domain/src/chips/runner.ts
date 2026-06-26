@@ -46,6 +46,12 @@ export interface ChipRunnerDeps {
    * same cadence as `lanes`. Empty → no campaign work this tick (blasts may still
    * fire). */
   eligibleCampaigns: () => Promise<Array<{ campaignId: string; tz: string }>>;
+  /**
+   * Account IANA timezone — the INDEPENDENT tz the blast gate evaluates the
+   * window/week_days in. Decoupled from `eligibleCampaigns` so a quick_blast is
+   * never starved by the absence of an active campaign (blast-first must not
+   * depend on any campaign existing). Same value the campaign tz carries. */
+  accountTz: () => string;
   /** Is the session open? (session gate) */
   sessionOpen: () => boolean;
   /** Remaining balance for the day (>0 = may send). */
@@ -158,21 +164,18 @@ export class ChipRunner {
 
     // 4a. BLAST FIRST — a denied/empty campaign gate must NOT starve a ready blast.
     //     reserveBlast applies INV.A + the job's own blast_policy window, no gate.
-    //     The tz used for the window is from any eligible campaign (account-wide);
-    //     fall back to the first campaign's tz, else skip if none.
+    //     The window tz comes from the INDEPENDENT accountTz dep (NOT from any
+    //     eligible campaign): a quick_blast must fire even when no campaign exists,
+    //     so the blast claim runs UNCONDITIONALLY every tick.
     const campaigns = await this.d.eligibleCampaigns();
-    const tz = campaigns[0]?.tz;
-    let reservation: Reservation | null = null;
-    if (tz) {
-      reservation = await this.d.queue.reserveBlast({
-        account_id: accountId,
-        chip: this.d.chip.id,
-        coveredGroups: lanes,
-        tz,
-        lease_ttl_ms: this.d.leaseTtlMs,
-        onReserve,
-      });
-    }
+    let reservation: Reservation | null = await this.d.queue.reserveBlast({
+      account_id: accountId,
+      chip: this.d.chip.id,
+      coveredGroups: lanes,
+      tz: this.d.accountTz(),
+      lease_ttl_ms: this.d.leaseTtlMs,
+      onReserve,
+    });
 
     // 4b. GATED CAMPAIGNS — iterate in the dep's order (oldest pending first,
     //     anti-starvation). The first that yields a claim wins this tick.
