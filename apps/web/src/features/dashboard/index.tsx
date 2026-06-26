@@ -11,7 +11,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
-import { ChipActivityChart } from './components/chip-activity-chart'
 
 export function Dashboard() {
   const trpc = useTRPC()
@@ -77,9 +76,6 @@ export function Dashboard() {
               </CardContent>
             </Card>
           ))}
-        </div>
-        <div className='mt-4'>
-          <ChipActivityChart />
         </div>
       </Main>
     </>
