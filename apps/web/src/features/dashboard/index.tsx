@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
+import { ChipActivityChart } from './components/chip-activity-chart'
 
 export function Dashboard() {
   const trpc = useTRPC()
@@ -27,19 +28,19 @@ export function Dashboard() {
       title: 'Chips conectados',
       icon: Smartphone,
       value: r?.connectedChips,
-      footer: 'sessões WhatsApp abertas',
+      footer: `${num(r?.sendsToday ?? 0)} envios hoje`,
     },
     {
       title: 'Grupos cobertos ativos',
       icon: Users,
       value: r?.activeCoveredGroups,
-      footer: 'ativos e atendidos por um chip',
+      footer: `~${num(r?.groupsPerChip ?? 0)} por chip`,
     },
     {
       title: 'Total de membros',
       icon: UsersRound,
       value: r?.totalMembers,
-      footer: 'somados nos grupos cobertos',
+      footer: `~${num(r?.membersPerGroup ?? 0)} por grupo`,
     },
   ]
 
@@ -76,6 +77,9 @@ export function Dashboard() {
               </CardContent>
             </Card>
           ))}
+        </div>
+        <div className='mt-4'>
+          <ChipActivityChart />
         </div>
       </Main>
     </>
