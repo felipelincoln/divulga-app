@@ -553,6 +553,10 @@ model CampaignLinkStatus {
 
   messageId String @map("message_id") // do onInbound
   key       Json // p/ aplicar react
+  /// O chip que aplicou o ⌛ (vencedor do dedup cross-chip na ingestão). O react
+  /// final (✅/⚠️/❌) SAI POR ESTE MESMO chip — no WhatsApp cada conta tem a própria
+  /// reação, só ele substitui o ⌛. Fallback p/ qualquer chip vivo se ele cair.
+  reactorChipId String? @map("reactor_chip_id")
 
   rawLink            String            @map("raw_link")
   canonicalProductId String?           @map("canonical_product_id")

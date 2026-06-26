@@ -123,6 +123,7 @@ export async function onInbound(
       campaignId: campaign.campaignId,
       messageId: m.messageId,
       key: m.key,
+      reactorChipId: m.chipId, // the dedup-winner chip that just applied the ⌛ above
       rawLink,
     });
 

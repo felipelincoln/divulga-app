@@ -2017,7 +2017,12 @@ async function applyFinalReaction(
 ): Promise<void> {
   const cls = await prisma.campaignLinkStatus.findUnique({
     where: { id: linkStatusId },
-    select: { messageId: true, key: true, campaign: { select: { entryGroupJid: true } } },
+    select: {
+      messageId: true,
+      key: true,
+      reactorChipId: true,
+      campaign: { select: { entryGroupJid: true } },
+    },
   });
   if (!cls) return;
 
@@ -2025,8 +2030,13 @@ async function applyFinalReaction(
   const entryJid = cls.campaign.entryGroupJid ?? undefined;
   if (!entryJid) return; // no known entry group → nothing to react to.
 
-  // Any live chip works (they're all in the same entry group).
-  const live = registry.all()[0];
+  // The FINAL react MUST go out through the SAME chip that applied the ⌛ (recorded
+  // on the link-status at ingestion): on WhatsApp each account owns its OWN reaction,
+  // so only that chip can transition its ⌛→✅/⚠️/❌. If that chip went offline between
+  // the ⌛ and now, fall back to any live chip — a fresh react beside the orphaned ⌛
+  // (unavoidable: no account can edit another account's reaction).
+  const all = registry.all();
+  const live = all.find((c) => c.chipId === cls.reactorChipId) ?? all[0];
   if (!live) return; // no live chip to react now.
 
   await live.handle.transport.react(

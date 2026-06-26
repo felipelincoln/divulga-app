@@ -31,6 +31,8 @@ export async function openLinkStatus(
     messageId: string;
     key: unknown;
     rawLink: string;
+    /** The chip that applied the ⌛ — records the reactor so the FINAL react matches. */
+    reactorChipId?: string;
   },
 ): Promise<string> {
   const now = (deps.now ?? (() => new Date()))();
@@ -43,6 +45,7 @@ export async function openLinkStatus(
           campaignId: args.campaignId,
           messageId: args.messageId,
           key: args.key as never,
+          reactorChipId: args.reactorChipId ?? null,
           rawLink: args.rawLink,
           status: "received",
           reactionApplied: "hourglass",
