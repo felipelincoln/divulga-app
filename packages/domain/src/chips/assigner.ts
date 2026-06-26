@@ -95,15 +95,41 @@ export class Assigner {
     }));
   }
 
-  /** Lanes a chip can serve NOW (it's the preferred + an eligible candidate). */
+  /**
+   * Lanes a chip can serve NOW. Returns the active groups where this chip is EITHER
+   * the stored `preferred` OR the `fallback` while the preferred is DOWN
+   * (disabled, missing, or its session not `open`). FAILOVER: a fallback chip
+   * covers temporarily for a downed preferred WITHOUT mutating the stored
+   * `preferred_chip_id` (stability — the preferred resumes on recovery; a
+   * long-downtime reassignment is a separate scheduler, deliberately not here).
+   *
+   * INVARIANT A (≤1 chip in-flight per group) is NOT weakened: this only widens
+   * WHO is eligible to claim. The queue claim's `NOT EXISTS` + `FOR UPDATE SKIP
+   * LOCKED` still guarantee a single chip holds a given group's in-flight job.
+   */
   async chipLanes(accountId: string, chipId: ChipId): Promise<GroupId[]> {
     const rows = await withAccount(
       accountId,
       (tx) =>
-        tx.group.findMany({
-          where: { accountId, preferredChipId: chipId, state: "active" },
-          select: { id: true },
-        }),
+        tx.$queryRaw<{ id: string }[]>`
+          SELECT DISTINCT g.id
+          FROM "group" g
+          JOIN group_assignment ga ON ga.group_id = g.id
+          LEFT JOIN chip pref ON pref.id = ga.preferred_chip_id
+          WHERE g.account_id = ${accountId}
+            AND g.state = 'active'::"LifecycleState"
+            AND (
+              ga.preferred_chip_id = ${chipId}
+              OR (
+                ga.fallback_chip_id = ${chipId}
+                AND (
+                  pref.id IS NULL
+                  OR pref.session_state <> 'open'::"SessionState"
+                  OR pref.state <> 'active'::"LifecycleState"
+                )
+              )
+            )
+        `,
       this.db,
     );
     return rows.map((r) => r.id as GroupId);

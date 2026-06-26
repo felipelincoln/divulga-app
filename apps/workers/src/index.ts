@@ -261,6 +261,15 @@ export interface RunnerHandle {
    */
   resyncMembership: () => Promise<{ groups: number; reaped: number }>;
   /**
+   * FAILOVER hook (cheap): replaces the runner's live `lanes` set in place —
+   * called by the supervisor each poll tick with the current `assigner.chipLanes`
+   * (which now reflects chip health from the DB `session_state`). When a preferred
+   * chip goes down, the fallback chip's lanes gain its groups within one tick (it
+   * claims); when the preferred recovers, they drop again. Does NOT re-fetch
+   * WhatsApp membership (that's `resyncMembership`) — just sets the array.
+   */
+  setLanes: (lanes: GroupId[]) => void;
+  /**
    * Liveness of the consumption loop. The runner's run() promise is retained and
    * watched: false once it settles or rejects. The supervisor uses this to detect
    * a dead loop (chip row still active, session still open) and recreate the chip
@@ -951,6 +960,10 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     isAlive: () => alive,
     // A7 — recomputes the cadence floor live (ramp step / daily reset).
     reconfigureCadence: (cfg) => cadence.configure(chipId, cfg),
+    // FAILOVER — supervisor pushes the latest chipLanes each tick (health-aware).
+    setLanes: (next) => {
+      lanes = next;
+    },
     // "Refresh" button: fetch + reconcile + UPDATES the runner's live state.
     // Same sequence as the discovery callback (reconcileMembership), which keeps
     // the jidCache and `lanes` consistent (audit #5/#6).
@@ -1705,6 +1718,11 @@ export function startChipsSupervisor(opts: {
 }): { stop: () => Promise<void>; registry: ChipsRegistry } {
   const active = new Map<string, RunnerHandle>();
 
+  // FAILOVER — recomputes each running chip's health-aware lanes per tick (a
+  // fallback chip claims a downed preferred's groups; the preferred resumes on
+  // recovery). One `chipLanes` query per running chip per tick (cheap).
+  const assigner = new Assigner({ db: prisma });
+
   // Registry exposed to the schedulers (ramp/reset → recompute cadence; revert →
   // revoke by the number that dispatched). Reads the live Map by closure.
   const registry: ChipsRegistry = {
@@ -1793,6 +1811,19 @@ export function startChipsSupervisor(opts: {
             active.delete(id);
             await h.stop();
           }
+        }
+      }
+
+      // FAILOVER — refresh each running chip's lanes from the health-aware
+      // `chipLanes` (reads the DB `session_state`/`state`). When a preferred chip
+      // goes down its groups appear in the fallback chip's lanes within this tick
+      // (the fallback then claims); when the preferred recovers they drop again.
+      // Best-effort: a failed lanes read for one chip never aborts the tick.
+      for (const [id, h] of active) {
+        try {
+          h.setLanes(await assigner.chipLanes(opts.accountId, id as ChipId));
+        } catch (e) {
+          console.error(`[${APP_NAME}] supervisor: lanes refresh chip ${id}`, e);
         }
       }
       await sleep(opts.intervalMs, opts.signal);

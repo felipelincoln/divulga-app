@@ -334,7 +334,10 @@ export async function processLink(
   // Step C.5 — RESERVE THIS ROUND'S round_at (cadence). One link = one round;
   // ALL its group-jobs share the SAME round_at (the round's scheduled instant),
   // computed race-safely from the campaign cursor. quick_blast / no-policy → now.
-  const roundAt = await reserveRound(deps, e.campaign, now);
+  // `next` is the value the cursor was advanced TO — kept so we can REVERT the
+  // slot when this link fires 0 groups (all in cooldown) and would otherwise burn
+  // a cadence interval. With no policy `next === roundAt` (no cursor moved).
+  const { roundAt, next } = await reserveRound(deps, e.campaign, now);
 
   let firedGroups = 0;
   let groupsInCooldown = 0;
@@ -435,6 +438,24 @@ export async function processLink(
     else groupsInCooldown++;
   }
 
+  // CURSOR-BURN GUARD — a link whose groups are ALL in cooldown fired 0 jobs, so
+  // it must NOT consume a cadence slot (otherwise every later link is pushed
+  // forward by one interval). reserveRound already advanced the cursor (roundAt →
+  // next); put the slot back with a CONDITIONAL update keyed on `next`, so a
+  // concurrent link that legitimately advanced the cursor further isn't clobbered.
+  // Only on the campaign path (policy present ⇒ next !== roundAt); quick_blast /
+  // no-policy never moved the cursor (next === roundAt) → nothing to revert.
+  if (firedGroups === 0 && next.getTime() !== roundAt.getTime()) {
+    await withAccount(
+      e.campaign.accountId as string,
+      (tx) => tx.$executeRaw`
+        UPDATE campaign SET next_round_at = ${roundAt}, updated_at = ${now}
+        WHERE id = ${e.campaign.campaignId} AND next_round_at = ${next}
+      `,
+      deps.db,
+    );
+  }
+
   return {
     outcome: "resolved",
     canonicalProductId,
@@ -466,14 +487,19 @@ export async function processLink(
  *
  * If the campaign carries no policy (shouldn't happen for ingestion — window is
  * required — but defensive), returns `now` (free pass) without touching the cursor.
+ *
+ * Returns BOTH the round's `roundAt` AND the value the cursor was advanced to
+ * (`next`): the caller reverts the cursor back to `roundAt` (conditional on
+ * `next`) when the link fires 0 groups, so a fully-cooldown link never burns a
+ * cadence slot. No-policy → `{ roundAt: now, next: now }` (cursor untouched).
  */
 async function reserveRound(
   deps: PipelineDeps,
   campaign: CampaignSnapshot,
   now: Date,
-): Promise<Date> {
+): Promise<{ roundAt: Date; next: Date }> {
   const policy = campaign.policy;
-  if (!policy) return now;
+  if (!policy) return { roundAt: now, next: now };
 
   const window = policy.window;
   const days = policy.week_days;
@@ -503,7 +529,7 @@ async function reserveRound(
         UPDATE campaign SET next_round_at = ${next}, updated_at = ${now}
         WHERE id = ${campaign.campaignId}
       `;
-      return roundAt;
+      return { roundAt, next };
     },
     deps.db,
   );
