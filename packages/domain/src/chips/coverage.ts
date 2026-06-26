@@ -71,7 +71,6 @@ export async function sweepCoverage(
         WHERE p.account_id = ${accountId}
           AND p.state = 'pending'
           AND p.locked_by IS NULL
-          AND p.round_at <= ${now}
           AND p.source = 'campaign'
           AND rc.account_id = p.account_id
           AND rc.job_id = p.job_id

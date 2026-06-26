@@ -83,7 +83,6 @@ import {
   remainingBalance,
   warmupCurve,
   daysElapsed,
-  startRelay,
   onInbound,
   loadCampaignsByEntryGroup,
   createWrapperPort,
@@ -620,6 +619,38 @@ export async function resyncAccountGroups(
   return { chips, groups, reaped };
 }
 
+/**
+ * ELIGIBLE CAMPAIGNS for a chip's current lanes — the active campaigns whose
+ * target groups intersect `lanes`, each with the account tz (the GCRA gate
+ * evaluates the window in it). Ordered by the oldest pending campaign job across
+ * the chip's groups (anti-starvation: recovers global FIFO fairness between
+ * campaigns). One cheap query per tick; empty lanes → []. The `eligibleCampaigns`
+ * runner dep is the single source of truth for group→campaign at claim time.
+ */
+async function eligibleCampaignsForLanes(
+  accountId: string,
+  accountTz: string,
+  lanes: string[],
+): Promise<Array<{ campaignId: string; tz: string }>> {
+  if (lanes.length === 0) return [];
+  const rows = await withAccount(
+    accountId,
+    (tx) => tx.$queryRaw<Array<{ campaign_id: string }>>`
+      SELECT j.batch_id AS campaign_id
+      FROM job j
+      JOIN campaign c ON c.id = j.batch_id AND c.status = 'active'
+      WHERE j.account_id = ${accountId}
+        AND j.source = 'campaign'
+        AND j.state = 'pending'
+        AND j.group_id = ANY(${lanes}::text[])
+      GROUP BY j.batch_id
+      ORDER BY MIN(j.deposited_at), MIN(j.seq)
+    `,
+    prisma,
+  );
+  return rows.map((r) => ({ campaignId: r.campaign_id, tz: accountTz }));
+}
+
 export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   const { accountId, chipId, accountTz, keys, signal, queue } = opts;
   const pub = opts.publisher ?? PUBLISHER_NOOP;
@@ -896,16 +927,16 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     dispatchStore,
     cadence,
     lanes: () => lanes,
+    // ELIGIBLE CAMPAIGNS — the active campaigns whose target groups intersect this
+    // chip's CURRENT lanes, each with the account tz the GCRA gate evaluates the
+    // window in. Ordered by their oldest pending campaign job (anti-starvation:
+    // recovers the global FIFO fairness across campaigns). Re-derived live each
+    // tick from `lanes` so it tracks chips entering/leaving groups.
+    eligibleCampaigns: () => eligibleCampaignsForLanes(accountId, accountTz, lanes as string[]),
     sessionOpen: () => session.operable(),
     remainingBalance: () => remainingBalance({ db: prisma }, accountId, chipId, day()),
     day,
     leaseTtlMs: LEASE_TTL_MS,
-    // INVARIANT C anchor: on the first actual send of a campaign round, set the
-    // campaign's interval gate (now + intervalMs). quick_blast → campaignId null → no-op.
-    advanceCampaignGate: (campaignId, roundAt) =>
-      campaignId && roundAt
-        ? queue.advanceCampaignGate(accountId as AccountId, campaignId, roundAt)
-        : Promise.resolve(),
     // Post-ack: publishes live balance to the edge (best-effort).
     onSendOk: () => void publishCurrentBalance(),
     // Post-ack: fires revoke-on-confirm (C12). Best-effort/idempotent.
@@ -1022,34 +1053,6 @@ export function startReaper(opts: {
         await reaper.tick(opts.accountId);
       } catch (e) {
         console.error(`[${APP_NAME}] reaper`, e);
-      }
-      await sleep(opts.intervalMs, opts.signal);
-    }
-  };
-  void loop();
-  return { stop: () => {} }; // the root AbortSignal ends the while.
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-// RELEASE singleton (INVARIANT C) — the per-campaign release step. Every tick it
-// advances each campaign's `current_round_at` to the next due round IFF the
-// dispatch gate has elapsed (queue.releaseRound, idempotent, atomic per campaign).
-// The LOGIC is all in the queue; here only the SCHEDULE (~1s clock loop). The
-// gate is anchored on actual sends (runner → advanceCampaignGate) so catch-up
-// never bursts. Best-effort per tick; honors the root AbortSignal.
-// ───────────────────────────────────────────────────────────────────────────
-export function startRelease(opts: {
-  accountId: string;
-  queue: Queue;
-  intervalMs: number;
-  signal: AbortSignal;
-}): { stop: () => void } {
-  const loop = async (): Promise<void> => {
-    while (!opts.signal.aborted) {
-      try {
-        await opts.queue.releaseRound(opts.accountId as AccountId);
-      } catch (e) {
-        console.error(`[${APP_NAME}] release`, e);
       }
       await sleep(opts.intervalMs, opts.signal);
     }
@@ -1567,31 +1570,6 @@ export function startDailyReset(opts: {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// RELAY singleton — drains the producers' outbox → queue (at-least-once).
-// Idempotency lives in the queue (enqueue: tombstone + skipDuplicates), so the
-// relay re-deposits without duplicating. Safety net per tick; LISTEN/NOTIFY on
-// the outbox would give low latency. DESIGN producers §4. Honors the root AbortSignal.
-// ───────────────────────────────────────────────────────────────────────────
-export function startRelayOutbox(opts: {
-  accountId: string;
-  intervalMs: number;
-  signal: AbortSignal;
-  queue: Queue;
-}): () => void {
-  const stop = startRelay(
-    { db: prisma, queue: opts.queue },
-    {
-      intervalMs: opts.intervalMs,
-      accounts: async () => [opts.accountId],
-      onError: (e) => console.error(`[${APP_NAME}] relay`, e),
-    },
-  );
-  // Propagates the root abort to the relay's internal loop (which only exposes `stop`).
-  opts.signal.addEventListener("abort", stop, { once: true });
-  return stop;
-}
-
-// ───────────────────────────────────────────────────────────────────────────
 // BLAST FEEDBACK — registers ONE `onTerminal` listener on the SAME Queue and
 // publishes the per-group status of the quick blast. Resolves groupId + source
 // via the TerminalFeedback itself (batch_id = blast_id for the quick-blast
@@ -1887,8 +1865,9 @@ export function startGcScheduler(opts: {
 // ───────────────────────────────────────────────────────────────────────────
 // startOrchestration — brings up ALL the loops with 1 root AbortSignal + 1
 // shared Queue + 1 SsePublisher. BOOT ORDER (deps ↓):
-//   1. relay (outbox→queue)  2. feedback (onTerminal)  3. reaper  4. supervisor.
-// Shutdown in reverse order. DESIGN §4.
+//   1. feedback (onTerminal)  2. reaper  3. supervisor.
+// (No relay/release loops — the job is born claimable; the GCRA gate is in-claim.)
+// Shutdown in reverse order.
 // ───────────────────────────────────────────────────────────────────────────
 export async function startOrchestration(opts: {
   signal: AbortSignal;
@@ -1933,10 +1912,8 @@ export async function startOrchestration(opts: {
     );
   };
 
-  // 1. RELAY — jobs already written by the api flow into the queue.
-  const stopRelay = startRelayOutbox({ accountId, intervalMs: 1_000, signal, queue });
-
-  // 2. BLAST FEEDBACK — registers onTerminal BEFORE any send.
+  // 1. BLAST FEEDBACK — registers onTerminal BEFORE any send. (The producer writes
+  //    jobs born pending + claimable — no outbox/relay; the job IS the queue.)
   const stopFeedback = startBlastFeedback({ accountId, publisher, queue });
 
   // 2b. CAMPAIGN FEEDBACK — SAME Queue/onTerminal, filters source=campaign: closes
@@ -1949,9 +1926,8 @@ export async function startOrchestration(opts: {
   //    + sweeps coverage (no_coverage → group_discovered; A5 wired inside reaper.tick).
   const reaper = startReaper({ accountId, accountTz, intervalMs: 5_000, signal, queue });
 
-  // 4. RELEASE (INVARIANT C) — per-campaign release step (advance current_round_at
-  //    when the dispatch gate elapsed). ~1s clock; catch-up never bursts.
-  const stopRelease = startRelease({ accountId, queue, intervalMs: 1_000, signal });
+  // (The per-campaign interval is now the GCRA gate inside queue.reserveNext — no
+  //  release loop. The gate advances next_allowed_at when a round opens.)
 
   // 5. RAMP (C5/A7) — advances the warmup curve + recomputes limit/cadence.
   const stopRamp = startWarmupRamp({
@@ -2017,11 +1993,9 @@ export async function startOrchestration(opts: {
       stopHealthShopee.stop();
       stopReset.stop();
       stopRamp.stop();
-      stopRelease.stop();
       reaper.stop();
       stopCampaignFeedback();
       stopFeedback();
-      stopRelay();
     },
   };
 }

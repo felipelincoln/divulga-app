@@ -10,7 +10,6 @@
 //  - deterministic job_id per (account × route × blast_id × group) ⇒ a double-click
 //    of the same blastId is a no-op (skipDuplicates + tombstone-check in `depositar`).
 
-import { Prisma } from "@divulga/db";
 import { withAccount } from "@divulga/db";
 import type { Job } from "@divulga/contracts";
 
@@ -93,17 +92,6 @@ export async function blastQuick(
         });
         const insJob = await tx.job.createMany({
           data: [jobRow(envelope, now)],
-          skipDuplicates: true,
-        });
-        await tx.outbox.createMany({
-          data: [
-            {
-              accountId: e.accountId,
-              jobId,
-              payload: envelope as unknown as Prisma.InputJsonValue,
-              deliveredToQueue: false,
-            },
-          ],
           skipDuplicates: true,
         });
 

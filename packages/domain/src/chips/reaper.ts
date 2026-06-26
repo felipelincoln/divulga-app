@@ -6,7 +6,7 @@
 // re-presents EVERYTHING); reimplements the branching here, since the JOIN with
 // `despacho` is chips-domain state.
 //
-//  - NOT dispatched            → re-pooled (locked_by/lease cleared; round_at kept,
+//  - NOT dispatched            → re-pooled (locked_by/lease cleared; round_key kept,
 //                                state pending). Free for failover by any covering chip.
 //  - dispatched, !send_called  → REVERTS the debit + DELETES dispatch + re-pools.
 //  - dispatched,  send_called  → dispatch_uncertain: closes DELIVERED conservatively +
@@ -107,7 +107,7 @@ export class Reaper {
           if (!d) {
             // NOT DISPATCHED: the number died before dispatching → re-pool for
             // failover. Clear the lease (locked_by/lease_id/lease_expires_at) so any
-            // covering chip can re-claim; KEEP round_at; state stays pending.
+            // covering chip can re-claim; KEEP round_key; state stays pending.
             await tx.$executeRaw`
               UPDATE job SET locked_by = NULL, lease_id = NULL,
                 lease_expires_at = NULL, terminal_reason = NULL, updated_at = ${now}

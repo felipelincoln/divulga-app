@@ -94,7 +94,6 @@ export async function cleanup(): Promise<void> {
   // BEFORE deleting campaign (otherwise FK link_afiliado_cache_campanha_id_fkey).
   await prisma.affiliateLinkCache.deleteMany({});
   await withAccount(ACCOUNT, async (tx) => {
-    await tx.outbox.deleteMany({});
     await tx.cooldownReservation.deleteMany({});
     await tx.jobTombstone.deleteMany({});
     await tx.job.deleteMany({});

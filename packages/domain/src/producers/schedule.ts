@@ -24,12 +24,12 @@ export interface ScheduleWindow {
 }
 
 /** Minutes-since-midnight of an "HH:MM" string. */
-function hhmmToMinutes(hhmm: string): number {
+export function hhmmToMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(":").map((s) => Number(s));
   return (h ?? 0) * 60 + (m ?? 0);
 }
 
-interface LocalParts {
+export interface LocalParts {
   year: number;
   month: number; // 1..12
   day: number; // 1..31
@@ -54,7 +54,7 @@ const WEEKDAY_INDEX: Record<string, number> = {
  * `Intl.DateTimeFormat` with the IANA `tz` — the only dependency-free way to get
  * TZ-correct wall-clock values.
  */
-function localParts(instant: Date, tz: string): LocalParts {
+export function localParts(instant: Date, tz: string): LocalParts {
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     year: "numeric",
@@ -124,7 +124,7 @@ function tzOffsetMinutes(instant: Date, tz: string): number {
  *  - FALL-BACK overlap (local 01:00–02:00 occurs twice): we pick the FIRST
  *    occurrence (the pre-transition offset) consistently.
  */
-function localWallToUtc(
+export function localWallToUtc(
   year: number,
   month: number, // 1..12
   day: number,
@@ -149,7 +149,7 @@ function localWallToUtc(
 }
 
 /** Does this local weekday belong to the active set? Empty set = all days. */
-function dayActive(weekday: number, daysOfWeek: number[]): boolean {
+export function dayActive(weekday: number, daysOfWeek: number[]): boolean {
   return daysOfWeek.length === 0 || daysOfWeek.includes(weekday);
 }
 
@@ -197,64 +197,4 @@ export function firstWindowOpen(
   // No active day within the lookahead (defensive — should not happen for a
   // non-empty/standard week set): hold ~a week out.
   return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-}
-
-/**
- * Advances ONE round from `prev` (a previously-stamped round instant):
- *   candidate = prev + intervalMs;
- *   if candidate's local time-of-day < end AND its weekday ∈ daysOfWeek → candidate;
- *   else → the next active day's local `start`.
- *
- * `prev` is assumed to already be a valid in-window round instant (the cursor),
- * so we never need to check candidate ≥ start: stepping forward from an in-window
- * instant by a positive interval keeps us ≥ start until we cross `end`.
- */
-export function advanceRound(
-  prev: Date,
-  intervalMs: number,
-  window: ScheduleWindow,
-  daysOfWeek: number[],
-  tz: string,
-): Date {
-  const endMin = hhmmToMinutes(window.end);
-  const candidate = new Date(prev.getTime() + intervalMs);
-  const lp = localParts(candidate, tz);
-  const candMin = lp.hour * 60 + lp.minute + lp.second / 60;
-
-  if (candMin < endMin && dayActive(lp.weekday, daysOfWeek)) {
-    return candidate;
-  }
-  // Overflowed the window (or landed on an inactive day) → roll to the next
-  // active day's open. `firstWindowOpen` from the candidate finds it (candidate is
-  // already past today's end, so it skips to a future day's start).
-  return firstWindowOpen(candidate, window, daysOfWeek, tz);
-}
-
-/**
- * RE-STAMP a sequence of pending rounds with a NEW schedule (cadence edit:
- * window/interval/days changed). PURE — mirrors `reserveRound`'s cursor walk:
- *  - round 0 → firstWindowOpen(now);
- *  - round R → advanceRound from the previous round's instant.
- *
- * `roundCount` = how many rounds to re-stamp (one per distinct old `round_at`,
- * in arrival order). Returns the new `round_at` per round AND the next cursor
- * (the campaign's `next_round_at` continues from after the last round; null when
- * there were no rounds). The DB edge applies these to the jobs of each round.
- */
-export function restampRounds(
-  roundCount: number,
-  now: Date,
-  intervalMs: number,
-  window: ScheduleWindow,
-  daysOfWeek: number[],
-  tz: string,
-): { roundAt: Date[]; nextCursor: Date | null } {
-  const roundAt: Date[] = [];
-  let cursor: Date | null = null;
-  for (let r = 0; r < roundCount; r++) {
-    const at = cursor ?? firstWindowOpen(now, window, daysOfWeek, tz);
-    roundAt.push(at);
-    cursor = advanceRound(at, intervalMs, window, daysOfWeek, tz);
-  }
-  return { roundAt, nextCursor: cursor };
 }

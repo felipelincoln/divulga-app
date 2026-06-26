@@ -7,16 +7,16 @@
 //   B. DEDUP by CANONICAL PRODUCT — emerges from the reservations per
 //      (product×group×cycle).
 //   C. SELECT eligible target groups (already filtered in the snapshot).
-//   D. Per group, in a SINGLE withAccount TX: RESERVE → ASSEMBLE → JOB+OUTBOX.
+//   D. Per group, in a SINGLE withAccount TX: RESERVE → ASSEMBLE → JOB.
 //
 // Invariants:
 //  - reservation + job write in the SAME TX ⇒ never a phantom reservation nor a
 //    job-without-reservation; if assembly throws, the rollback includes the
 //    reservation.
-//  - deterministic job_id ⇒ replay/double-click are no-ops (the queue does an
-//    idempotent upsert + tombstone-check; here the outbox uses skipDuplicates).
-//  - the job does NOT go to the queue here — only to the outbox; the RELAY (§4)
-//    deposits it.
+//  - deterministic job_id ⇒ replay/double-click are no-ops (the job createMany
+//    uses skipDuplicates; the GCRA claim path is idempotent per round_key).
+//  - the job is born pending + claimable: the GCRA gate (queue.reserveNext) owns
+//    the window/interval at claim time. No outbox, no relay — the job IS the queue.
 
 import { Prisma } from "@divulga/db";
 import { withAccount } from "@divulga/db";
@@ -36,10 +36,8 @@ import type { Job } from "@divulga/contracts";
 import { NOTIF_NOOP } from "../notifications/port.js";
 import { buildPost } from "../assembly/assemble.js";
 import type { CanonicalProduct as AssemblyProduct } from "../assembly/types.js";
-import { cooldownCycle, campaignJobId } from "./ids.js";
-import { firstWindowOpen, advanceRound } from "./schedule.js";
+import { cooldownCycle, campaignJobId, roundKeyOf } from "./ids.js";
 import type {
-  CampaignSnapshot,
   PipelineDeps,
   ProcessLinkInput,
   ProcessLinkResult,
@@ -331,13 +329,16 @@ export async function processLink(
 
   const cycle = cooldownCycle(now.getTime(), e.campaign.cooldownDurationMs);
 
-  // Step C.5 — RESERVE THIS ROUND'S round_at (cadence). One link = one round;
-  // ALL its group-jobs share the SAME round_at (the round's scheduled instant),
-  // computed race-safely from the campaign cursor. quick_blast / no-policy → now.
-  // `next` is the value the cursor was advanced TO — kept so we can REVERT the
-  // slot when this link fires 0 groups (all in cooldown) and would otherwise burn
-  // a cadence interval. With no policy `next === roundAt` (no cursor moved).
-  const { roundAt, next } = await reserveRound(deps, e.campaign, now);
+  // Step C.5 — the stable round_key (cadence unit). One link = one round; ALL its
+  // group-jobs share the SAME round_key (= batch × product × cycle). The GCRA gate
+  // (queue.reserveNext) opens once per round_key, then drains all its group-jobs
+  // free (INV.A + jitter). The job is born pending + claimable: NO round_at, NO
+  // cadence cursor here — the gate evaluates the window/interval at claim time.
+  const roundKey = roundKeyOf({
+    batchId: e.campaign.campaignId,
+    canonicalProductId,
+    cycle,
+  });
 
   let firedGroups = 0;
   let groupsInCooldown = 0;
@@ -414,19 +415,11 @@ export async function processLink(
             : {}),
         };
 
+        // The job is born pending + claimable; the GCRA gate (queue.reserveNext)
+        // owns the window/interval at claim time. round_key groups this link's
+        // N group-jobs into ONE round (the gate unit).
         await tx.job.createMany({
-          data: [jobRow(envelope, now, roundAt)],
-          skipDuplicates: true,
-        });
-        await tx.outbox.createMany({
-          data: [
-            {
-              accountId: e.accountId,
-              jobId,
-              payload: envelope as unknown as Prisma.InputJsonValue,
-              deliveredToQueue: false,
-            },
-          ],
+          data: [jobRow(envelope, now, roundKey)],
           skipDuplicates: true,
         });
         return true;
@@ -436,24 +429,6 @@ export async function processLink(
 
     if (fired) firedGroups++;
     else groupsInCooldown++;
-  }
-
-  // CURSOR-BURN GUARD — a link whose groups are ALL in cooldown fired 0 jobs, so
-  // it must NOT consume a cadence slot (otherwise every later link is pushed
-  // forward by one interval). reserveRound already advanced the cursor (roundAt →
-  // next); put the slot back with a CONDITIONAL update keyed on `next`, so a
-  // concurrent link that legitimately advanced the cursor further isn't clobbered.
-  // Only on the campaign path (policy present ⇒ next !== roundAt); quick_blast /
-  // no-policy never moved the cursor (next === roundAt) → nothing to revert.
-  if (firedGroups === 0 && next.getTime() !== roundAt.getTime()) {
-    await withAccount(
-      e.campaign.accountId as string,
-      (tx) => tx.$executeRaw`
-        UPDATE campaign SET next_round_at = ${roundAt}, updated_at = ${now}
-        WHERE id = ${e.campaign.campaignId} AND next_round_at = ${next}
-      `,
-      deps.db,
-    );
   }
 
   return {
@@ -472,87 +447,19 @@ export async function processLink(
 }
 
 /**
- * RACE-SAFE ROUND RESERVATION (cadence core). One inbound link = one "round"
- * blasted to all the campaign's output groups; rounds are spaced by the campaign
- * interval and held inside the window/days. We pre-stamp the round's `round_at`
- * here, anchored to window_open + R×interval (no drift), and advance the campaign
- * cursor.
+ * Job row (createMany) from the envelope. The job is born `pending` + claimable;
+ * the GCRA gate (queue.reserveNext) owns the window/interval at claim time — there
+ * is NO per-job schedule stamp anymore.
  *
- * The campaign row is locked `FOR UPDATE` so two concurrent inbound links never
- * grab the same `next_round_at` (each gets a distinct, monotonically-advancing
- * round). Runs in its OWN short transaction (separate from the per-group writes):
- *  - cursor null → roundAt = firstWindowOpen(now);
- *  - else        → roundAt = cursor;
- *  - then cursor := advanceRound(roundAt).
- *
- * If the campaign carries no policy (shouldn't happen for ingestion — window is
- * required — but defensive), returns `now` (free pass) without touching the cursor.
- *
- * Returns BOTH the round's `roundAt` AND the value the cursor was advanced to
- * (`next`): the caller reverts the cursor back to `roundAt` (conditional on
- * `next`) when the link fires 0 groups, so a fully-cooldown link never burns a
- * cadence slot. No-policy → `{ roundAt: now, next: now }` (cursor untouched).
- */
-async function reserveRound(
-  deps: PipelineDeps,
-  campaign: CampaignSnapshot,
-  now: Date,
-): Promise<{ roundAt: Date; next: Date }> {
-  const policy = campaign.policy;
-  if (!policy) return { roundAt: now, next: now };
-
-  const window = policy.window;
-  const days = policy.week_days;
-  const tz = campaign.timezone;
-  const intervalMs = policy.interval_ms;
-
-  return withAccount(
-    campaign.accountId as string,
-    async (tx) => {
-      // Lock the campaign row → serialize concurrent round reservations.
-      const rows = await tx.$queryRaw<{ next_round_at: Date | null }[]>`
-        SELECT next_round_at FROM campaign
-        WHERE id = ${campaign.campaignId}
-        FOR UPDATE
-      `;
-      const cursor = rows[0]?.next_round_at ?? null;
-
-      // Clamp to the present: if the cursor fell behind real time (a gap since
-      // the last round), don't schedule in the PAST — start fresh from the next
-      // window opening. Otherwise the stale backlog of slots all come due at once
-      // (a burst instead of interval-spaced rounds).
-      const base = firstWindowOpen(now, window, days, tz);
-      const roundAt = cursor && cursor.getTime() > base.getTime() ? cursor : base;
-      const next = advanceRound(roundAt, intervalMs, window, days, tz);
-
-      await tx.$executeRaw`
-        UPDATE campaign SET next_round_at = ${next}, updated_at = ${now}
-        WHERE id = ${campaign.campaignId}
-      `;
-      return { roundAt, next };
-    },
-    deps.db,
-  );
-}
-
-/**
- * Job row (createMany) from the envelope.
- *
- * The `job` is written HERE (the outbox FK requires it to exist first), so the relay
- * `deposit` sees it as a `duplicate` and does NOT re-stamp the schedule. The round's
- * `round_at` is computed UPSTREAM (in the domain, from the campaign cursor — see
- * `reserveRound`) and passed in:
- *  - WITHOUT blast_policy (quick blast) → free pass, claimable now.
- *  - WITH policy → `round_at` is the round's scheduled instant; the dispatch-core
- *    claim/release path gates on it (campaign jobs released per the interval clock).
- * `roundAt` defaults to `now` when not provided (force/blast paths).
+ * `roundKey` groups a link's N group-jobs into ONE round (the gate unit = batch ×
+ * product × cycle). Campaign jobs carry it; quick-blast / force paths pass null
+ * (each is its own atomic unit). `seq` is the DB autoincrement FIFO tiebreaker.
  */
 export function jobRow(
   envelope: Job,
   now: Date,
-  roundAt?: Date,
+  roundKey?: string,
 ): Prisma.JobCreateManyInput {
-  const at = roundAt ?? now;
   return {
     jobId: envelope.job_id,
     accountId: envelope.account_id,
@@ -565,9 +472,7 @@ export function jobRow(
       ? (envelope.blast_policy as Prisma.InputJsonValue)
       : Prisma.JsonNull,
     state: "pending",
-    // The dispatch-core round schedule. Campaign jobs are gated on it by the
-    // release step; quick-blast / force paths default to `now` (free pass).
-    roundAt: at,
+    roundKey: roundKey ?? null,
     depositedAt: now,
   };
 }

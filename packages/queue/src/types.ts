@@ -1,9 +1,9 @@
 // Public types of @divulga/queue — the API of the QUEUE substrate.
 //
 // The queue is PASSIVE and PULL-based: stores / delivers-once / claim-lease-per-job.
-// It does NOT push. It does NOT know about chip/product/campaign (the `post` travels opaque
-// inside the Job). It offers the primitives: deposit / cancel / reserveNext (the claim) /
-// ack / nack + per-campaign release/gate + feedback routing.
+// It does NOT push. The `post` travels opaque inside the Job. It offers the
+// primitives: deposit / cancel / reserveNext (campaign claim with the per-round
+// GCRA gate) / reserveBlast (quick-blast claim) / ack / nack + feedback routing.
 //
 // All domain types (Job, Cancellation, ChipAck/ChipNack,
 // TerminalFeedback, branded ids) come from @divulga/contracts — the single source.
@@ -28,13 +28,11 @@ export type GroupId = Job["group_id"];
 export type ChipId = DispatchRecord["chip_id"];
 
 /**
- * The Job as the QUEUE surfaces it on a `Reservation` — the contract envelope
- * PLUS the queue-owned `round_at` (the immutable round schedule). The runner reads
- * `reservation.job.round_at` to anchor the per-campaign interval gate (INVARIANT C,
- * Open Risk #2). The contract `Job` does not carry `round_at` (it's queue state),
- * so we widen here. `round_at` is null only for legacy/free-pass rows born at `now`.
+ * The Job as the QUEUE surfaces it on a `Reservation` — the contract envelope. The
+ * cadence (window/interval) is owned by the GCRA gate inside the claim, so the job
+ * surfaced to the runner carries no queue-only schedule state.
  */
-export type QueueJob = Job & { round_at: Date | null };
+export type QueueJob = Job;
 
 // ───────────────────────────────────────────────────────────────────────────
 // deposit
@@ -79,6 +77,12 @@ export interface ReservationReq {
    *  scoped to these groups; work binds to `group_id` so any covering chip can
    *  re-claim a re-pooled job (correct failover). */
   coveredGroups: GroupId[];
+  /** The campaign this claim targets (reserveNext: the GCRA gate runs on THIS
+   *  campaign row). Required by reserveNext; unused by reserveBlast. */
+  campaignId?: string;
+  /** Account IANA timezone — the gate evaluates the window (and the blast's
+   *  window/week_days) as wall-clock in THIS tz at claim time. */
+  tz?: string;
   /** Visibility timeout of this claim (the job lease). Default = LEASE_TTL_MS. */
   lease_ttl_ms?: number;
   /**
@@ -129,25 +133,17 @@ export interface Queue {
   cancel(account_id: AccountId, target: import("@divulga/contracts").Cancellation): Promise<CancelResult>;
 
   // consumption (chips → queue)
-  /** The CLAIM: atomically lease the next due job for one of the chip's groups. */
+  /** The CAMPAIGN claim: per-round GCRA gate + FIFO claim of one job of the
+   *  campaign's current round (req.campaignId + req.tz required), ONE TX. */
   reserveNext(req: ReservationReq): Promise<Reservation | null>;
+  /** The QUICK-BLAST claim: FIFO claim of one pending quick_blast job in the
+   *  chip's groups, respecting the job's own blast_policy.window/week_days but NO
+   *  campaign gate. Tried FIRST each tick so a denied campaign never starves it. */
+  reserveBlast(req: ReservationReq): Promise<Reservation | null>;
   /** ack carries `lease_id` — CAS so a stale lease closes nothing. */
   ack(account_id: AccountId, ack: import("@divulga/contracts").ChipAck): Promise<void>;
   /** nack carries `lease_id` — CAS so a stale lease closes nothing. */
   nack(account_id: AccountId, nack: import("@divulga/contracts").ChipNack): Promise<void>;
-
-  // per-campaign INVARIANT C (interval clock)
-  /** Release step (~1s loop): advance each campaign's `current_round_at` to the
-   *  next due round when the dispatch gate has elapsed. Returns the campaign ids
-   *  advanced. */
-  releaseRound(account_id: AccountId): Promise<{ advanced: string[] }>;
-  /** Gate anchor: on the FIRST actual send of the current round, set the campaign's
-   *  dispatch gate to now + intervalMs (idempotent across concurrent sends). */
-  advanceCampaignGate(
-    account_id: AccountId,
-    campaign_id: string,
-    sentRoundAt: Date,
-  ): Promise<void>;
 
   // feedback (queue → producer)
   onTerminal(cb: TerminalListener): Unsubscribe;

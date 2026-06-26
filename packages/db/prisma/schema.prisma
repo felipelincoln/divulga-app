@@ -260,7 +260,6 @@ model Account {
   variables              Variable[]
   coupons                Coupon[]
   jobs                   Job[]
-  outboxItems            Outbox[]
   blasts                 Blast[]
   cooldownReservations   CooldownReservation[]
   dispatches             Dispatch[]
@@ -483,24 +482,21 @@ model Campaign {
 
   /// Scheduling policy — CAMPAIGN-owned (travels on the job). Window + interval
   /// are required. The anti-rebroadcast cooldown/dedup stays account-level.
-  /// window jsonb {hour_start,hour_end}; interval = inter-round spacing (ms).
+  /// window jsonb {start,end} (HH:MM wall-clock, account tz); interval = ms.
   window     Json  @map("window")
   daysOfWeek Int[] @map("week_days")
   intervalMs Int   @map("intervalo_ms")
 
-  /// Scheduling CURSOR — the pre-stamped `round_at` for the NEXT round (the
-  /// link blasted to all output groups). Null = no rounds scheduled yet. Ingestion
-  /// locks the row (FOR UPDATE), assigns this round's round_at, and advances
-  /// the cursor by the campaign interval (windowed). Anchored to window_open + R×
-  /// interval (no drift). (cadence redesign)
-  nextRoundAt DateTime? @map("next_round_at")
-
-  /// Dispatch-core interval clock (Phase 1, INVARIANT C). `dispatchGateAt` = the
-  /// instant the next round may be released (set on the first actual send of the
-  /// current round = now + intervalMs); `currentRoundAt` = the released-through
-  /// round. Both null until the first release/send. (dispatch redesign)
-  dispatchGateAt DateTime? @map("dispatch_gate_at")
-  currentRoundAt DateTime? @map("current_round_at")
+  /// Cadence gate (GCRA). `nextAllowedAt` = the earliest instant the NEXT round
+  /// may open (the GCRA TAT — advanced to now()+intervalMs each time a round
+  /// opens; null = no send yet). `currentRoundKey` = the round_key whose fan-out
+  /// the gate has opened; that round's group-jobs drain free (gated only by
+  /// INV.A + per-chip jitter), and the gate re-opens only for a NEW round_key.
+  /// Together they replace next_round_at + current_round_at + dispatch_gate_at AND
+  /// the release loop — the claim (queue.reserveNext) advances both atomically,
+  /// evaluating the window at claim time in the account tz. (gcra gate)
+  nextAllowedAt   DateTime? @map("next_allowed_at")
+  currentRoundKey String?   @map("current_round_key")
 
   // Preview config — defaults: on/on/original/#ffffff.
   previewTitle           Boolean      @default(true) @map("preview_titulo")
@@ -833,7 +829,8 @@ model Job {
   state JobState @default(pending)
 
   // Dispatch-core columns (claim/lease/reaper core)
-  roundAt        DateTime? @map("round_at") // immutable round schedule
+  roundKey       String?   @map("round_key") // batch+product+cycle: groups a link's N group-jobs into ONE round (the gate unit)
+  seq            BigInt    @default(autoincrement()) @map("seq") // monotonic FIFO tiebreaker (job_id is a SHA-256 hash, not monotonic)
   lockedBy       String?   @map("locked_by") // chip holding the lease
   leaseId        String?   @map("lease_id") // random uuid per claim (anti-ABA CAS)
   leaseExpiresAt DateTime? @map("lease_expires_at") // visibility-timeout deadline
@@ -847,15 +844,12 @@ model Job {
 
   // Relações (1:1 com dispatch/reserva via job_id)
   dispatch Dispatch?
-  outbox   Outbox?
 
   @@index([groupId, depositedAt]) // raia FIFO
   @@index([batchId])
   @@index([accountId, state])
-  // Placeholder non-partial indexes for the dispatch-core columns. The PARTIAL
-  // claim/reaper indexes (job_claim_idx/job_reaper_idx) live in raw migration SQL
-  // (Prisma can't express partial predicates); these coexist.
-  @@index([groupId, roundAt])
+  // The PARTIAL claim/in-flight indexes (job_claim_fifo_idx/job_inflight_idx) live
+  // in raw migration SQL (Prisma can't express partial predicates); these coexist.
   @@index([leaseExpiresAt])
   @@map("job")
 }
@@ -871,23 +865,6 @@ model JobTombstone {
   terminalizedAt DateTime @default(now()) @map("terminalized_at")
 
   @@map("job_tombstone")
-}
-
-/// Outbox crash-safe producer → queue; relay at-least-once.
-model Outbox {
-  id        String  @id @default(uuid(7))
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-  jobId     String  @unique @map("job_id")
-  job       Job     @relation(fields: [jobId], references: [jobId])
-
-  payload          Json
-  deliveredToQueue Boolean @default(false) @map("delivered_to_queue")
-
-  createdAt DateTime @default(now()) @map("created_at")
-
-  @@index([accountId, deliveredToQueue])
-  @@map("outbox")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

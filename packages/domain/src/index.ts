@@ -12,7 +12,8 @@ export * from "./chips/index.js";
 export * from "./assembly/index.js";
 
 // PRODUCERS module — the producer→queue bridge: campaign (pipeline+reaction), quick
-// blast, outbox→queue relay, ingestion. WRITE-ONLY (resolve/reserve/assemble/persist).
+// blast, ingestion. WRITE-ONLY (resolve/reserve/assemble/persist). The job is born
+// pending + claimable — no outbox/relay; the GCRA gate (queue) owns cadence.
 export * from "./producers/index.js";
 
 // CONTROLS module — Force (ignores cooldown, forcado_seq) + Revert (cancel by

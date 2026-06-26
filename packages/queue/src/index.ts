@@ -6,8 +6,9 @@
 // withAccount). The queue is Postgres-only — the job/tombstone truth lives in PG;
 // no external broker on the queue path (FOR UPDATE SKIP LOCKED + a visibility-timeout lease).
 //
-// API: createQueue({ db }) → Queue with deposit / cancel / reserveNext (the claim) /
-// ack / nack + releaseRound / advanceCampaignGate (INVARIANT C) + onTerminal.
+// API: createQueue({ db }) → Queue with deposit / cancel / reserveNext (campaign
+// claim, per-round GCRA gate) / reserveBlast (quick-blast claim) / ack / nack +
+// onTerminal.
 
 export const PACKAGE_NAME = "@divulga/queue";
 

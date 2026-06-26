@@ -56,7 +56,6 @@ interface JobRow {
   post: unknown;
   blast_policy: unknown;
   state: string;
-  round_at: Date | null;
   locked_by: string | null;
   lease_id: string | null;
   lease_expires_at: Date | null;
@@ -99,14 +98,11 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // deposit — idempotent + tombstone-check, writes the round schedule
+  // deposit — idempotent + tombstone-check (the job is born pending + claimable)
   // ───────────────────────────────────────────────────────────────────────
 
   async deposit(envelope: Job): Promise<DepositResult> {
     const now = this.now();
-    // The canonical scheduling path (pipeline jobRow) writes `round_at` directly.
-    // A direct deposit may carry it on the envelope; absent → free-pass at `now`.
-    const roundAt = (envelope as { round_at?: Date }).round_at ?? now;
 
     return withAccount(
       envelope.account_id,
@@ -122,7 +118,9 @@ class QueueImpl implements Queue {
 
         // 2. Upsert by job_id: INSERT ... ON CONFLICT DO NOTHING → duplicate.
         //    createMany with skipDuplicates gives the idempotent no-op without
-        //    throwing.
+        //    throwing. The job is born pending + claimable (no schedule stamp —
+        //    the GCRA gate owns the window/interval at claim time). round_key is
+        //    null here (a direct deposit is its own atomic unit).
         const ins = await tx.job.createMany({
           data: [
             {
@@ -137,7 +135,6 @@ class QueueImpl implements Queue {
                 ? (envelope.blast_policy as Prisma.InputJsonValue)
                 : Prisma.JsonNull,
               state: "pending",
-              roundAt, // free-pass jobs default to now
               depositedAt: now,
             },
           ],
@@ -238,62 +235,101 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // reserveNext — the CLAIM (single CTE: select due → lease, FOR UPDATE SKIP LOCKED)
+  // reserveNext — the CAMPAIGN claim: per-RODADA GCRA gate + FIFO claim, ONE TX.
   // ───────────────────────────────────────────────────────────────────────
+  //
+  // TWO statements compose in a single withAccount transaction:
+  //   PASSO 1 (gate): try to CLAIM a job of the campaign's CURRENT round. If the
+  //     current round still has un-handed-out jobs in this chip's groups, we skip
+  //     straight to PASSO 2. Otherwise PASSO 1 OPENS a NEW round (advances the GCRA
+  //     TAT = next_allowed_at by intervalMs, evaluating the window in the account tz)
+  //     and points current_round_key at the oldest pending round_key.
+  //   PASSO 2 (claim): claim one pending job of current_round_key in the chip's
+  //     covered groups, FIFO by (deposited_at, seq), INV.A + SKIP LOCKED.
+  //
+  // CADENCE INVARIANT: the gate's time comparisons MUST use Postgres `now()` (NOT
+  // the injected this.now), so the row-lock serialization on the campaign row holds
+  // ACROSS chips — two chips racing the gate see the same `now()` under the lock and
+  // exactly one advances the TAT. `this.now` only stamps lease_expires_at (not a
+  // cadence comparison). The window is wall-clock HH:MM in the account tz (passed as
+  // `tz`); the window bounds are read from the campaign row, never injected as
+  // absolute instants.
 
   async reserveNext(req: ReservationReq): Promise<Reservation | null> {
     if (req.coveredGroups.length === 0) return null;
+    if (!req.campaignId || !req.tz) return null;
     const now = this.now();
     const leaseId = randomLeaseId();
     const leaseExpires = new Date(
       now.getTime() + (req.lease_ttl_ms ?? LEASE_TTL_MS),
     );
+    const campaignId = req.campaignId;
+    const tz = req.tz;
 
     try {
       return await withAccount(
         req.account_id,
         async (tx) => {
-          // CLAIM in one statement: the CTE selects the lowest-round due,
-          // claimable job for one of the chip's covered groups (gated by
-          // INVARIANT C for campaigns + INVARIANT A's ≤1-in-flight-per-group),
-          // FOR UPDATE OF j SKIP LOCKED; the outer UPDATE leases it (locked_by /
-          // lease_id / lease_expires_at, attempts++).
+          // PASSO 1 — OPEN a new round (gate). Only fires when the current round is
+          // fully handed out (no pending+unlocked job of current_round_key) AND a
+          // newer round_key exists AND the window is open AND now() >= the TAT.
+          // Advances next_allowed_at = GREATEST(now, COALESCE(tat, now)) + interval.
+          // Returns 0 rows when the gate is denied or the current round still has
+          // work (PASSO 2 then drains it free). NOTE: now() is PG now() under the
+          // campaign row lock (cadence serialization across chips).
+          await tx.$executeRaw`
+            UPDATE campaign c SET
+              next_allowed_at = GREATEST(now() AT TIME ZONE 'UTC', COALESCE(c.next_allowed_at, now() AT TIME ZONE 'UTC')) + (c.intervalo_ms||' milliseconds')::interval,
+              current_round_key = (
+                SELECT j.round_key FROM job j
+                WHERE j.batch_id = c.id AND j.source = 'campaign' AND j.state = 'pending'
+                  AND j.round_key IS DISTINCT FROM c.current_round_key
+                ORDER BY j.deposited_at, j.seq LIMIT 1
+              ),
+              updated_at = now()
+            WHERE c.id = ${campaignId} AND c.status = 'active'
+              AND (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
+              AND (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+              AND (now() AT TIME ZONE 'UTC') >= COALESCE(c.next_allowed_at, '-infinity'::timestamp)
+              -- GUARD: current round fully handed out (don't orphan a round's other groups).
+              AND NOT EXISTS (
+                SELECT 1 FROM job j WHERE j.batch_id = c.id AND j.source = 'campaign'
+                  AND j.state = 'pending' AND j.locked_by IS NULL
+                  AND j.round_key = c.current_round_key
+              )
+              AND EXISTS (
+                SELECT 1 FROM job j WHERE j.batch_id = c.id AND j.source = 'campaign'
+                  AND j.state = 'pending' AND j.round_key IS DISTINCT FROM c.current_round_key
+              )
+          `;
+
+          // PASSO 2 — CLAIM one job of the CURRENT round in the chip's covered
+          // groups (INV.A + FIFO + SKIP LOCKED). Drains all N group-jobs of the
+          // open round without re-advancing the gate (the gate only moves when a
+          // NEW round_key is opened in PASSO 1).
           const rows = await tx.$queryRaw<JobRow[]>`
-            WITH c AS (
-              SELECT j.job_id
-              FROM job j
-              LEFT JOIN campaign cmp ON cmp.id = j.batch_id AND j.source = 'campaign'
-              WHERE j.account_id = ${req.account_id}
+            WITH cand AS (
+              SELECT j.job_id FROM job j JOIN campaign c ON c.id = j.batch_id
+              WHERE j.batch_id = ${campaignId} AND j.source = 'campaign'
+                AND j.state = 'pending' AND j.locked_by IS NULL
+                AND j.round_key = c.current_round_key
                 AND j.group_id = ANY(${req.coveredGroups}::text[])
-                AND j.state = 'pending'
-                AND j.locked_by IS NULL
-                AND j.round_at <= ${now}
-                -- INVARIANT C: campaign jobs gated by the released round; blasts free-pass.
-                AND (j.source <> 'campaign'
-                     OR (cmp.current_round_at IS NOT NULL
-                         AND j.round_at <= cmp.current_round_at))
                 -- INVARIANT A: ≤1 in-flight per group (self-releasing predicate).
                 AND NOT EXISTS (
-                  SELECT 1 FROM job x
-                  WHERE x.group_id = j.group_id
-                    AND x.state = 'pending'
-                    AND x.locked_by IS NOT NULL
+                  SELECT 1 FROM job x WHERE x.group_id = j.group_id
+                    AND x.state = 'pending' AND x.locked_by IS NOT NULL
                 )
-              ORDER BY j.round_at, j.deposited_at, j.job_id
-              FOR UPDATE OF j SKIP LOCKED
-              LIMIT 1
+              ORDER BY j.deposited_at, j.seq
+              FOR UPDATE OF j SKIP LOCKED LIMIT 1
             )
             UPDATE job
-            SET locked_by = ${req.chip},
-                lease_id = ${leaseId},
-                lease_expires_at = ${leaseExpires},
-                attempts = attempts + 1,
+            SET locked_by = ${req.chip}, lease_id = ${leaseId},
+                lease_expires_at = ${leaseExpires}, attempts = attempts + 1,
                 updated_at = ${now}
-            FROM c
-            WHERE job.job_id = c.job_id
+            FROM cand WHERE job.job_id = cand.job_id
             RETURNING job.job_id, job.account_id, job.group_id, job.source,
                       job.batch_id, job.rate_key, job.post, job.blast_policy,
-                      job.state, job.round_at, job.locked_by, job.lease_id,
+                      job.state, job.locked_by, job.lease_id,
                       job.lease_expires_at, job.attempts, job.deposited_at,
                       job.terminal_reason
           `;
@@ -301,18 +337,7 @@ class QueueImpl implements Queue {
           const row = rows[0];
           if (!row) return null;
 
-          const reservation = rowToReservation(row);
-
-          // Transactional SEAM: the consumer hook (atomic dispatch — balance
-          // debit + dispatch INSERT) commits TOGETHER with the reservation.
-          // Returning `{abort:true}` → clean rollback (becomes null outside the
-          // TX); throwing → aborts the TX and propagates.
-          if (req.onReserve) {
-            const r = await req.onReserve(tx, reservation);
-            if (r?.abort) throw new CleanRollback();
-          }
-
-          return reservation;
+          return await this.applySeam(tx, row, req);
         },
         this.db,
       );
@@ -321,6 +346,102 @@ class QueueImpl implements Queue {
       if (e instanceof CleanRollback) return null;
       throw e;
     }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // reserveBlast — the QUICK-BLAST claim: FIFO + INV.A + the job's own
+  // blast_policy.window/week_days, but NO campaign gate (a blast has no campaign
+  // row). Tried FIRST each tick so a denied campaign gate never starves a ready
+  // blast. The window is evaluated in the account tz at claim time.
+  // ───────────────────────────────────────────────────────────────────────
+
+  async reserveBlast(req: ReservationReq): Promise<Reservation | null> {
+    if (req.coveredGroups.length === 0) return null;
+    if (!req.tz) return null;
+    const now = this.now();
+    const leaseId = randomLeaseId();
+    const leaseExpires = new Date(
+      now.getTime() + (req.lease_ttl_ms ?? LEASE_TTL_MS),
+    );
+    const tz = req.tz;
+
+    try {
+      return await withAccount(
+        req.account_id,
+        async (tx) => {
+          // FIFO claim of the oldest pending quick_blast job in covered groups,
+          // INV.A + SKIP LOCKED. The window/week_days come from the job's own
+          // blast_policy (null policy = free-pass, always claimable). NOTE: the
+          // weekday compare uses Postgres day-of-week (extract(dow)=0..6 Sun..Sat),
+          // matching the producer's 0=Sun..6=Sat convention. now() in the account
+          // tz drives both the window and the weekday.
+          const rows = await tx.$queryRaw<JobRow[]>`
+            WITH cand AS (
+              SELECT j.job_id FROM job j
+              WHERE j.account_id = ${req.account_id} AND j.source = 'quick_blast'
+                AND j.state = 'pending' AND j.locked_by IS NULL
+                AND j.group_id = ANY(${req.coveredGroups}::text[])
+                AND (
+                  j.blast_policy IS NULL
+                  OR (
+                    (now() AT TIME ZONE ${tz})::time >= (j.blast_policy->'window'->>'start')::time
+                    AND (now() AT TIME ZONE ${tz})::time <  (j.blast_policy->'window'->>'end')::time
+                    AND (
+                      jsonb_array_length(COALESCE(j.blast_policy->'week_days','[]'::jsonb)) = 0
+                      OR (j.blast_policy->'week_days') @> to_jsonb(extract(dow FROM (now() AT TIME ZONE ${tz}))::int)
+                    )
+                  )
+                )
+                -- INVARIANT A: ≤1 in-flight per group (self-releasing predicate).
+                AND NOT EXISTS (
+                  SELECT 1 FROM job x WHERE x.group_id = j.group_id
+                    AND x.state = 'pending' AND x.locked_by IS NOT NULL
+                )
+              ORDER BY j.deposited_at, j.seq
+              FOR UPDATE OF j SKIP LOCKED LIMIT 1
+            )
+            UPDATE job
+            SET locked_by = ${req.chip}, lease_id = ${leaseId},
+                lease_expires_at = ${leaseExpires}, attempts = attempts + 1,
+                updated_at = ${now}
+            FROM cand WHERE job.job_id = cand.job_id
+            RETURNING job.job_id, job.account_id, job.group_id, job.source,
+                      job.batch_id, job.rate_key, job.post, job.blast_policy,
+                      job.state, job.locked_by, job.lease_id,
+                      job.lease_expires_at, job.attempts, job.deposited_at,
+                      job.terminal_reason
+          `;
+
+          const row = rows[0];
+          if (!row) return null;
+
+          return await this.applySeam(tx, row, req);
+        },
+        this.db,
+      );
+    } catch (e) {
+      if (e instanceof CleanRollback) return null;
+      throw e;
+    }
+  }
+
+  /**
+   * Shared transactional SEAM for the claim paths: assembles the Reservation from
+   * the leased row and runs the consumer's `onReserve` hook (atomic dispatch —
+   * balance debit + dispatch INSERT) inside the SAME TX. Returning `{abort:true}`
+   * → clean rollback (becomes null outside the TX); throwing → aborts + propagates.
+   */
+  private async applySeam(
+    tx: Prisma.TransactionClient,
+    row: JobRow,
+    req: ReservationReq,
+  ): Promise<Reservation> {
+    const reservation = rowToReservation(row);
+    if (req.onReserve) {
+      const r = await req.onReserve(tx, reservation);
+      if (r?.abort) throw new CleanRollback();
+    }
+    return reservation;
   }
 
   // ───────────────────────────────────────────────────────────────────────
@@ -405,78 +526,6 @@ class QueueImpl implements Queue {
     if (feedback) this.emitTerminals([feedback]);
   }
 
-  // ───────────────────────────────────────────────────────────────────────
-  // releaseRound — INVARIANT C release step (per-campaign, ~1s loop)
-  // ───────────────────────────────────────────────────────────────────────
-
-  async releaseRound(account_id: AccountId): Promise<{ advanced: string[] }> {
-    const now = this.now();
-    return withAccount(
-      account_id,
-      async (tx) => {
-        // One atomic, idempotent statement per account: advance every campaign
-        // that MAY advance — to the MIN pending round that is due, but only when
-        // never started OR the dispatch gate has elapsed. Resets the gate on
-        // advance. Two concurrent ticks cannot double-advance: the second sees the
-        // new current_round_at and its `round_at > current_round_at` filter
-        // excludes the already-released round (single-statement atomicity).
-        const rows = await tx.$queryRaw<{ id: string }[]>`
-          WITH due AS (
-            SELECT cmp.id AS campaign_id,
-                   MIN(j.round_at) AS next_round
-            FROM campaign cmp
-            JOIN job j ON j.batch_id = cmp.id AND j.source = 'campaign'
-            WHERE cmp.account_id = ${account_id}
-              AND j.state = 'pending'
-              AND j.round_at <= ${now}
-              AND j.round_at > COALESCE(cmp.current_round_at, '-infinity'::timestamp)
-              -- gate: advance only when never started OR the interval has elapsed
-              AND (cmp.current_round_at IS NULL
-                   OR (cmp.dispatch_gate_at IS NOT NULL AND ${now} >= cmp.dispatch_gate_at))
-            GROUP BY cmp.id
-          )
-          UPDATE campaign cmp
-          SET current_round_at = due.next_round,
-              dispatch_gate_at = NULL,            -- reset the interval clock on advance
-              updated_at = ${now}
-          FROM due
-          WHERE cmp.id = due.campaign_id
-          RETURNING cmp.id
-        `;
-        return { advanced: rows.map((r) => r.id) };
-      },
-      this.db,
-    );
-  }
-
-  // ───────────────────────────────────────────────────────────────────────
-  // advanceCampaignGate — INVARIANT C anchor (on the first actual send of a round)
-  // ───────────────────────────────────────────────────────────────────────
-
-  async advanceCampaignGate(
-    account_id: AccountId,
-    campaign_id: string,
-    sentRoundAt: Date,
-  ): Promise<void> {
-    const now = this.now();
-    await withAccount(
-      account_id,
-      async (tx) => {
-        // Set the gate on the FIRST actual send of the CURRENT round only.
-        // intervalMs maps to DB col "intervalo_ms". Idempotent across concurrent
-        // sends of the same round: only the first send (gate IS NULL) wins.
-        await tx.$executeRaw`
-          UPDATE campaign
-          SET dispatch_gate_at = ${now} + (intervalo_ms * interval '1 millisecond'),
-              updated_at = ${now}
-          WHERE id = ${campaign_id}
-            AND current_round_at = ${sentRoundAt}
-            AND dispatch_gate_at IS NULL
-        `;
-      },
-      this.db,
-    );
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -497,24 +546,6 @@ class CleanRollback extends Error {
 }
 
 /**
- * PURE due-check mirroring the claim's SQL clause `round_at <= now` (a null round
- * = no hold → due). A whole round shares one `round_at` (the domain stamps the same
- * instant on all the link's group-jobs), so this predicate decides the WHOLE round.
- * Exposed for deterministic testing of the round boundary (the real query in the
- * CLAIM is the source of truth; this is the same computation in TS).
- *
- * @param roundAt the round's scheduled instant (null = no hold → due).
- * @param now     the evaluation instant.
- */
-export function roundDue(
-  roundAt: Date | null | undefined,
-  now: Date,
-): boolean {
-  if (!roundAt) return true; // no hold → due.
-  return roundAt.getTime() <= now.getTime();
-}
-
-/**
  * Builds a `Reservation` from the claimed row. `lease_id`/`lease_expires_at` come
  * off the row itself (the CLAIM wrote them in the same statement).
  */
@@ -530,8 +561,7 @@ function rowToReservation(row: JobRow): Reservation {
 }
 
 /**
- * Maps a raw row to the queue's `QueueJob` — the contract envelope PLUS `round_at`
- * (queue state the runner needs to anchor the per-campaign gate, Open Risk #2).
+ * Maps a raw row to the queue's `QueueJob` (the contract envelope).
  * `source → {campaign_id|blast_id}` is derived from `batch_id` (linkage §1).
  */
 function rowToJob(row: JobRow): QueueJob {
@@ -548,7 +578,6 @@ function rowToJob(row: JobRow): QueueJob {
     rate_key: row.rate_key as never,
     post: row.post as QueueJob["post"],
     blast_policy: (row.blast_policy as QueueJob["blast_policy"]) ?? undefined,
-    round_at: row.round_at,
   };
 }
 

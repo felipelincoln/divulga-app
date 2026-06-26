@@ -26,13 +26,12 @@
 // group: never a phantom reservation nor an audit-without-job; the relay (§4)
 // deposits to the queue.
 
-import { Prisma, withAccount } from "@divulga/db";
+import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 import type { Job } from "@divulga/contracts";
 
 import { cooldownCycle } from "../producers/ids.js";
 import { jobRow } from "../producers/pipeline.js";
-import { firstWindowOpen } from "../producers/schedule.js";
 import { deriveForcedSeq, forcedJobId } from "./ids.js";
 
 export interface ForceDeps {
@@ -186,34 +185,14 @@ export async function force(
         post: e.post,
         ...(e.blastPolicy ? { blast_policy: e.blastPolicy } : {}),
       };
-      // WINDOW-RESPECTING FORCE (Bug 3): the claim path does not re-apply the
-      // window (a campaign job is claimable once its round is released), so a forced
-      // job stamped `now` at e.g. 02:00 would fire IMMEDIATELY, outside the campaign
-      // window. We compute the round's `round_at` = the first window open (now if
-      // already inside the window, else the next open) and pass it into jobRow → the
-      // force fires now when in-window, else holds to the next open.
-      // No blastPolicy (free-pass / quick-blast has no force route) → unchanged now.
-      const roundAt = e.blastPolicy
-        ? firstWindowOpen(
-            now,
-            e.blastPolicy.window,
-            e.blastPolicy.week_days,
-            e.timezone ?? "America/Sao_Paulo",
-          )
-        : now;
+      // FORCE = NORMAL FIFO: the forced job rides the campaign GCRA gate as its
+      // OWN round — round_key = its unique jobId (a "round of 1"), so the gate
+      // opens it in FIFO order (by deposited_at), respecting the interval + window.
+      // It does NOT skip the gate. (A null round_key would never equal the gate's
+      // current_round_key, leaving the job unclaimable — hence the jobId.) No
+      // outbox — the job IS the queue.
       await tx.job.createMany({
-        data: [jobRow(envelope, now, roundAt)],
-        skipDuplicates: true,
-      });
-      await tx.outbox.createMany({
-        data: [
-          {
-            accountId: e.accountId,
-            jobId,
-            payload: envelope as unknown as Prisma.InputJsonValue,
-            deliveredToQueue: false,
-          },
-        ],
+        data: [jobRow(envelope, now, jobId)],
         skipDuplicates: true,
       });
 

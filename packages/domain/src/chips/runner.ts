@@ -4,10 +4,12 @@
 // machine, 1 cadence. Canonical order:
 //
 //   session gate → cadence gate → balance gate →
-//   [TX: FOR UPDATE SKIP LOCKED → claim (locked_by/lease_id) → debit + INSERT
+//   [reserveBlast FIRST, then per-campaign reserveNext (per-round GCRA gate) —
+//    TX: FOR UPDATE SKIP LOCKED → claim (locked_by/lease_id) → debit + INSERT
 //    dispatch → commit] →
 //   send_called=true (commit) → transport.send → ack_received + queue.ack →
-//   registerSend(floor+jitter) → advanceCampaignGate (INVARIANT C).
+//   registerSend(jitter floor). The per-round interval lives in the GCRA gate
+//   (queue.reserveNext advances next_allowed_at when a round opens).
 //
 // Failure paths handled in §4 (NotConnected/NotParticipant/SendFailed, balance
 // hit zero in the race). Failover is the Reaper's job (per-job lease expiry).
@@ -36,6 +38,14 @@ export interface ChipRunnerDeps {
   cadence: Cadence;
   /** Groups the chip covers NOW (membership × assignment). */
   lanes: () => GroupId[];
+  /**
+   * Campaigns this chip may currently consume (supervisor's active campaigns ∩
+   * this chip's lanes), each with the account tz the GCRA gate evaluates the
+   * window in. The runner iterates them ordered by their oldest pending job
+   * (anti-starvation) and runs the per-round gate on each. Re-derived live at the
+   * same cadence as `lanes`. Empty → no campaign work this tick (blasts may still
+   * fire). */
+  eligibleCampaigns: () => Promise<Array<{ campaignId: string; tz: string }>>;
   /** Is the session open? (session gate) */
   sessionOpen: () => boolean;
   /** Remaining balance for the day (>0 = may send). */
@@ -56,17 +66,6 @@ export interface ChipRunnerDeps {
    * this to `pub.balance(chipId, ...)`. Best-effort: does NOT alter the send path.
    */
   onSendOk?: (chipId: ChipId) => void;
-  /**
-   * Advance the per-campaign interval gate on an actual send (INVARIANT C).
-   * Called after `cadence.registerSend` on a successful wire send. `campaignId`
-   * is null for quick_blast jobs (the wiring no-ops). Best-effort/additive: a
-   * throw is swallowed and never escapes the loop.
-   */
-  advanceCampaignGate?: (
-    campaignId: string | null,
-    roundAt: Date | null,
-    now: Date,
-  ) => Promise<void>;
   /**
    * OPTIONAL hook after a confirmed ack (additive side effect). When the job's
    * ack finally arrives, controls/revert may have marked a "revoke-on-confirm"
@@ -152,14 +151,45 @@ export class ChipRunner {
     // 4. Reserve + Dispatch (atomic SEAM).
     const day = this.d.day();
     const now = this.now();
-    const reservation = await this.d.queue.reserveNext({
-      account_id: this.d.chip.accountId as AccountId,
-      chip: this.d.chip.id,
-      coveredGroups: this.d.lanes(),
-      lease_ttl_ms: this.d.leaseTtlMs,
-      onReserve: (tx, r) =>
-        this.d.dispatchStore.dispatchInTx(tx, r, this.d.chip.id, day, now),
-    });
+    const lanes = this.d.lanes();
+    const accountId = this.d.chip.accountId as AccountId;
+    const onReserve = (tx: Parameters<NonNullable<Parameters<Queue["reserveNext"]>[0]["onReserve"]>>[0], r: Reservation) =>
+      this.d.dispatchStore.dispatchInTx(tx, r, this.d.chip.id, day, now);
+
+    // 4a. BLAST FIRST — a denied/empty campaign gate must NOT starve a ready blast.
+    //     reserveBlast applies INV.A + the job's own blast_policy window, no gate.
+    //     The tz used for the window is from any eligible campaign (account-wide);
+    //     fall back to the first campaign's tz, else skip if none.
+    const campaigns = await this.d.eligibleCampaigns();
+    const tz = campaigns[0]?.tz;
+    let reservation: Reservation | null = null;
+    if (tz) {
+      reservation = await this.d.queue.reserveBlast({
+        account_id: accountId,
+        chip: this.d.chip.id,
+        coveredGroups: lanes,
+        tz,
+        lease_ttl_ms: this.d.leaseTtlMs,
+        onReserve,
+      });
+    }
+
+    // 4b. GATED CAMPAIGNS — iterate in the dep's order (oldest pending first,
+    //     anti-starvation). The first that yields a claim wins this tick.
+    if (!reservation) {
+      for (const c of campaigns) {
+        reservation = await this.d.queue.reserveNext({
+          account_id: accountId,
+          chip: this.d.chip.id,
+          coveredGroups: lanes,
+          campaignId: c.campaignId,
+          tz: c.tz,
+          lease_ttl_ms: this.d.leaseTtlMs,
+          onReserve,
+        });
+        if (reservation) break;
+      }
+    }
 
     // 5. null → empty/contended lane or balance hit zero in the race.
     if (!reservation) {
@@ -211,22 +241,10 @@ export class ChipRunner {
       console.error(`[runner] chip ${this.d.chip.id} post-send ack ${jobId}`, e);
     }
     this.retries.delete(jobId);
+    // Jitter floor only (the per-round interval is owned by the GCRA gate inside
+    // the claim — the gate advanced next_allowed_at when this round opened, so the
+    // runner no longer anchors any campaign interval here).
     this.d.cadence.registerSend(this.d.chip.id, this.now());
-    // INVARIANT C anchor: set the campaign's interval gate on the first actual
-    // send of the current round. Resilience: a throw must not escape the loop.
-    try {
-      const campaignId =
-        reservation.job.source.type === "campaign"
-          ? (reservation.job.source.campaign_id as unknown as string)
-          : null;
-      await this.d.advanceCampaignGate?.(
-        campaignId,
-        reservation.job.round_at ?? null,
-        this.now(),
-      );
-    } catch (e) {
-      console.error(`[runner] chip ${this.d.chip.id} advance-gate ${jobId}`, e);
-    }
     // Additive post-ack hook (publishes live balance at the edge; no-op if unwired).
     this.d.onSendOk?.(this.d.chip.id);
     // Additive post-ack hook: fires revoke-on-confirm for this job (controls may
