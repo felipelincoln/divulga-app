@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
+import { GroupAvatar } from './group-avatar'
 
 export type GroupRow = {
   id: string
@@ -159,6 +160,11 @@ export function GroupDetail({
             <span className='sr-only'>Voltar</span>
           </Button>
         ) : null}
+        <GroupAvatar
+          groupId={group.id}
+          name={group.subject || '—'}
+          className='size-10'
+        />
         <div className='min-w-0 flex-1'>
           <div className='truncate font-semibold'>{group.subject || '—'}</div>
           <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>

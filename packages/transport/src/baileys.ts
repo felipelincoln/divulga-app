@@ -1171,6 +1171,16 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     }
   }
 
+  // ── GROUP PHOTO — on-demand preview URL (web caches it; never persisted). ─────
+  async profilePictureUrl(jid: string): Promise<string | null> {
+    try {
+      if (!this.sock) return null;
+      return (await this.sock.profilePictureUrl(jid as string, "preview")) ?? null;
+    } catch {
+      return null; // no picture / privacy / not found
+    }
+  }
+
   // ── REVOKE — "delete for everyone". Best-effort, only the number that sent. §Envio. ─
   async revoke(jid: Jid, messageId: MessageId): Promise<void> {
     if (!this.open || !this.sock) return; // best-effort

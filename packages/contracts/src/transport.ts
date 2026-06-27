@@ -244,6 +244,11 @@ export interface Transport {
    * revoke window. Used by controls (revert). (integracao-zap.md §Envio)
    */
   revoke(jid: Jid, messageId: MessageId): Promise<void>;
+  /**
+   * On-demand group profile picture URL (preview). Best-effort: `null` on no
+   * picture / privacy / not found / not connected. NOT persisted — the web caches it.
+   */
+  profilePictureUrl(jid: string): Promise<string | null>;
 
   // ── Socket lifecycle ──────────────────────────────────────────────────────
   /** Brings up the socket (fires onQr on pairing; onOpen on scan). */

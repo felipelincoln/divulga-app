@@ -619,6 +619,25 @@ export async function resyncAccountGroups(
   return { chips, groups, reaped };
 }
 
+// LAZY group photo: on-demand preview URL for a group, fetched through a LIVE
+// connected chip's Baileys socket. NEVER persisted (the web react-query-caches
+// it). Returns null when the orchestration isn't in THIS process (split deploy)
+// or no chip is connected — and best-effort null on no picture / privacy.
+export async function fetchGroupPhotoUrl(
+  accountId: string,
+  groupJid: string,
+): Promise<string | null> {
+  const rt = controlsRuntimeForAccount(accountId);
+  if (!rt) return null; // split deploy / orchestration not here
+  // First CONNECTED chip (open socket). allChips includes qr_pending/down chips;
+  // we need an operable one to actually reach WhatsApp.
+  const chipId = rt.connectedChips()[0];
+  if (!chipId) return null; // nothing live to ask
+  const transport = rt.transportByChip(chipId);
+  if (!transport) return null;
+  return transport.profilePictureUrl(groupJid).catch(() => null);
+}
+
 /**
  * ELIGIBLE CAMPAIGNS for a chip's current lanes — the active campaigns whose
  * target groups intersect `lanes`, each with the account tz (the GCRA gate

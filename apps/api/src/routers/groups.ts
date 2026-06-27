@@ -24,7 +24,7 @@ import { TRPCError } from "@trpc/server";
 
 import { withAccount } from "@divulga/db";
 import { campaignJobId } from "@divulga/domain";
-import { resyncAccountGroups } from "@divulga/workers";
+import { resyncAccountGroups, fetchGroupPhotoUrl } from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -73,6 +73,7 @@ export const groupsRouter = router({
         .extend({
           state: lifecycleState.optional(),
           membership: membership.optional(),
+          search: z.string().optional(),
         })
         .optional(),
     )
@@ -89,6 +90,15 @@ export const groupsRouter = router({
                 ? { state: input.state }
                 : { state: { not: "archived" } }),
               ...(input?.membership ? { membership: input.membership } : {}),
+              // server-side name search (keeps keyset pagination intact).
+              ...(input?.search && input.search.trim()
+                ? {
+                    subject: {
+                      contains: input.search.trim(),
+                      mode: "insensitive" as const,
+                    },
+                  }
+                : {}),
             },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: limit + 1,
@@ -123,6 +133,27 @@ export const groupsRouter = router({
       );
       if (!g) throw new TRPCError({ code: "NOT_FOUND", message: "grupo não encontrado" });
       return g;
+    }),
+
+  // ── LAZY GROUP PHOTO — on-demand preview URL via a live chip (NOT persisted) ──
+  // The web react-query-caches the result; here we only resolve it through a
+  // connected chip's socket. null when no live chip (split deploy / all down) or
+  // no picture / privacy.
+  photo: publicProcedure
+    .input(z.object({ groupId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const g = await withAccount(
+        ctx.accountId,
+        (tx) =>
+          tx.group.findUnique({
+            where: { id: input.groupId },
+            select: { jid: true, accountId: true },
+          }),
+        ctx.db,
+      );
+      if (!g || g.accountId !== ctx.accountId) return { url: null as string | null };
+      const url = await fetchGroupPhotoUrl(ctx.accountId, g.jid);
+      return { url };
     }),
 
   // ── SENDS to this group (the bot's dispatches) — chat-thread source ──────────

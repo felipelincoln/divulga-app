@@ -32,6 +32,12 @@ export interface RuntimeControls {
   /** IDs of all LIVE chips in the registry (for the "Refresh" button to sweep). */
   allChips: () => string[];
   /**
+   * IDs of the LIVE chips whose session is currently OPEN (operable) — i.e. a
+   * connected socket able to serve on-demand reads (e.g. the group photo). Subset
+   * of `allChips`; empty when nothing is connected.
+   */
+  connectedChips: () => string[];
+  /**
    * "Refresh" button: re-fetch + reconcile + update the chip runner's LIVE state
    * (lanes + jidCache, not just the database). `null` if the chip is not alive.
    */
@@ -62,6 +68,11 @@ export function publishRuntimeControls(
     },
     transportByChip: (chipId) => registry.transportOf(chipId),
     allChips: () => registry.all().map((c) => c.chipId),
+    connectedChips: () =>
+      registry
+        .all()
+        .filter((c) => c.handle.session.operable())
+        .map((c) => c.chipId),
     resyncChip: (chipId) =>
       registry.handle(chipId)?.resyncMembership() ?? Promise.resolve(null),
   });

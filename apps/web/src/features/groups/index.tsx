@@ -1,5 +1,9 @@
-import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
   AlertCircle,
@@ -17,39 +21,69 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
+import { GroupAvatar } from './group-avatar'
 import { GroupDetail, type GroupRow } from './group-detail'
 
 const num = (n: number) => n.toLocaleString('pt-BR')
 
-// Grupos — master/detail "inbox" (à la shadcn-admin Chats): a searchable list of
-// groups on the left, and on the right the bot's SENDS to the selected group
-// rendered as a one-sided chat thread. Selection is URL-driven (`?group=<id>`).
+// Grupos — master/detail "inbox" (à la shadcn-admin Chats): a searchable, infinite
+// list of groups on the left (with lazy avatars), and on the right the bot's SENDS
+// to the selected group. Selection is URL-driven (`?group=<id>`).
 export function Groups() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { group: selectedId } = useSearch({ from: '/_authenticated/groups/' })
 
-  const { data, isLoading, isError, error } = useQuery(
-    trpc.groups.list.queryOptions({})
-  )
-  const items = data?.items ?? []
-
+  // Debounced SERVER-side search (spans all groups, not just the loaded pages).
   const [q, setQ] = useState('')
-  const term = q.trim().toLowerCase()
-  const filtered = term
-    ? items.filter((g) => (g.subject ?? '').toLowerCase().includes(term))
-    : items
+  const [search, setSearch] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(q.trim()), 300)
+    return () => clearTimeout(t)
+  }, [q])
 
-  const selected = items.find((g) => g.id === selectedId) as
-    | GroupRow
-    | undefined
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery(
+    trpc.groups.list.infiniteQueryOptions(
+      { search: search || undefined },
+      { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
+    )
+  )
+
+  const items = (data?.pages ?? []).flatMap(
+    (p) => (p as { items: GroupRow[] }).items
+  )
+  const selected = items.find((g) => g.id === selectedId)
 
   const select = (id: string) =>
     navigate({ to: '/groups', search: { group: id } })
   const clear = () => navigate({ to: '/groups', search: {} })
 
-  // "Atualizar": re-fetch groups+members from the connected chips (discovery).
+  // Infinite scroll: load more as the sentinel nears the viewport.
+  const sentinelRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el || !hasNextPage) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !isFetchingNextPage) {
+          void fetchNextPage()
+        }
+      },
+      { rootMargin: '200px' }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+
   const resync = useMutation(
     trpc.groups.resync.mutationOptions({
       onSuccess: (r) => {
@@ -118,9 +152,12 @@ export function Groups() {
               {isLoading ? (
                 <div className='space-y-1'>
                   {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className='rounded-md px-3 py-2'>
-                      <Skeleton className='mb-1.5 h-4 w-44' />
-                      <Skeleton className='h-3 w-24' />
+                    <div key={i} className='flex items-center gap-3 px-3 py-2'>
+                      <Skeleton className='size-9 rounded-md' />
+                      <div className='flex-1'>
+                        <Skeleton className='mb-1.5 h-4 w-40' />
+                        <Skeleton className='h-3 w-24' />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -132,44 +169,49 @@ export function Groups() {
                     {error instanceof Error ? error.message : 'Tente novamente.'}
                   </p>
                 </div>
-              ) : filtered.length === 0 ? (
-                <div className='flex flex-col items-center gap-2 rounded-md border border-dashed py-12 text-center'>
-                  <Users2 className='size-6 text-muted-foreground' />
-                  <p className='text-sm font-medium'>
-                    {term ? 'Nenhum grupo encontrado' : 'Nenhum grupo ainda'}
-                  </p>
-                  {!term ? (
-                    <p className='max-w-[14rem] text-xs text-muted-foreground'>
-                      Conecte um chip e toque em Atualizar para descobrir os
-                      grupos.
+              ) : (
+                <>
+                  <ul className='space-y-1'>
+                    {items.map((g) => (
+                      <li key={g.id}>
+                        <button
+                          type='button'
+                          onClick={() => select(g.id)}
+                          aria-current={selectedId === g.id ? 'true' : undefined}
+                          className={cn(
+                            'flex w-full items-center gap-3 rounded-md px-3 py-2 text-start transition-colors hover:bg-accent',
+                            selectedId === g.id && 'bg-accent'
+                          )}
+                        >
+                          <GroupAvatar groupId={g.id} name={g.subject || '—'} />
+                          <div className='min-w-0 flex-1'>
+                            <div className='truncate text-sm font-medium'>
+                              {g.subject || '—'}
+                            </div>
+                            <div className='truncate text-xs text-muted-foreground'>
+                              {g.membersCount != null
+                                ? `${num(g.membersCount)} membros`
+                                : g.jid}
+                            </div>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {/* Infinite-scroll sentinel. Empty search stays blank (satnaing). */}
+                  <div ref={sentinelRef} />
+                  {isFetchingNextPage ? (
+                    <div className='flex justify-center py-3'>
+                      <Loader2 className='size-4 animate-spin text-muted-foreground' />
+                    </div>
+                  ) : null}
+                  {!search && items.length === 0 ? (
+                    <p className='px-3 py-8 text-center text-xs text-muted-foreground'>
+                      Nenhum grupo. Conecte um chip e toque em Atualizar.
                     </p>
                   ) : null}
-                </div>
-              ) : (
-                <ul className='space-y-1'>
-                  {filtered.map((g) => (
-                    <li key={g.id}>
-                      <button
-                        type='button'
-                        onClick={() => select(g.id)}
-                        aria-current={selectedId === g.id ? 'true' : undefined}
-                        className={cn(
-                          'w-full rounded-md px-3 py-2 text-start transition-colors hover:bg-accent',
-                          selectedId === g.id && 'bg-accent'
-                        )}
-                      >
-                        <div className='truncate text-sm font-medium'>
-                          {g.subject || '—'}
-                        </div>
-                        <div className='truncate text-xs text-muted-foreground'>
-                          {g.membersCount != null
-                            ? `${num(g.membersCount)} membros`
-                            : g.jid}
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                </>
               )}
             </div>
           </div>
