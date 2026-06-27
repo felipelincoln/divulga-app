@@ -28,6 +28,18 @@ export function GroupAvatar({
     if (inView) return
     const el = ref.current
     if (!el) return
+    // Fetch as soon as the avatar is near the viewport. The IntersectionObserver's
+    // first callback is unreliable for elements already on-screen at mount (the top
+    // of the list would never load), so check synchronously first, then observe for
+    // scroll.
+    const near = () => {
+      const r = el.getBoundingClientRect()
+      return r.top < window.innerHeight + 150 && r.bottom > -150
+    }
+    if (near()) {
+      setInView(true)
+      return
+    }
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
@@ -52,11 +64,11 @@ export function GroupAvatar({
 
   return (
     <span ref={ref} className='inline-flex shrink-0'>
-      <Avatar className={cn('size-9 rounded-md', className)}>
+      <Avatar className={cn('size-9 rounded-full', className)}>
         {url ? <AvatarImage src={url} alt={name} /> : null}
-        <AvatarFallback className='rounded-md'>
+        <AvatarFallback className='rounded-full'>
           {inView && isLoading && !url ? (
-            <Skeleton className='size-full rounded-md' />
+            <Skeleton className='size-full rounded-full' />
           ) : (
             <Users className='size-1/2 text-muted-foreground' aria-label={name} />
           )}
