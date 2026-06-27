@@ -53,7 +53,9 @@ export function Groups() {
     isFetchingNextPage,
   } = useInfiniteQuery(
     trpc.groups.list.infiniteQueryOptions(
-      { search: search || undefined },
+      // Small page size → the avatar fetch burst is bounded to one page (each row
+      // fetches its photo on mount); more pages load (and fetch) only as you scroll.
+      { search: search || undefined, limit: 25 },
       { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
     )
   )
