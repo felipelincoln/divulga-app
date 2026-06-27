@@ -137,7 +137,7 @@ export function Groups() {
             )}
           >
             {disabledView ? (
-              <div className='mb-3 flex items-center gap-2'>
+              <div className='mb-1 flex items-center gap-2'>
                 <Button
                   variant='ghost'
                   size='icon'
@@ -170,7 +170,7 @@ export function Groups() {
             )}
 
             {disabledView ? (
-              <p className='mb-3 px-1 text-xs text-muted-foreground'>
+              <p className='mb-6 ps-1 pe-3 text-xs text-muted-foreground'>
                 Nenhum chip tem permissão de leitura ou escrita em grupos
                 desabilitados.
               </p>
