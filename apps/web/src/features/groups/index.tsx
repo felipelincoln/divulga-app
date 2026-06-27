@@ -105,17 +105,16 @@ export function Groups() {
   const resync = useMutation(
     trpc.groups.resync.mutationOptions({
       onSuccess: (r) => {
+        // pathKey() (not queryKey()) — groups.list is an INFINITE query; the
+        // {type:'query'} key wouldn't match the {type:'infinite'} cache entry.
         void queryClient.invalidateQueries({
-          queryKey: trpc.groups.list.queryKey(),
+          queryKey: trpc.groups.list.pathKey(),
         })
         if (r.chips === 0) {
-          toast.warning('Nenhum chip conectado para atualizar')
+          toast.warning('Nenhum chip conectado para sincronizar')
           return
         }
-        toast.success(
-          `Sincronizado: ${r.groups} grupo(s) em ${r.chips} chip(s)` +
-            (r.reaped > 0 ? ` · ${r.reaped} removido(s)` : '')
-        )
+        toast.success('Grupos sincronizados')
       },
       onError: (e) => toast.error(e.message),
     })
@@ -164,7 +163,7 @@ export function Groups() {
                     aria-hidden='true'
                     className={cn(resync.isPending && 'animate-spin')}
                   />
-                  Atualizar
+                  Sincronizar
                 </Button>
               </div>
             )}
@@ -267,7 +266,7 @@ export function Groups() {
                     <p className='px-3 py-8 text-center text-xs text-muted-foreground'>
                       {disabledView
                         ? 'Nenhum grupo desabilitado.'
-                        : 'Nenhum grupo. Conecte um chip e toque em Atualizar.'}
+                        : 'Nenhum grupo. Conecte um chip e toque em Sincronizar.'}
                     </p>
                   ) : null}
                 </>

@@ -55,6 +55,7 @@ import type {
   LoggedOutEvent,
   GroupsEvent,
   DiscoveredGroup,
+  GroupLeftEvent,
   MembersDeltaEvent,
   InboundEvent,
   ReceiptsEvent,
@@ -511,6 +512,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   private readonly openHooks = new Set<Hook<OpenEvent>>();
   private readonly loggedOutHooks = new Set<Hook<LoggedOutEvent>>();
   private readonly groupsHooks = new Set<Hook<GroupsEvent>>();
+  private readonly groupsUpsertHooks = new Set<Hook<GroupsEvent>>();
+  private readonly groupLeftHooks = new Set<Hook<GroupLeftEvent>>();
   private readonly membersDeltaHooks = new Set<Hook<MembersDeltaEvent>>();
   private readonly inboundHooks = new Set<Hook<InboundEvent>>();
   private readonly receiptsHooks = new Set<Hook<ReceiptsEvent>>();
@@ -557,6 +560,12 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
   }
   onGroups(cb: Hook<GroupsEvent>): Unsubscribe {
     return register(this.groupsHooks, cb);
+  }
+  onGroupsUpsert(cb: Hook<GroupsEvent>): Unsubscribe {
+    return register(this.groupsUpsertHooks, cb);
+  }
+  onGroupLeft(cb: Hook<GroupLeftEvent>): Unsubscribe {
+    return register(this.groupLeftHooks, cb);
   }
   onMembersDelta(cb: Hook<MembersDeltaEvent>): Unsubscribe {
     return register(this.membersDeltaHooks, cb);
@@ -649,6 +658,8 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
         this.sock.ev.removeAllListeners("messages.upsert");
         this.sock.ev.removeAllListeners("messages.update");
         this.sock.ev.removeAllListeners("message-receipt.update");
+        this.sock.ev.removeAllListeners("group-participants.update");
+        this.sock.ev.removeAllListeners("groups.upsert");
       } catch {
         // best-effort
       }
@@ -696,10 +707,48 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     sock.ev.on("messages.update", (ups) => {
       this.onMessagesUpdate(ups);
     });
-    // group-participants.update — PUSH (zero query). Group member variation.
+    // group-participants.update — PUSH (zero query). Group member variation,
+    // and (action="remove" with our own jid) THIS chip leaving a group.
     sock.ev.on("group-participants.update", (u) => {
       this.onMembersUpdate(u);
     });
+    // groups.upsert — PUSH: THIS chip JOINED a new group (real-time). Each meta
+    // is a single-group snapshot, reconciled WITHOUT the reaper downstream.
+    sock.ev.on("groups.upsert", (metas) => {
+      this.handleGroupsUpsert(metas);
+    });
+  }
+
+  // groups.upsert → INCREMENTAL discovery of newly-joined groups. Maps each
+  // GroupMetadata → a GroupsEvent element, mirroring readParticipatingGroups /
+  // readOneGroup exactly, then emits. Downstream reconciles per-group (NO reaper):
+  // a full reconcile of this partial set would mass-reap the chip's other groups.
+  private handleGroupsUpsert(metas: BaileysEventMap["groups.upsert"]): void {
+    // DEFENSIVE: Baileys' buffered initial-sync can hand this callback a NON-array
+    // payload — `metas.map` then threw (TypeError: metas.map is not a function) and
+    // crashed the chip BOOT in a loop, so the chip never stabilized and inbound
+    // links stopped dispatching. A real-time listener must NEVER crash the boot;
+    // skip anything that isn't an array (discoverGroups / Sincronizar is the
+    // guaranteed catch). The warn captures the real shape so we can map it properly.
+    if (!Array.isArray(metas)) {
+      console.warn(
+        `[baileys] groups.upsert non-array payload (${typeof metas}) — skipped`,
+      );
+      return;
+    }
+    const mapped: GroupsEvent = metas.map((meta) => {
+      const participants = Array.isArray(meta.participants)
+        ? meta.participants.map((p) => jidNormalizedUser(p.id))
+        : [];
+      return {
+        jid: meta.id as DiscoveredGroup["jid"],
+        subject: meta.subject ?? "",
+        members: participants.length,
+        participants,
+      };
+    });
+    if (mapped.length === 0) return;
+    this.emit(this.groupsUpsertHooks, mapped);
   }
 
   // Member join/leave → delta +N/-N. promote/demote/modify don't change the count.
@@ -710,6 +759,19 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
     participants: string[];
     action?: string;
   }): void {
+    // THIS chip was removed from the group → emit onGroupLeft and STOP (don't
+    // also emit a member delta for our own leave). BEST-EFFORT: WhatsApp may
+    // address us by LID vs phone-jid, so this self-match can miss; the reconcile
+    // on Sincronizar/reconnect is the guaranteed catch.
+    if (u.action === "remove") {
+      const self = this.sock?.user?.id
+        ? jidNormalizedUser(this.sock.user.id)
+        : null;
+      if (self && u.participants.map((p) => jidNormalizedUser(p)).includes(self)) {
+        this.emit(this.groupLeftHooks, { jid: u.id as GroupLeftEvent["jid"] });
+        return;
+      }
+    }
     const n = Array.isArray(u.participants) ? u.participants.length : 0;
     const delta = u.action === "add" ? n : u.action === "remove" ? -n : 0;
     if (delta === 0) return;
@@ -1220,6 +1282,30 @@ export class BaileysTransport implements Transport, GroupReaderTransport {
       members: md.participants.length,
       amAdmin,
       adminOnly: md.announce === true,
+    };
+  }
+
+  // ONE group's snapshot (jid/subject/members/participants), shaped like a single
+  // GroupsEvent element — for the per-group resync on enable (reconcileOneGroup,
+  // NO reaper). Mirrors readParticipatingGroups's mapping for one group.
+  async readOneGroup(jid: Jid): Promise<GroupsEvent[number]> {
+    if (!this.open || !this.sock || this.endedTerminal) {
+      throw this.readError("NotConnected", "socket is not open");
+    }
+    let md: Awaited<ReturnType<WASocket["groupMetadata"]>>;
+    try {
+      md = await this.sock.groupMetadata(jid as string);
+    } catch (e) {
+      throw this.readError("ReadFailed", e instanceof Error ? e.message : String(e));
+    }
+    const participants = Array.isArray(md.participants)
+      ? md.participants.map((p) => jidNormalizedUser(p.id))
+      : [];
+    return {
+      jid: jid as string as DiscoveredGroup["jid"],
+      subject: md.subject ?? "",
+      members: md.size ?? participants.length,
+      participants,
     };
   }
 

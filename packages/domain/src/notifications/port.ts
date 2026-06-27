@@ -1,6 +1,6 @@
 // NOTIFICATIONS — narrow PORT for the emitters scattered across the domain.
 //
-// The ALREADY-BUILT modules (chips/sessao, reaper, controles/reverter, producers,
+// The ALREADY-BUILT modules (chips/session, reaper, controls/revert, producers,
 // shopee) need to EMIT/RESOLVE notifications as a SIDE EFFECT, without coupling to
 // the heavy machinery of `emit()` (which pulls in db + RLS + raw SQL). Instead of
 // injecting `NotificationsDeps` into each one, we inject this MINIMAL port, already

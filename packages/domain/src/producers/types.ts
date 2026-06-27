@@ -33,7 +33,7 @@ export interface PipelineDeps {
   /**
    * CLICK-TRACKING port (additive effect on the post's link). Wraps the REAL
    * product link (generic OR affiliate) in the redirect_wrapper and returns the
-   * short URL `/r/:batch/:grupo/:token` — THAT is what goes in the post, not the
+   * short URL `/r/:batch/:group/:token` — THAT is what goes in the post, not the
    * raw link. The redirector 302s to `destination` and counts the click
    * (metricas.md §atribuição).
    *

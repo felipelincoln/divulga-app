@@ -9,6 +9,7 @@
 
 import { withAccount } from "@divulga/db";
 import type { PrismaClient, Prisma } from "@divulga/db";
+import { isGroupEligible } from "@divulga/contracts";
 import type { AccountId, GroupId } from "@divulga/queue";
 
 import type { Coupon, VariableLib } from "../assembly/types.js";
@@ -37,14 +38,10 @@ async function buildSnapshot(
   const cooldownDurationMs = account?.cooldownDurationMs ?? 43_200_000;
   const timezone = account?.timezone ?? "America/Sao_Paulo";
 
-  // eligible target groups (active state, membership ∈ {active,curated}, enabled).
+  // eligible target groups — the canonical dispatch-target rule (active state,
+  // active membership, enabled). See @divulga/contracts groups.ts.
   const groups: GroupId[] = c.groups
-    .filter(
-      (cg) =>
-        cg.group.state === "active" &&
-        cg.group.enabled &&
-        (cg.group.membership === "active" || cg.group.membership === "curated"),
-    )
+    .filter((cg) => isGroupEligible(cg.group))
     .map((cg) => cg.groupId as GroupId);
 
   // account variables (slug → values).

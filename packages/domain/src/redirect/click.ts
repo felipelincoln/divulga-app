@@ -4,7 +4,7 @@
 // is a raw signal for metrics, which aggregate later):
 //
 //   /r/:slug                       → PRODUCT click    → 302 to the real link
-//   /c/:convite_link/:origem       → ACQUISITION click → 302 to the group invite
+//   /c/:invite_link/:source        → ACQUISITION click → 302 to the group invite
 //
 // Product-click order: resolve wrapper by SLUG (nonexistent → 404) → record event
 // → 302. The slug is a short random token (unguessable): it IS the anti-forgery

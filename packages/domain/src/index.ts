@@ -7,6 +7,11 @@ export const PACKAGE_NAME = "@divulga/domain";
 // CHIPS module — consumption / atomic dispatch / cadence / reaper / attribution / session.
 export * from "./chips/index.js";
 
+// GROUPS module — IMPURE group ops: the canonical enable/disable lifecycle service
+// (makeGroupLifecycle) + cancelGroupJobs. The PURE eligibility/freeze rules live in
+// @divulga/contracts (groups.ts) — this is the single home for the DB-writing ops.
+export * from "./groups/index.js";
+
 // ASSEMBLY module — hermetic/deterministic render of the post (template + coupon +
 // variables + preview) → Post from @divulga/contracts.
 export * from "./assembly/index.js";

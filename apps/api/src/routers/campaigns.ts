@@ -20,7 +20,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { windowSchema } from "@divulga/contracts";
+import { windowSchema, isGroupActive } from "@divulga/contracts";
 import { withAccount, Prisma } from "@divulga/db";
 import {
   revertJob as revertJobDomain,
@@ -132,6 +132,26 @@ async function assertShopeeActive(
   }
 }
 
+// A disabled entry group is INERT (no ingestion) — reject setting it as entry.
+async function assertEntryGroupActive(
+  accountId: string,
+  db: Parameters<typeof withAccount>[2],
+  entryGroupJid: string,
+): Promise<void> {
+  const grp = await withAccount(
+    accountId,
+    (tx) =>
+      tx.group.findUnique({
+        where: { accountId_jid: { accountId, jid: entryGroupJid } },
+        select: { state: true },
+      }),
+    db,
+  );
+  if (grp && !isGroupActive(grp.state)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "grupo de entrada desabilitado" });
+  }
+}
+
 // FIXED sample product for the live preview (no real product at edit time). A
 // believable card "how it'll look on WhatsApp" without any user data.
 const SAMPLE_PRODUCT: CanonicalProduct = {
@@ -201,6 +221,10 @@ export const campaignsRouter = router({
       if (input.convertAffiliate === true) {
         await assertShopeeActive(ctx.accountId, ctx.db);
       }
+      // entry group must be ACTIVE — a disabled group is INERT (no ingestion).
+      if (input.entryGroupJid) {
+        await assertEntryGroupActive(ctx.accountId, ctx.db, input.entryGroupJid);
+      }
       return withAccount(
         ctx.accountId,
         (tx) =>
@@ -239,6 +263,10 @@ export const campaignsRouter = router({
       // convert-affiliate guard: same gate as create when turning conversion ON.
       if (rest.convertAffiliate === true) {
         await assertShopeeActive(ctx.accountId, ctx.db);
+      }
+      // entry group must be ACTIVE — a disabled group is INERT (no ingestion).
+      if (rest.entryGroupJid) {
+        await assertEntryGroupActive(ctx.accountId, ctx.db, rest.entryGroupJid);
       }
 
       return withAccount(

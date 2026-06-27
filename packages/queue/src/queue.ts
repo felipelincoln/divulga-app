@@ -15,6 +15,7 @@
 
 import type { PrismaClient } from "@divulga/db";
 import { Prisma, withAccount } from "@divulga/db";
+import { sqlGroupEligible } from "@divulga/contracts";
 import type {
   Cancellation,
   ChipAck,
@@ -201,7 +202,7 @@ class QueueImpl implements Queue {
             },
             data: {
               state: "not_delivered",
-              terminalReason: "cancelado pelo producer",
+              terminalReason: "cancelled by producer",
             },
           });
           if (upd.count === 0) {
@@ -235,7 +236,7 @@ class QueueImpl implements Queue {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  // reserveNext — the CAMPAIGN claim: per-RODADA GCRA gate + FIFO claim, ONE TX.
+  // reserveNext — the CAMPAIGN claim: per-ROUND GCRA gate + FIFO claim, ONE TX.
   // ───────────────────────────────────────────────────────────────────────
   //
   // TWO statements compose in a single withAccount transaction:
@@ -279,7 +280,7 @@ class QueueImpl implements Queue {
           // campaign row lock (cadence serialization across chips).
           await tx.$executeRaw`
             UPDATE campaign c SET
-              next_allowed_at = GREATEST(now() AT TIME ZONE 'UTC', COALESCE(c.next_allowed_at, now() AT TIME ZONE 'UTC')) + (c.intervalo_ms||' milliseconds')::interval,
+              next_allowed_at = GREATEST(now() AT TIME ZONE 'UTC', COALESCE(c.next_allowed_at, now() AT TIME ZONE 'UTC')) + (c.interval_ms||' milliseconds')::interval,
               current_round_key = (
                 SELECT j.round_key FROM job j
                 WHERE j.batch_id = c.id AND j.source = 'campaign' AND j.state = 'pending'
@@ -303,9 +304,16 @@ class QueueImpl implements Queue {
               -- estimate.ts/dayActive and the daysOfWeek int[] @map("week_days")).
               AND (cardinality(c.week_days) = 0 OR extract(dow FROM (now() AT TIME ZONE ${tz}))::int = ANY(c.week_days))
               AND (now() AT TIME ZONE 'UTC') >= COALESCE(c.next_allowed_at, '-infinity'::timestamp)
-              -- GUARD: current round fully handed out (don't orphan a round's other groups).
+              -- GUARD: current round fully handed out (don't orphan a round's other
+              -- groups). Counts ONLY eligible-group jobs — the SAME sqlGroupEligible
+              -- rule PASSO 2's claim uses — so a stale job of a now-INELIGIBLE group
+              -- (chip left / group disabled), which the claim can NEVER take, can't
+              -- keep the round "open" forever and STALL the campaign. Both steps must
+              -- measure the round with the same ruler. (Canonical rule: contracts groups.ts.)
               AND NOT EXISTS (
-                SELECT 1 FROM job j WHERE j.batch_id = c.id AND j.source = 'campaign'
+                SELECT 1 FROM job j
+                  JOIN "group" g ON g.id = j.group_id AND ${Prisma.raw(sqlGroupEligible("g"))}
+                WHERE j.batch_id = c.id AND j.source = 'campaign'
                   AND j.state = 'pending' AND j.locked_by IS NULL
                   AND j.round_key = c.current_round_key
               )
@@ -331,6 +339,12 @@ class QueueImpl implements Queue {
           const rows = await tx.$queryRaw<JobRow[]>`
             WITH cand AS (
               SELECT j.job_id FROM job j JOIN campaign c ON c.id = j.batch_id
+                -- GROUP-ELIGIBILITY GUARD: never claim a job whose group is not an
+                -- eligible dispatch target — state+membership+enabled. A disabled
+                -- group is INERT, and a membership='left'/'full' group (the chip
+                -- left it / it's full) must not fire stale pending jobs either.
+                -- Canonical rule: @divulga/contracts groups.ts (sqlGroupEligible).
+                JOIN "group" g ON g.id = j.group_id AND ${Prisma.raw(sqlGroupEligible("g"))}
               WHERE j.batch_id = ${campaignId} AND j.source = 'campaign'
                 AND j.state = 'pending' AND j.locked_by IS NULL
                 AND j.round_key = c.current_round_key
@@ -405,6 +419,12 @@ class QueueImpl implements Queue {
           const rows = await tx.$queryRaw<JobRow[]>`
             WITH cand AS (
               SELECT j.job_id FROM job j
+                -- GROUP-ELIGIBILITY GUARD: never claim a job whose group is not an
+                -- eligible dispatch target — state+membership+enabled. A disabled
+                -- group is INERT, and a membership='left'/'full' group (the chip
+                -- left it / it's full) must not fire stale pending jobs either.
+                -- Canonical rule: @divulga/contracts groups.ts (sqlGroupEligible).
+                JOIN "group" g ON g.id = j.group_id AND ${Prisma.raw(sqlGroupEligible("g"))}
               WHERE j.account_id = ${req.account_id} AND j.source = 'quick_blast'
                 AND j.state = 'pending' AND j.locked_by IS NULL
                 AND j.group_id = ANY(${req.coveredGroups}::text[])

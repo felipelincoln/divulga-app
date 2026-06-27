@@ -2,19 +2,19 @@
 //
 // 03-api-contratos §4. The Group entity is the GLOBAL VIEW reconciled by the
 // transport discovery; creation is ONLY via discovery (no manual POST). Here
-// live: the group's manual lifecycle (PATCH/mark-curated/archive +
-// enable/disable) and the PER-CHIP CURATION (chip×group.canSend — GET/PUT).
+// live: the group's manual lifecycle (PATCH + enable/disable) and the PER-CHIP
+// CURATION (chip×group.canSend — GET/PUT).
 //
 // GENERAL RULES mirrored from the exemplars (campanhas.ts / chips.ts):
 //  - account_id NEVER comes from the input — it comes from ctx.accountId (single-workspace).
 //  - every domain query runs under withAccount (per-account RLS).
 //  - paginated lists → { items, nextCursor } (keyset).
-//  - DELETE/archive = soft (state=archived); NEVER hard-delete (06-ciclo-vida).
+//  - a disabled group is INERT (no WhatsApp pull/push); NEVER hard-delete (06-ciclo-vida).
 //
 // The group has TWO orthogonal cycles (schema): `membership` (GroupMembership,
-// driven by discovery) and `state` (LifecycleState, driven by the user). The
-// filter/mark-curated operates on `membership`; archive/enable/disable on
-// `state`. Curation is the ChipGroup.canSend relation.
+// driven by discovery) and `state` (LifecycleState, driven by the user). For
+// groups `state` is only active/disabled; enable/disable operates on it.
+// Curation is the ChipGroup.canSend relation.
 //
 // rediscover depends on groupFetchAllParticipating on the socket's next open
 // (transport front): // WIRE-RUNTIME — here we only signal the request.
@@ -23,8 +23,13 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { withAccount } from "@divulga/db";
-import { campaignJobId } from "@divulga/domain";
-import { resyncAccountGroups, fetchGroupPhotoUrl } from "@divulga/workers";
+import { campaignJobId, makeGroupLifecycle } from "@divulga/domain";
+import { isGroupActive } from "@divulga/contracts";
+import {
+  resyncAccountGroups,
+  fetchGroupPhotoUrl,
+  resyncGroupOnEnable,
+} from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -35,13 +40,12 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-const lifecycleState = z.enum(["active", "disabled", "archived"]);
+const lifecycleState = z.enum(["active", "disabled"]);
 const membership = z.enum([
   "discovered",
   "active",
   "left",
   "full",
-  "curated",
   "ineligible",
 ]);
 
@@ -60,6 +64,11 @@ const curateChipInput = z.object({
     }),
   ),
 });
+
+// The group lifecycle (enable/disable + the pending-job sweep) lives in the domain
+// service makeGroupLifecycle — the canonical use case, shared so no router/worker
+// re-implements it. cancelPendingJobsForGroup moved to @divulga/domain
+// (groups/jobs.ts → cancelGroupJobs).
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Router
@@ -85,10 +94,8 @@ export const groupsRouter = router({
           tx.group.findMany({
             where: {
               accountId: ctx.accountId,
-              // by default hides archived; an explicit filter overrides.
-              ...(input?.state
-                ? { state: input.state }
-                : { state: { not: "archived" } }),
+              // by default shows only active groups; an explicit filter overrides.
+              ...(input?.state ? { state: input.state } : { state: "active" }),
               ...(input?.membership ? { membership: input.membership } : {}),
               // server-side name search (keeps keyset pagination intact).
               ...(input?.search && input.search.trim()
@@ -147,11 +154,12 @@ export const groupsRouter = router({
         (tx) =>
           tx.group.findUnique({
             where: { id: input.groupId },
-            select: { jid: true, accountId: true },
+            select: { jid: true, accountId: true, state: true },
           }),
         ctx.db,
       );
-      if (!g || g.accountId !== ctx.accountId) return { url: null as string | null };
+      if (!g || g.accountId !== ctx.accountId || !isGroupActive(g.state))
+        return { url: null as string | null };
       const url = await fetchGroupPhotoUrl(ctx.accountId, input.groupId, g.jid);
       return { url };
     }),
@@ -229,7 +237,7 @@ export const groupsRouter = router({
               where: { accountId: ctx.accountId, jobId: { in: jobIds } },
               select: {
                 jobId: true,
-                despachadoEm: true,
+                dispatchedAt: true,
                 chip: { select: { label: true } },
               },
             }),
@@ -252,7 +260,7 @@ export const groupsRouter = router({
           rawLink: l.rawLink,
           campaignName: nameByCampaign.get(l.campaignId) ?? "Campanha",
           chipLabel: d?.chip.label ?? null,
-          occurredAt: d?.despachadoEm ?? l.createdAt,
+          occurredAt: d?.dispatchedAt ?? l.createdAt,
           delivered: d !== null,
           state: jobId !== null ? (stateByJob.get(jobId) ?? null) : null,
         };
@@ -286,63 +294,22 @@ export const groupsRouter = router({
       );
     }),
 
-  // ── MARK CURATED (manual membership cycle) ──────────────────────────────────
-  markCurated: publicProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.group.update({
-            where: { id: input.id },
-            data: { membership: "curated" },
-          }),
-        ctx.db,
-      );
-    }),
-
-  // ── ARCHIVE = soft delete (user lifecycle) ──────────────────────────────────
-  archive: publicProcedure
-    .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.group.update({
-            where: { id: input.id },
-            data: { state: "archived", archivedAt: new Date() },
-          }),
-        ctx.db,
-      );
-    }),
-
   // ── ENABLE / DISABLE (lifecycle — disabled receives no sends) ───────────────
+  // Both delegate to the canonical domain service (makeGroupLifecycle): cancel the
+  // group's pending+unlocked jobs inside the same tx, flip `state`, and (enable
+  // only) fire a best-effort per-group resync. No group logic re-derived here.
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.group.update({
-            where: { id: input.id },
-            data: { state: "active", disabledAt: null },
-          }),
-        ctx.db,
-      );
+      const lifecycle = makeGroupLifecycle({ db: ctx.db, resyncGroupOnEnable });
+      return lifecycle.enable(ctx.accountId, input.id);
     }),
 
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.group.update({
-            where: { id: input.id },
-            data: { state: "disabled", disabledAt: new Date() },
-          }),
-        ctx.db,
-      );
+      const lifecycle = makeGroupLifecycle({ db: ctx.db, resyncGroupOnEnable });
+      return lifecycle.disable(ctx.accountId, input.id);
     }),
 
   // ── RESYNC — "Refresh" button (re-fetch groups+members + reaper) ────────────

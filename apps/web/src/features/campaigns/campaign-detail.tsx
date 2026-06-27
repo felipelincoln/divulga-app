@@ -82,8 +82,11 @@ function DispatchAction({
   const queryClient = useQueryClient()
 
   function invalidateDispatches() {
+    // infiniteQueryKey (not queryKey) — campaigns.dispatches is an INFINITE query;
+    // queryKey's {type:'query'} wouldn't match the {type:'infinite'} cache entry,
+    // so force/revert didn't refresh the thread without a manual reload.
     void queryClient.invalidateQueries({
-      queryKey: trpc.campaigns.dispatches.queryKey({ campaignId }),
+      queryKey: trpc.campaigns.dispatches.infiniteQueryKey({ campaignId }),
     })
     onDone()
   }

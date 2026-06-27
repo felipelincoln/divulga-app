@@ -70,7 +70,6 @@ enum GroupMembership {
   active
   left
   full
-  curated
   ineligible
 }
 
@@ -295,8 +294,8 @@ model Chip {
 
   /// CRUD lifecycle: state de vida {active,disabled,archived}.
   state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
+  disabledAt DateTime?      @map("disabled_at")
+  archivedAt DateTime?      @map("archived_at")
 
   dailyLimit  Int @default(200) @map("daily_limit")
   jitterMinMs Int @default(1000) @map("jitter_min_ms")
@@ -317,7 +316,7 @@ model Chip {
   auth             ChipAuth?
   durableOutbounds ChipOutboundDurable[]
   chipGroups       ChipGroup[]
-  gruposPreferidos Group[]               @relation("GrupoChipPreferido")
+  preferredGroups  Group[]               @relation("GroupPreferredChip")
   dispatches       Dispatch[]
   dailyBalances    DailyBalance[]
 
@@ -361,6 +360,9 @@ model ChipOutboundDurable {
 // 2. GRUPO
 // ════════════════════════════════════════════════════════════════════════════
 
+// TWO orthogonal cycles (membership = discovery-driven, state = user-driven) + the
+// canonical dispatch-target rule. See packages/db/GROUPS.md and the SINGLE source of
+// truth packages/contracts/src/groups.ts (isGroupEligible / sqlGroupEligible).
 model Group {
   id        String  @id @default(uuid(7))
   accountId String  @map("account_id")
@@ -374,14 +376,14 @@ model Group {
 
   /// Ciclo de CURADORIA/operação (dirigido pelo usuário). 06-ciclo §2.2.
   state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
+  disabledAt DateTime?      @map("disabled_at")
+  archivedAt DateTime?      @map("archived_at")
 
   membersCount       Int?      @map("members_count")
   membersCountReadAt DateTime? @map("members_count_read_at")
 
   preferredChipId String? @map("preferred_chip_id")
-  preferredChip   Chip?   @relation("GrupoChipPreferido", fields: [preferredChipId], references: [id])
+  preferredChip   Chip?   @relation("GroupPreferredChip", fields: [preferredChipId], references: [id])
 
   avgDailyVolume Decimal @default(0) @map("avg_daily_volume") @db.Decimal(12, 2)
 
@@ -423,10 +425,10 @@ model ChipGroup {
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
 
-  canSend          Boolean @default(true) @map("can_send")
-  isAdmin          Boolean @default(false) @map("is_admin")
-  participates     Boolean @default(false) // snapshot de membership
-  falhasMembership Int     @default(0) @map("falhas_membership")
+  canSend            Boolean @default(true) @map("can_send")
+  isAdmin            Boolean @default(false) @map("is_admin")
+  participates       Boolean @default(false) // snapshot de membership
+  membershipFailures Int     @default(0) @map("membership_failures")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -445,7 +447,7 @@ model GroupAssignment {
 
   preferredChipId String?  @map("preferred_chip_id")
   fallbackChipId  String?  @map("fallback_chip_id")
-  recalculatedAt  DateTime @default(now()) @map("recalculado_em")
+  recalculatedAt  DateTime @default(now()) @map("recalculated_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -485,7 +487,7 @@ model Campaign {
   /// window jsonb {start,end} (HH:MM wall-clock, account tz); interval = ms.
   window     Json  @map("window")
   daysOfWeek Int[] @map("week_days")
-  intervalMs Int   @map("intervalo_ms")
+  intervalMs Int   @map("interval_ms")
 
   /// Cadence gate (GCRA). `nextAllowedAt` = the earliest instant the NEXT round
   /// may open (the GCRA TAT — advanced to now()+intervalMs each time a round
@@ -501,7 +503,7 @@ model Campaign {
   // Preview config — defaults: on/on/original/#ffffff.
   previewTitle           Boolean      @default(true) @map("preview_titulo")
   previewDescription     Boolean      @default(true) @map("preview_descricao")
-  previewImage           PreviewImage @default(original) @map("preview_imagem")
+  previewImage           PreviewImage @default(original) @map("preview_image")
   previewBackgroundColor String       @default("#ffffff") @map("preview_cor_fundo")
   previewMode            PreviewMode  @default(card) @map("preview_modo")
 
@@ -510,8 +512,8 @@ model Campaign {
 
   /// Ciclo de vida transversal.
   state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
+  disabledAt DateTime?      @map("disabled_at")
+  archivedAt DateTime?      @map("archived_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -606,12 +608,12 @@ model CanonicalProduct {
 
   name           String?
   priceMin       Decimal? @map("preco_min") @db.Decimal(12, 2)
-  imageUrl       String?  @map("imagem_url")
+  imageUrl       String?  @map("image_url")
   commissionRate Decimal? @map("commission_rate") @db.Decimal(12, 4)
   shopName       String?  @map("shop_name")
 
   degraded   Boolean   @default(false)
-  resolvedAt DateTime  @default(now()) @map("resolvido_em")
+  resolvedAt DateTime  @default(now()) @map("resolved_at")
   ttl        DateTime? // expiração do cache
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -754,8 +756,8 @@ model Variable {
   slug String // ex. $saudacao
 
   state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
+  disabledAt DateTime?      @map("disabled_at")
+  archivedAt DateTime?      @map("archived_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -799,8 +801,8 @@ model Coupon {
   status CouponStatus @default(active)
 
   state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
+  disabledAt DateTime?      @map("disabled_at")
+  archivedAt DateTime?      @map("archived_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -952,7 +954,7 @@ model Dispatch {
   sendCalled  Boolean @default(false) @map("send_called")
   ackReceived Boolean @default(false) @map("ack_received")
 
-  despachadoEm DateTime @default(now()) @map("dispatched_at")
+  dispatchedAt DateTime @default(now()) @map("dispatched_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -1153,8 +1155,8 @@ model InviteLink {
   sourceLabel String?         @map("source_label")
 
   state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("desabilitado_em")
-  archivedAt DateTime?      @map("arquivado_em")
+  disabledAt DateTime?      @map("disabled_at")
+  archivedAt DateTime?      @map("archived_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

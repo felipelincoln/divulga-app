@@ -3,7 +3,6 @@ import { Users } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Skeleton } from '@/components/ui/skeleton'
 
 // Group avatar — the WhatsApp photo URL is fetched once per group, browser-cached
 // (`staleTime/gcTime: Infinity`) and NOT persisted: an expired URL just re-fetches
@@ -22,7 +21,7 @@ export function GroupAvatar({
   className?: string
 }) {
   const trpc = useTRPC()
-  const { data, isLoading } = useQuery(
+  const { data } = useQuery(
     trpc.groups.photo.queryOptions(
       { groupId },
       { staleTime: Infinity, gcTime: Infinity, retry: false }
@@ -34,12 +33,11 @@ export function GroupAvatar({
     <span className='inline-flex shrink-0'>
       <Avatar className={cn('size-9 rounded-full', className)}>
         {url ? <AvatarImage src={url} alt={name} /> : null}
+        {/* The two-people group icon is the DEFAULT (shown immediately + while
+            loading); the photo overlays it once/if a URL resolves. No empty
+            skeleton flash. */}
         <AvatarFallback className='rounded-full'>
-          {isLoading && !url ? (
-            <Skeleton className='size-full rounded-full' />
-          ) : (
-            <Users className='size-1/2 text-muted-foreground' aria-label={name} />
-          )}
+          <Users className='size-1/2 text-muted-foreground' aria-label={name} />
         </AvatarFallback>
       </Avatar>
     </span>

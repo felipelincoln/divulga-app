@@ -73,6 +73,13 @@ export const membersDeltaEventSchema = z.object({
 });
 export type MembersDeltaEvent = z.infer<typeof membersDeltaEventSchema>;
 
+// onGroupLeft — THIS chip left a group (group-participants.update with
+// action="remove" carrying our own jid). Real-time, best-effort: LID↔phone-jid
+// ambiguity may miss it — the reconcile on Sincronizar/reconnect is the guaranteed
+// catch. Carries only the jid; the consumer drops the chip's participation.
+export const groupLeftEventSchema = z.object({ jid: jidSchema });
+export type GroupLeftEvent = z.infer<typeof groupLeftEventSchema>;
+
 // onInbound — group msg already filtered at the edge (notify/append, @g.us only,
 // 90s anti-replay, echo-guard via `sent`, per-connection level-1 `seen` dedup).
 // `key` is opaque (for applying react downstream). (integracao-zap.md §Ingestão)
@@ -210,6 +217,19 @@ export interface Transport {
   onLoggedOut(cb: (e: LoggedOutEvent) => void): Unsubscribe;
   /** Group discovery on `open` (membership snapshot). */
   onGroups(cb: (e: GroupsEvent) => void): Unsubscribe;
+  /**
+   * groups.upsert (push) — THIS chip JOINED a new group (or one became visible).
+   * INCREMENTAL: each element is a single-group snapshot, reconciled WITHOUT the
+   * reaper (a full reconcile of a partial set would mass-reap the chip's other
+   * groups). Real-time complement to onGroups.
+   */
+  onGroupsUpsert(cb: (e: GroupsEvent) => void): Unsubscribe;
+  /**
+   * THIS chip LEFT a group (real-time, best-effort) — group-participants.update
+   * action="remove" carrying our own jid. Drops the chip's participation
+   * incrementally; the reconcile is the guaranteed catch.
+   */
+  onGroupLeft(cb: (e: GroupLeftEvent) => void): Unsubscribe;
   /** group-participants.update (push) — per-group membership variation +N/-N. */
   onMembersDelta(cb: (e: MembersDeltaEvent) => void): Unsubscribe;
 
@@ -313,4 +333,10 @@ export interface GroupReaderTransport {
    * reconcile: a group's absence from the return = the chip left it (set-difference/reaper).
    */
   readParticipatingGroups(): Promise<GroupsEvent>;
+  /**
+   * sock.groupMetadata(jid) → ONE group's snapshot ({jid, subject, members,
+   * participants}), shaped like a single GroupsEvent element. Used by the
+   * per-group resync on enable (reconcileOneGroup) — NO reaper.
+   */
+  readOneGroup(jid: Jid): Promise<GroupsEvent[number]>;
 }

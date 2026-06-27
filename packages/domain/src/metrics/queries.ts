@@ -5,11 +5,11 @@
 // NOTHING in the flow (metricas.md §Garantias "Só lê contratos públicos").
 //
 // Sources and labels (metricas.md §O que é):
-//   - clique_evento (tipo=produto)        → FIRM    (real time)
-//   - comissao (estado≠cancelada)         → LAGGED  (validation ~D+1)
-//   - recibo_leitura (distinct LID)       → FLOOR   (partial, never a rate)
-//   - pedido (estado=entregue) = deliveries → funnel base, comes from the PRODUCER
-//   - convite_clique_evento               → acquisition (FIRM, distinct from product)
+//   - click_event (type=product)          → FIRM    (real time)
+//   - commission (state≠cancelled)        → LAGGED  (validation ~D+1)
+//   - read_receipt (distinct LID)         → FLOOR   (partial, never a rate)
+//   - job (state=delivered) = deliveries  → funnel base, comes from the PRODUCER
+//   - invite_click_event                  → acquisition (FIRM, distinct from product)
 //
 // Attribution (metricas.md §Atribuição):
 //   - a click matches by (batch_id, grupo_id); orphan (no send) = "unattributed".

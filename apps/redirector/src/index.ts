@@ -3,8 +3,8 @@
 // The click-tracking edge. Two paths (pure logic in @divulga/domain/redirect;
 // here just adapters + HTTP parsing):
 //
-//   GET /r/:batch_id/:grupo_id/:token  → PRODUCT click  → 302 real link
-//   GET /c/:convite_link/:origem?      → CAPTURE click  → 302 group invite
+//   GET /r/:batch_id/:group_id/:token  → PRODUCT click  → 302 real link
+//   GET /c/:invite_link/:source?       → CAPTURE click  → 302 group invite
 //
 // Stateless: each request opens its own withAccount transaction (RLS) and closes
 // it. Holds no state between requests → horizontal scaling without coordination.

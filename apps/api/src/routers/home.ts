@@ -41,7 +41,7 @@ export const homeRouter = router({
               where: {
                 accountId: ctx.accountId,
                 state: "active",
-                membership: { in: ["active", "curated", "full"] },
+                membership: { in: ["active", "full"] },
               },
               _count: { _all: true },
               _sum: { membersCount: true },
@@ -59,7 +59,7 @@ export const homeRouter = router({
             tx.dispatch.count({
               where: {
                 accountId: ctx.accountId,
-                despachadoEm: { gte: startOfToday },
+                dispatchedAt: { gte: startOfToday },
               },
             }),
           ]);

@@ -2,10 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
-  Archive,
   ArrowLeft,
   CheckCheck,
-  CheckCircle2,
   Clock,
   Inbox,
   Loader2,
@@ -21,7 +19,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -77,23 +74,29 @@ export function GroupDetail({
   const trpc = useTRPC()
   const queryClient = useQueryClient()
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: trpc.groups.list.queryKey() })
-
-  const markCurated = useMutation(
-    trpc.groups.markCurated.mutationOptions({
-      onSuccess: () => {
-        toast.success('Grupo marcado como curado')
-        invalidate()
-      },
-      onError: (e) => toast.error(e.message),
+  // pathKey() — NOT queryKey(). The groups.list is an INFINITE query; queryKey()
+  // carries {type:'query'} and won't match the {type:'infinite'} cache entry, so
+  // the list never refetched after enable/disable (needed a manual refresh).
+  // pathKey() is the path-level filter that matches BOTH active + disabled lists.
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: trpc.groups.list.pathKey() })
+    // The photo is cached forever (staleTime/gcTime Infinity, anti-ban). Its
+    // availability flips with the group's state (a disabled group's photo is
+    // null), so drop the cached entry — else a re-enabled group keeps showing the
+    // stale null avatar (from the Desabilitados view) until a hard reload.
+    void queryClient.invalidateQueries({
+      queryKey: trpc.groups.photo.queryKey({ groupId: group.id }),
     })
-  )
+  }
+
   const enable = useMutation(
     trpc.groups.enable.mutationOptions({
       onSuccess: () => {
         toast.success('Grupo habilitado')
         invalidate()
+        // The group left the current (disabled) list → clear the selection so
+        // the pane doesn't dead-end on "não encontrado".
+        onClose?.()
       },
       onError: (e) => toast.error(e.message),
     })
@@ -103,16 +106,7 @@ export function GroupDetail({
       onSuccess: () => {
         toast.success('Grupo desabilitado')
         invalidate()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-  const archive = useMutation(
-    trpc.groups.archive.mutationOptions({
-      onSuccess: () => {
-        toast.success('Grupo arquivado')
-        invalidate()
-        onClose?.() // dropped from the list → deselect
+        onClose?.()
       },
       onError: (e) => toast.error(e.message),
     })
@@ -182,13 +176,6 @@ export function GroupDetail({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end'>
-            <DropdownMenuItem
-              disabled={group.membership === 'curated' || markCurated.isPending}
-              onClick={() => markCurated.mutate({ id: group.id })}
-            >
-              <CheckCircle2 />
-              Marcar curado
-            </DropdownMenuItem>
             {group.state === 'disabled' ? (
               <DropdownMenuItem
                 disabled={enable.isPending}
@@ -199,22 +186,13 @@ export function GroupDetail({
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem
-                disabled={group.state === 'archived' || disable.isPending}
+                disabled={disable.isPending}
                 onClick={() => disable.mutate({ id: group.id })}
               >
                 <PowerOff />
                 Desabilitar
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant='destructive'
-              disabled={group.state === 'archived' || archive.isPending}
-              onClick={() => archive.mutate({ id: group.id })}
-            >
-              <Archive />
-              Arquivar
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -256,7 +234,7 @@ export function GroupDetail({
         ) : sends.length === 0 ? (
           <div className='flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground'>
             <Inbox className='size-8' />
-            <p className='text-sm'>Nenhum envio do bot neste grupo ainda</p>
+            <p className='text-sm'>Nenhum envio neste grupo ainda</p>
           </div>
         ) : (
           sends.map((s, i) => {

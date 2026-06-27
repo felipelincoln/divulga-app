@@ -170,7 +170,7 @@ export function registerSse(app: FastifyInstance, opts: RegisterSseOpts = {}): v
   // ── /stream/chips/:id/session — raw QR + open + logged_out + parked ───────
   // WIRE-RUNTIME: the SOURCE (the chip Transport's onQr/onOpen/onLoggedOut) is
   // published by the transport/session layer via bus.publicar(
-  //   Topicos.chipSession(id), "qr"|"open"|"logged_out"|"estacionado", payload).
+  //   Topics.chipSession(id), "qr"|"open"|"logged_out"|"parked", payload).
   // The channel already delivers to the client as soon as something is published.
   app.get<{ Params: { id: string } }>("/stream/chips/:id/session", (req, reply) => {
     const channel = openSseChannel(req, reply);
@@ -183,7 +183,7 @@ export function registerSse(app: FastifyInstance, opts: RegisterSseOpts = {}): v
 
   // ── /stream/chips — live balance + session status of ALL chips ────────────
   // WIRE-RUNTIME: orchestration publishes balance debit / session change to
-  // Topicos.chipsTodos() ("saldo" | "sessao").
+  // Topics.chipsAll() ("balance" | "session").
   app.get("/stream/chips", (req, reply) => {
     const channel = openSseChannel(req, reply);
     const off = bus.subscribe({
@@ -194,8 +194,8 @@ export function registerSse(app: FastifyInstance, opts: RegisterSseOpts = {}): v
   });
 
   // ── /stream/disparos/:id — live send status per group (N/M) ───────────────
-  // WIRE-RUNTIME: the queue's terminal feedback publishes to Topicos.disparo(id)
-  // ("grupo" {grupo_id,status} | "progresso" {n,m} | "fim").
+  // WIRE-RUNTIME: the queue's terminal feedback publishes to Topics.blast(id)
+  // ("group" {group_id,status} | "progress" {n,m} | "end").
   app.get<{ Params: { id: string } }>("/stream/disparos/:id", (req, reply) => {
     const channel = openSseChannel(req, reply);
     const off = bus.subscribe({

@@ -154,6 +154,11 @@ export class Router {
             JOIN group g ON g.id = clg.group_id
            WHERE clg.invite_link_id = ${inviteLinkId}::text
              AND clg.estimated_space > 0
+             -- INVITE-CLICK ROUTING — a DIFFERENT, intentionally LOOSER predicate
+             -- than the dispatch-target rule (@divulga/contracts isGroupEligible):
+             -- it ACCEPTS membership='discovered' (a not-yet-promoted group can
+             -- still receive a redirected click). So we do NOT use isGroupEligible
+             -- here — we keep state=active + membership NOT IN (full/ineligible/left).
              AND g.state = 'active'
              AND g.membership NOT IN ('full', 'ineligible', 'left')
              AND NOT (clg.group_id = ANY(${excludedArr}::text[]))

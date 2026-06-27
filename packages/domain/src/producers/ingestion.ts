@@ -51,6 +51,14 @@ export interface IngestionDeps extends PipelineDeps {
     accountId: string,
     entryGroupJid: string,
   ) => Promise<CampaignSnapshot[]>;
+  /**
+   * Is the entry group ACTIVE? A disabled entry group is INERT — we ignore the
+   * inbound BEFORE the dedup row is written (audit M1: don't burn a dedup row).
+   */
+  entryGroupActive: (
+    accountId: string,
+    entryGroupJid: string,
+  ) => Promise<boolean>;
   /** applies the react on WhatsApp (best-effort, post-commit). Optional. */
   applyReact?: (msg: InboundMsg, reaction: "hourglass" | FinalReaction) => Promise<void>;
   /** checks the durable echo-guard by messageId. Optional (default: no guard). */
@@ -84,6 +92,13 @@ export async function onInbound(
   const rawLink = extractShopeeLink(m.text);
   if (!rawLink) {
     return { outcome: "ignored_no_link" };
+  }
+
+  // 2b. ENTRY-GROUP precheck — a disabled entry group is INERT. Silently ignore
+  //     BEFORE the dedup INSERT (audit M1: a disabled group must NOT burn a
+  //     dedup row, otherwise re-enabling wouldn't reprocess the same messageId).
+  if (!(await deps.entryGroupActive(m.accountId, m.entryGroupJid))) {
+    return { outcome: "ignored_no_campaign" };
   }
 
   // 3. DURABLE cross-chip DEDUP — exactly 1 chip wins.

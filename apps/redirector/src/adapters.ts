@@ -18,7 +18,7 @@ export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
     async resolve(slug) {
       // PUBLIC resolution by slug (= id, PK). Raw Prisma (no withAccount): the
       // clicker carries no account and the slug is global/unguessable — following
-      // the same pattern as resolverContaDoLink. The account comes from the wrapper.
+      // the same pattern as resolveAccountFromLink. The account comes from the wrapper.
       const w = await db.redirectWrapper.findUnique({
         where: { id: slug },
         select: { accountId: true, batchId: true, groupId: true, destination: true },
@@ -99,11 +99,11 @@ export function criarRoteador(db: PrismaClient = prisma): Router {
  * Resolves the account + state of an invite_link with RAW PRISMA (no withAccount):
  * the clicker carries no account, and the slug is global. `Router.route` opens the
  * `withAccount(accountId)` internally for the reservation + click INSERT under RLS.
- * // WIRE-PROD: confirm that the convite_link_grupo/grupo_invite_cache policy
+ * // WIRE-PROD: confirm that the invite_link_group/group_invite_cache policy
  * allows the `SELECT ... FOR UPDATE` under app.account_id=accountId (the optimistic
  * reservation depends on the row-lock working under RLS).
  */
-export async function resolverContaDoLink(
+export async function resolveAccountFromLink(
   inviteLinkId: string,
   db: PrismaClient = prisma,
 ): Promise<{ accountId: string; sourceLabel: string | null } | null> {

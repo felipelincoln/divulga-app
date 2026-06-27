@@ -31,7 +31,7 @@ import type { Context } from "./context.js";
 
 /**
  * Loads the campaign snapshot from the database: ELIGIBLE target groups (active
- * state, membership ∈ {active,curated}, enabled), template, variables, coupon,
+ * state, membership === active, enabled), template, variables, coupon,
  * preview and cooldown duration (campaign override ?? account). The assembly
  * lives in @divulga/domain (producers/snapshot) — reused by the worker ingestion.
  */

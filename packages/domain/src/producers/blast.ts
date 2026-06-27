@@ -21,7 +21,7 @@ import type { QuickBlastInput, PipelineDeps } from "./types.js";
 export class InvalidBlastError extends Error {
   constructor(reason: string) {
     super(`invalid quick blast: ${reason}`);
-    this.name = "DisparoInvalidoError";
+    this.name = "InvalidBlastError";
   }
 }
 

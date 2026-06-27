@@ -20,7 +20,8 @@
 //  5. FALLBACK: 2nd-best eligible candidate (runtime preference).
 
 import type { PrismaClient } from "@divulga/db";
-import { withAccount } from "@divulga/db";
+import { withAccount, Prisma } from "@divulga/db";
+import { GROUP_ELIGIBLE, sqlGroupEligible } from "@divulga/contracts";
 import type { ChipId, GroupId } from "@divulga/queue";
 
 export interface AssignerDeps {
@@ -117,7 +118,9 @@ export class Assigner {
           JOIN group_assignment ga ON ga.group_id = g.id
           LEFT JOIN chip pref ON pref.id = ga.preferred_chip_id
           WHERE g.account_id = ${accountId}
-            AND g.state = 'active'::"LifecycleState"
+            -- canonical dispatch-target rule (state+membership+enabled); see
+            -- @divulga/contracts groups.ts (sqlGroupEligible).
+            AND ${Prisma.raw(sqlGroupEligible("g"))}
             AND (
               ga.preferred_chip_id = ${chipId}
               OR (
@@ -140,7 +143,9 @@ export class Assigner {
       accountId,
       async (tx) => {
         const groups = await tx.group.findMany({
-          where: { accountId, state: "active", enabled: true },
+          // canonical dispatch-target rule — ADDS membership:'active' to the prior
+          // state+enabled filter (intended: a 'left' group is no longer assignable).
+          where: { accountId, ...GROUP_ELIGIBLE },
           select: {
             id: true,
             avgDailyVolume: true,

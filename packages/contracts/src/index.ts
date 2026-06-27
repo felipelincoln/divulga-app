@@ -12,6 +12,8 @@
 //  - job        : the JOB ENVELOPE (the contract that owns the architecture) + outbox
 //  - feedback   : terminal feedback chip↔queue, queue→producer, dispatch, cancel
 //  - transport  : the Transport interface (raw hooks) + the hooks' payloads
+//  - groups     : the canonical GROUP rules (eligibility / inert / freeze) — the
+//                 SINGLE source of truth so no module re-derives group logic
 
 export const PACKAGE_NAME = "@divulga/contracts";
 
@@ -23,3 +25,4 @@ export * from "./policy.js";
 export * from "./job.js";
 export * from "./feedback.js";
 export * from "./transport.js";
+export * from "./groups.js";

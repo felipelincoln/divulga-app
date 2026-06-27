@@ -18,7 +18,7 @@
 // In PROD api and workers are separate processes and the publisher becomes a
 // shared pub/sub adapter (// WIRE-PROD); here the default publisher is no-op.
 
-import { prisma, withAccount, DEFAULT_ACCOUNT } from "@divulga/db";
+import { prisma, withAccount, DEFAULT_ACCOUNT, Prisma } from "@divulga/db";
 import { createQueue } from "@divulga/queue";
 import {
   createTransport,
@@ -55,6 +55,7 @@ import {
   type EncryptedBlob,
   type KeyProvider,
 } from "@divulga/crypto";
+import { isInert, isGroupActive } from "@divulga/contracts";
 import type {
   AuthStore,
   Jid,
@@ -84,6 +85,7 @@ import {
   warmupCurve,
   daysElapsed,
   onInbound,
+  cancelGroupJobs,
   loadCampaignsByEntryGroup,
   createWrapperPort,
   revokeOnConfirm,
@@ -453,6 +455,121 @@ function deltaUnseen(key: string, now: number): boolean {
   return true;
 }
 
+// PER-GROUP upsert + member set-diff for ONE snapshot group, inside a tx. The
+// SHARED unit reused by reconcileMembershipDb (full snapshot + reaper) and
+// reconcileOneGroup (single group, NO reaper). FREEZE: a DISABLED group is INERT
+// — skip every WhatsApp-driven write and only mark it `present` (so the caller's
+// reaper, when it has one, keeps it out of the absent set). Pushes onto `out`.
+async function reconcileGroupTx(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  chipId: string,
+  g: GroupsEvent[number],
+  salt: string | null,
+  now: Date,
+  present: Set<string>,
+  out: Array<{ id: string; jid: string }>,
+): Promise<void> {
+  // FREEZE — a DISABLED group is INERT: skip every WhatsApp-driven write
+  // (name/count/members) AND keep it OUT of the reaper's absent set (it's
+  // `present`). Re-enable does a per-group resync (resyncGroupOnEnable).
+  const existing = await tx.group.findUnique({
+    where: { accountId_jid: { accountId, jid: g.jid } },
+    select: { state: true },
+  });
+  if (existing && isInert(existing.state)) {
+    present.add(g.jid);
+    return;
+  }
+  const group = await tx.group.upsert({
+    where: { accountId_jid: { accountId, jid: g.jid } },
+    // UPDATE does NOT touch membership: preserves an already-set
+    // full/ineligible (the left/discovered→active promotion is
+    // conditional below). CREATE starts 'active'. (audit #1: don't
+    // downgrade the discovered membership.)
+    update: {
+      subject: g.subject,
+      ...(g.members != null && g.members > 0
+        ? { membersCount: g.members, membersCountReadAt: now }
+        : {}),
+    },
+    create: {
+      accountId,
+      jid: g.jid,
+      subject: g.subject,
+      membership: "active",
+      ...(g.members != null && g.members > 0
+        ? { membersCount: g.members, membersCountReadAt: now }
+        : {}),
+    },
+  });
+  // Re-joined the group (or just discovered) → promotes to 'active'; NEVER
+  // downgrades full/ineligible.
+  if (group.membership === "discovered" || group.membership === "left") {
+    await tx.group.update({
+      where: { id: group.id },
+      data: { membership: "active" },
+    });
+  }
+  await tx.chipGroup.upsert({
+    where: { chipId_groupId: { chipId, groupId: group.id } },
+    update: { participates: true },
+    create: { chipId, groupId: group.id, accountId, participates: true },
+  });
+  present.add(g.jid);
+  out.push({ id: group.id, jid: g.jid });
+
+  // ── MEMBER DIFF (join/left by set difference) ──
+  // Only with a REAL participant list (a fetch without a list does NOT
+  // zero the set). current = snapshot hashes; existing = groupMember.
+  // Cold-start (existing empty) = baseline: seeds WITHOUT generating joins.
+  const list = g.participants;
+  if (salt && Array.isArray(list) && list.length > 0) {
+    const current = new Set(list.map((p) => hashPseudonym(salt, p)));
+    const rows = await tx.groupMember.findMany({
+      where: { groupId: group.id },
+      select: { userHash: true },
+    });
+    const existingMembers = new Set(rows.map((r) => r.userHash));
+    const coldStart = existingMembers.size === 0;
+    const joined = [...current].filter((h) => !existingMembers.has(h));
+    const left = [...existingMembers].filter((h) => !current.has(h));
+    if (!coldStart && joined.length > 0) {
+      await tx.memberEvent.createMany({
+        data: joined.map((h) => ({
+          accountId, groupId: group.id, userHash: h, action: "joined" as const, ts: now,
+        })),
+      });
+    }
+    if (!coldStart && left.length > 0) {
+      await tx.memberEvent.createMany({
+        data: left.map((h) => ({
+          accountId, groupId: group.id, userHash: h, action: "left" as const, ts: now,
+        })),
+      });
+    }
+    if (joined.length > 0) {
+      await tx.groupMember.createMany({
+        data: joined.map((h) => ({ accountId, groupId: group.id, userHash: h })),
+        skipDuplicates: true,
+      });
+    }
+    if (left.length > 0) {
+      await tx.groupMember.deleteMany({
+        where: { groupId: group.id, userHash: { in: left } },
+      });
+    }
+    // membersCount = COUNT(groupMember) — SINGLE source (the real UNION
+    // across chips, not a single chip's view via current.size). Same source
+    // as the push → the two writers converge (audit #1/#2).
+    const total = await tx.groupMember.count({ where: { groupId: group.id } });
+    await tx.group.update({
+      where: { id: group.id },
+      data: { membersCount: total, membersCountReadAt: now },
+    });
+  }
+}
+
 // SET-DIFFERENCE reconciliation from a COMPLETE snapshot
 // (groupFetchAllParticipating): upserts the present ones (membership=active,
 // absolute count + freshness stamp) AND reaps the absent ones (this chip left →
@@ -471,93 +588,7 @@ async function reconcileMembershipDb(
       const out: Array<{ id: string; jid: string }> = [];
       const now = new Date();
       for (const g of groups) {
-        const group = await tx.group.upsert({
-          where: { accountId_jid: { accountId, jid: g.jid } },
-          // UPDATE does NOT touch membership: preserves an already-set
-          // curated/full/ineligible (the left/discovered→active promotion is
-          // conditional below). CREATE starts 'active'. (audit #1: don't
-          // downgrade the user's curation.)
-          update: {
-            subject: g.subject,
-            ...(g.members != null && g.members > 0
-              ? { membersCount: g.members, membersCountReadAt: now }
-              : {}),
-          },
-          create: {
-            accountId,
-            jid: g.jid,
-            subject: g.subject,
-            membership: "active",
-            ...(g.members != null && g.members > 0
-              ? { membersCount: g.members, membersCountReadAt: now }
-              : {}),
-          },
-        });
-        // Re-joined the group (or just discovered) → promotes to 'active'; NEVER
-        // downgrades curated/full/ineligible.
-        if (group.membership === "discovered" || group.membership === "left") {
-          await tx.group.update({
-            where: { id: group.id },
-            data: { membership: "active" },
-          });
-        }
-        await tx.chipGroup.upsert({
-          where: { chipId_groupId: { chipId, groupId: group.id } },
-          update: { participates: true },
-          create: { chipId, groupId: group.id, accountId, participates: true },
-        });
-        present.add(g.jid);
-        out.push({ id: group.id, jid: g.jid });
-
-        // ── MEMBER DIFF (join/left by set difference) ──
-        // Only with a REAL participant list (a fetch without a list does NOT
-        // zero the set). current = snapshot hashes; existing = groupMember.
-        // Cold-start (existing empty) = baseline: seeds WITHOUT generating joins.
-        const list = g.participants;
-        if (salt && Array.isArray(list) && list.length > 0) {
-          const current = new Set(list.map((p) => hashPseudonym(salt, p)));
-          const rows = await tx.groupMember.findMany({
-            where: { groupId: group.id },
-            select: { userHash: true },
-          });
-          const existing = new Set(rows.map((r) => r.userHash));
-          const coldStart = existing.size === 0;
-          const joined = [...current].filter((h) => !existing.has(h));
-          const left = [...existing].filter((h) => !current.has(h));
-          if (!coldStart && joined.length > 0) {
-            await tx.memberEvent.createMany({
-              data: joined.map((h) => ({
-                accountId, groupId: group.id, userHash: h, action: "joined" as const, ts: now,
-              })),
-            });
-          }
-          if (!coldStart && left.length > 0) {
-            await tx.memberEvent.createMany({
-              data: left.map((h) => ({
-                accountId, groupId: group.id, userHash: h, action: "left" as const, ts: now,
-              })),
-            });
-          }
-          if (joined.length > 0) {
-            await tx.groupMember.createMany({
-              data: joined.map((h) => ({ accountId, groupId: group.id, userHash: h })),
-              skipDuplicates: true,
-            });
-          }
-          if (left.length > 0) {
-            await tx.groupMember.deleteMany({
-              where: { groupId: group.id, userHash: { in: left } },
-            });
-          }
-          // membersCount = COUNT(groupMember) — SINGLE source (the real UNION
-          // across chips, not a single chip's view via current.size). Same source
-          // as the push → the two writers converge (audit #1/#2).
-          const total = await tx.groupMember.count({ where: { groupId: group.id } });
-          await tx.group.update({
-            where: { id: group.id },
-            data: { membersCount: total, membersCountReadAt: now },
-          });
-        }
+        await reconcileGroupTx(tx, accountId, chipId, g, salt, now, present, out);
       }
       let reaped = 0;
       if (present.size > 0) {
@@ -582,6 +613,11 @@ async function reconcileMembershipDb(
               where: { id: cg.groupId },
               data: { membership: "left" },
             });
+            // PARITY with leaveGroup: a group no chip covers any more is no longer
+            // an eligible target — cancel its pending jobs in-tx so they never
+            // linger. The claim-gate already blocks them; this also stops PASSO 1's
+            // round-completion guard from stalling on a job that can never be claimed.
+            await cancelGroupJobs(tx, accountId, cg.groupId, "reaper left");
           }
           reaped += 1;
         }
@@ -591,6 +627,73 @@ async function reconcileMembershipDb(
     prisma,
     { timeout: 60_000, maxWait: 5_000 }, // a large reconcile must not blow past 5s
   );
+}
+
+// PER-GROUP reconcile from a SINGLE-group snapshot — ONLY the upsert + member
+// set-diff (reconcileGroupTx), NO reaper. CRITICAL (audit M3): reusing
+// reconcileMembershipDb for one group would mass-reap the chip's OTHER groups
+// (its full snapshot is absent here). Used by resyncGroupOnEnable.
+async function reconcileOneGroup(
+  accountId: string,
+  chipId: string,
+  groups: GroupsEvent,
+): Promise<{ groups: Array<{ id: string; jid: string }> }> {
+  const salt = await saltOfAccount(accountId);
+  return withAccount(
+    accountId,
+    async (tx) => {
+      const present = new Set<string>();
+      const out: Array<{ id: string; jid: string }> = [];
+      const now = new Date();
+      for (const g of groups) {
+        await reconcileGroupTx(tx, accountId, chipId, g, salt, now, present, out);
+      }
+      return { groups: out };
+    },
+    prisma,
+    { timeout: 60_000, maxWait: 5_000 },
+  );
+}
+
+// RE-ENABLE resync: a best-effort PER-GROUP refresh of name/count/members when a
+// group is re-enabled. Picks a CONNECTED member chip (mirror fetchGroupPhotoUrl),
+// reads ONE group's live snapshot and reconciles it WITHOUT the reaper. No member
+// chip / split deploy → no-op (the frozen name/count from the DB stay).
+export async function resyncGroupOnEnable(
+  accountId: string,
+  groupId: string,
+): Promise<void> {
+  const rt = controlsRuntimeForAccount(accountId);
+  if (!rt) return; // split deploy / orchestration not here
+  const group = await withAccount(
+    accountId,
+    (tx) =>
+      tx.group.findUnique({
+        where: { id: groupId },
+        select: { jid: true, state: true },
+      }),
+    prisma,
+  );
+  if (!group || !isGroupActive(group.state)) return; // disabled again / gone
+  const connected = rt.connectedChips();
+  if (connected.length === 0) return; // nothing live to ask
+  // A live CONNECTED chip that is a MEMBER of this group (same predicate as the
+  // group-photo lazy read).
+  const members = await withAccount(
+    accountId,
+    (tx) =>
+      tx.chipGroup.findMany({
+        where: { accountId, groupId, participates: true, chipId: { in: connected } },
+        select: { chipId: true },
+      }),
+    prisma,
+  );
+  const chipId = members[0]?.chipId;
+  if (!chipId) return; // no connected member chip → frozen name/count stay
+  const transport = rt.transportByChip(chipId);
+  if (!transport || !isGroupReader(transport)) return;
+  const snapshot = await transport.readOneGroup(group.jid as Jid);
+  await reconcileOneGroup(accountId, chipId, [snapshot]);
 }
 
 // "Refresh" button (and picks up new groups): COMPLETE re-fetch per live chip +
@@ -630,6 +733,14 @@ export async function fetchGroupPhotoUrl(
 ): Promise<string | null> {
   const rt = controlsRuntimeForAccount(accountId);
   if (!rt) return null; // split deploy / orchestration not here
+  // A disabled group is INERT — never reach the live socket for it (the web
+  // shows initials, frozen name/count from the DB).
+  const grp = await withAccount(
+    accountId,
+    (tx) => tx.group.findUnique({ where: { id: groupId }, select: { state: true } }),
+    prisma,
+  );
+  if (!grp || !isGroupActive(grp.state)) return null;
   const connected = rt.connectedChips();
   if (connected.length === 0) return null; // nothing live to ask
   // The photo can only be read by a chip that is actually a MEMBER of the group —
@@ -794,6 +905,20 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
             ...pipelineDeps,
             loadCampaignsByEntryGroup: (accountId, jid) =>
               loadCampaignsByEntryGroup(prisma, accountId, jid),
+            entryGroupActive: (accountId, jid) =>
+              withAccount(
+                accountId,
+                (tx) =>
+                  tx.group.findUnique({
+                    where: { accountId_jid: { accountId, jid } },
+                    select: { state: true },
+                  }),
+                prisma,
+                // A group we don't know yet (g == null) is NOT disabled — let the
+                // inbound through (it may belong to a campaign / trigger discovery),
+                // matching campaigns.assertEntryGroupActive. Only a KNOWN disabled
+                // group blocks ingestion.
+              ).then((g) => !g || isGroupActive(g.state)),
             isEcho: (chipId, mid) => echoGuard.isOurs(chipId as ChipIdContract, mid as MessageId),
             applyReact: async (m, reaction) => {
               await transport.react(
@@ -840,6 +965,55 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       await assigner.recalculate(accountId);
       lanes = await assigner.chipLanes(accountId, chipId);
     },
+    upsertGroups: async (groups) => {
+      // REAL-TIME chip-joined-a-group (groups.upsert). PER-GROUP reconcile WITHOUT
+      // the reaper (reconcileOneGroup loops over the partial set): a full reconcile
+      // here would mass-reap the chip's OTHER groups (absent from this push).
+      if (groups.length === 0) return;
+      const { groups: upserted } = await reconcileOneGroup(
+        accountId,
+        chipId,
+        groups,
+      );
+      for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
+      await assigner.recalculate(accountId);
+      lanes = await assigner.chipLanes(accountId, chipId);
+    },
+    leaveGroup: async ({ jid }) => {
+      // REAL-TIME chip-removed-from-a-group (best-effort). Drops this chip's
+      // participation; if no other chip still covers the group, the group's
+      // membership becomes "left". DISABLED groups are frozen/inert → ignored.
+      await withAccount(
+        accountId,
+        async (tx) => {
+          const group = await tx.group.findUnique({
+            where: { accountId_jid: { accountId, jid } },
+            select: { id: true, state: true },
+          });
+          if (!group || !isGroupActive(group.state)) return;
+          await tx.chipGroup.updateMany({
+            where: { accountId, chipId, groupId: group.id },
+            data: { participates: false },
+          });
+          const others = await tx.chipGroup.count({
+            where: { accountId, groupId: group.id, participates: true },
+          });
+          if (others === 0) {
+            await tx.group.update({
+              where: { id: group.id },
+              data: { membership: "left" },
+            });
+          }
+          // The chip left → cancel this group's pending+unlocked jobs in the SAME
+          // tx, so no stale link fires if it later rejoins. Complements the queue
+          // gate's eligibility guard (membership='left' is now ineligible there).
+          await cancelGroupJobs(tx, accountId, group.id, "group left");
+        },
+        prisma,
+      );
+      await assigner.recalculate(accountId);
+      lanes = await assigner.chipLanes(accountId, chipId);
+    },
     applyMembersDelta: async (e) => {
       // EVENT-DRIVEN: join/leave push → writes memberEvent (log) + updates the
       // materialized set (groupMember) + membersCount. Zero queries to WhatsApp.
@@ -855,11 +1029,12 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
         (tx) =>
           tx.group.findUnique({
             where: { accountId_jid: { accountId, jid: e.jid } },
-            select: { id: true },
+            select: { id: true, state: true },
           }),
         prisma,
       );
-      if (!group) return; // group not discovered yet
+      // not discovered yet, or DISABLED (INERT → freeze the member set).
+      if (!group || !isGroupActive(group.state)) return;
       const groupId = group.id;
       const hashes = e.participants.map((p) => hashPseudonym(salt, p));
       const action = e.delta > 0 ? ("joined" as const) : ("left" as const);
@@ -1104,7 +1279,7 @@ export function startReaper(opts: {
 
 // ───────────────────────────────────────────────────────────────────────────
 // COMMISSION SCHEDULER (C9) — pulls the ACCOUNT's Shopee report (live +
-// validated) and reconciles into `comissao` (idempotent by conversionId). Only
+// validated) and reconciles into `commission` (idempotent by conversionId). Only
 // runs with ACTIVE account keys (no keys → no affiliate → no report). The
 // reconciliation LOGIC is pure/idempotent (@divulga/domain); here only the
 // SCHEDULE + the paginated pull. Moving window ≤90d (7d covers last-click). Best-effort.
@@ -1269,7 +1444,7 @@ export function startShopeeHealthCheck(opts: {
 
 // ───────────────────────────────────────────────────────────────────────────
 // C14a — INVITE-CACHE SCHEDULER (invite router). Populates
-// `grupo_invite_cache` (stable invite code) + `grupo.membros_count` by reading,
+// `group_invite_cache` (stable invite code) + `group.members_count` by reading,
 // via a LIVE ADMIN chip of the group, groupInviteCode/groupMetadata — and
 // reconciles the `espaco_estimado` of each convite_link_grupo
 // (Router.reconcileSpace). The click on the redirector is CACHE-ONLY (doesn't
@@ -1638,7 +1813,7 @@ async function resolveAndPublishBlast(
   if (!job) return;
   // (a) publishes the per-group terminal on SSE (the web aggregates N/M live).
   pub.blastTerminal(f.batch_id as string, job.groupId, f.state);
-  // (b) A4 — AGGREGATES and CLOSES the batch: recomputes the `disparo.statusAgregado`
+  // (b) A4 — AGGREGATES and CLOSES the batch: recomputes the `blast.aggregateStatus`
   //     from the batch's jobs and fixes ✅/⚠️/❌ when ALL finish (sibling of the
   //     campaign). Without it the blast stayed `enviando` forever. Idempotent.
   await countBlastTerminal(

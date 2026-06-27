@@ -17,7 +17,7 @@ import type { Router } from "@divulga/domain";
 import {
   cliqueAdapter,
   criarRoteador,
-  resolverContaDoLink,
+  resolveAccountFromLink,
   wrapperAdapter,
 } from "./adapters.js";
 
@@ -83,25 +83,25 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
     },
   );
 
-  // ─── /c/:convite_link/:origem? — CAPTURE click ───
+  // ─── /c/:invite_link/:source? — CAPTURE click ───
   //
   // Routes through the REAL Router (optimistic reservation + re-route + click
   // recording), cache-only (no admin chip in the public process — the cache is
   // populated by the C14a scheduler in the worker). The account is resolved with
   // raw prisma BEFORE (the clicker carries no account); the Router opens
-  // withConta(accountId) internally.
+  // withAccount(accountId) internally.
   const inviteHandler = async (
-    req: { params: { convite_link: string; source?: string } },
+    req: { params: { invite_link: string; source?: string } },
     reply: import("fastify").FastifyReply,
   ) => {
-    const { convite_link, source } = req.params;
+    const { invite_link, source } = req.params;
 
-    const link = await resolverContaDoLink(convite_link);
+    const link = await resolveAccountFromLink(invite_link);
     if (!link) {
       return reply.code(404).send({ error: "not_found" });
     }
 
-    const r = await router.route(link.accountId, convite_link, source ?? null);
+    const r = await router.route(link.accountId, invite_link, source ?? null);
 
     switch (r.type) {
       case "routed":
@@ -113,13 +113,13 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
     }
   };
 
-  app.get<{ Params: { convite_link: string; source: string } }>(
-    "/c/:convite_link/:origem",
+  app.get<{ Params: { invite_link: string; source: string } }>(
+    "/c/:invite_link/:source",
     inviteHandler,
   );
-  // origem is optional in the contract (the label captured from the URL may be absent).
-  app.get<{ Params: { convite_link: string } }>(
-    "/c/:convite_link",
+  // source is optional in the contract (the label captured from the URL may be absent).
+  app.get<{ Params: { invite_link: string } }>(
+    "/c/:invite_link",
     (req, reply) => inviteHandler({ params: req.params }, reply),
   );
 

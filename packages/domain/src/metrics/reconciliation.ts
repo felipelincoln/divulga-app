@@ -1,7 +1,7 @@
 // @divulga/domain — METRICS module: commission reconciliation.
 //
 // Ingests the Shopee report (a list of conversions keyed by `conversionId`) and
-// performs an idempotent UPSERT by `conversionId` into the `comissao` table.
+// performs an idempotent UPSERT by `conversionId` into the `commission` table.
 // Reconciliation is the bridge between @divulga/shopee (which produces
 // `[{conversionId, utmContent, receitaAoVivo, receitaValidada}]`) and the LAGGING
 // metric.
@@ -102,7 +102,7 @@ export function parseUtmContent(utmContent: string): SubIdsParsed | null {
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
- * Reconciles a Shopee report into the `comissao` table (idempotent by
+ * Reconciles a Shopee report into the `commission` table (idempotent by
  * conversionId). For each conversion:
  *
  *  1. positional parse of utmContent → `(subId1=campaign, subId2=group)`;

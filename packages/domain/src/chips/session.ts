@@ -19,6 +19,7 @@
 import type {
   SessionState,
   GroupsEvent,
+  GroupLeftEvent,
   MembersDeltaEvent,
   LoggedOutEvent,
   OpenEvent,
@@ -39,6 +40,17 @@ export interface ChipSessionDeps {
   persistState: (state: SessionState, phone?: string) => Promise<void>;
   /** Discovery: reconciles membership from the groups snapshot. */
   reconcileMembership: (groups: GroupsEvent) => Promise<void>;
+  /**
+   * groups.upsert push → chip joined new group(s). INCREMENTAL per-group reconcile
+   * (NO reaper); a full reconcile of this partial set would mass-reap the chip's
+   * other groups (optional).
+   */
+  upsertGroups?: (groups: GroupsEvent) => Promise<void>;
+  /**
+   * group-left push → chip was removed from a group. Drops its participation
+   * (best-effort; the reconcile is the guaranteed catch) (optional).
+   */
+  leaveGroup?: (e: GroupLeftEvent) => Promise<void>;
   /** Member join/leave push → applies the delta to membros_count (optional). */
   applyMembersDelta?: (e: MembersDeltaEvent) => Promise<void>;
   /** Publishes the raw QR to the front. */
@@ -112,6 +124,16 @@ export class ChipSession {
     this.unsubs.push(t.onQr((e: QrEvent) => this.onQr(e)));
     this.unsubs.push(t.onOpen((e: OpenEvent) => void this.onOpen(e)));
     this.unsubs.push(t.onGroups((e: GroupsEvent) => void this.onGroups(e)));
+    if (this.deps.upsertGroups) {
+      this.unsubs.push(
+        t.onGroupsUpsert((e: GroupsEvent) => void this.onGroupsUpsert(e)),
+      );
+    }
+    if (this.deps.leaveGroup) {
+      this.unsubs.push(
+        t.onGroupLeft((e: GroupLeftEvent) => void this.onGroupLeft(e)),
+      );
+    }
     if (this.deps.applyMembersDelta) {
       this.unsubs.push(
         t.onMembersDelta((e: MembersDeltaEvent) => void this.onMembersDelta(e)),
@@ -142,6 +164,14 @@ export class ChipSession {
 
   private async onGroups(e: GroupsEvent): Promise<void> {
     await this.deps.reconcileMembership(e);
+  }
+
+  private async onGroupsUpsert(e: GroupsEvent): Promise<void> {
+    await this.deps.upsertGroups?.(e);
+  }
+
+  private async onGroupLeft(e: GroupLeftEvent): Promise<void> {
+    await this.deps.leaveGroup?.(e);
   }
 
   private async onMembersDelta(e: MembersDeltaEvent): Promise<void> {

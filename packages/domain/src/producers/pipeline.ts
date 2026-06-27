@@ -123,7 +123,7 @@ async function resolve(
 
 /**
  * CLICK-TRACKING: wraps the REAL link (generic/affiliate) in the redirect_wrapper
- * and returns the short URL `/r/:batch/:grupo/:token` — that's what goes in the
+ * and returns the short URL `/r/:batch/:group/:token` — that's what goes in the
  * post (the redirector 302s to the real link and counts the click). Idempotent
  * get-or-create per (campaign×group). Without `deps.wrapper` (default), returns
  * the raw link unchanged (graceful degradation). batch_id = campaign_id
@@ -318,7 +318,7 @@ export async function processLink(
     // resolved but no coverage → ❌ "no coverage" reaction.
     // NOTIF: `group_uncovered` is NOT wired here. The catalog gate requires a JOB
     // already closed `no_coverage` in the group, which only arises when the
-    // campaign has a target group but no curated chip covers it — a transition
+    // campaign has a target group but no chip covers it — a transition
     // produced by the coverage sweep (chips/coverage.ts), not in the pipeline
     // (which here never even writes a job since there's no group). Wire it on the
     // edge that closes `no_coverage`, calling

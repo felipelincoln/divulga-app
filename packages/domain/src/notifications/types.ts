@@ -15,9 +15,9 @@
 //    emitter of the good state.
 //  - title/body: default texts (the edge can override them via payload).
 //
-// PERSISTENCE NOTE (no new column): the `notificacao` schema only has
-// {tipo, severidade, titulo, corpo, payload, dedupKey, lida, criadoEm} + UNIQUE
-// (conta, dedup_key). The logical fields the docs ask for — entityRef, counter,
+// PERSISTENCE NOTE (no new column): the `notification` schema only has
+// {type, severity, title, body, payload, dedupKey, read, createdAt} + UNIQUE
+// (account_id, dedup_key). The logical fields the docs ask for — entityRef, counter,
 // resolvedAt, updatedAt, window — live in the `payload` JSONB. Coalescence and
 // auto-resolution manipulate that payload via ON CONFLICT DO UPDATE / UPDATE.
 
