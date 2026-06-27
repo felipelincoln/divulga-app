@@ -23,7 +23,12 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { withAccount } from "@divulga/db";
-import { campaignJobId, makeGroupLifecycle } from "@divulga/domain";
+import {
+  campaignJobId,
+  makeGroupLifecycle,
+  estimateDelivery,
+  type ScheduleWindow,
+} from "@divulga/domain";
 import { isGroupActive } from "@divulga/contracts";
 import {
   resyncAccountGroups,
@@ -225,7 +230,7 @@ export const groupsRouter = router({
 
       // Empty `in: []` matches nothing → no ternary needed (keeps the inferred
       // Prisma select payload types intact, incl. the `chip` relation).
-      const [jobs, dispatchRows, campaigns] = await withAccount(
+      const [jobs, dispatchRows, campaigns, chipGroups] = await withAccount(
         ctx.accountId,
         (tx) =>
           Promise.all([
@@ -243,7 +248,23 @@ export const groupsRouter = router({
             }),
             tx.campaign.findMany({
               where: { accountId: ctx.accountId, id: { in: campaignIds } },
-              select: { id: true, name: true },
+              select: {
+                id: true,
+                name: true,
+                window: true,
+                daysOfWeek: true,
+                intervalMs: true,
+                nextAllowedAt: true,
+                account: { select: { timezone: true } },
+              },
+            }),
+            tx.chipGroup.findMany({
+              where: {
+                accountId: ctx.accountId,
+                groupId: input.groupId,
+                participates: true,
+              },
+              select: { chip: { select: { label: true } } },
             }),
           ]),
         ctx.db,
@@ -252,6 +273,48 @@ export const groupsRouter = router({
       const stateByJob = new Map(jobs.map((j) => [j.jobId, j.state]));
       const dispatchByJob = new Map(dispatchRows.map((d) => [d.jobId, d]));
       const nameByCampaign = new Map(campaigns.map((c) => [c.id, c.name]));
+
+      // ── PER-PENDING-LINK delivery estimate (per-round GCRA projection) ────────
+      // A pending link = its (link→group) job exists, is 'pending', and has no
+      // dispatch yet. Each campaign link fans out to ALL the campaign's target
+      // groups in ONE GCRA round, so this group's pending links from a given
+      // campaign occupy CONSECUTIVE rounds: the k-th oldest pending link → round k.
+      const tz = campaigns[0]?.account?.timezone ?? "America/Sao_Paulo";
+      const pendingByCampaign = new Map<string, typeof page>();
+      for (const { l, jobId } of withJob) {
+        if (
+          jobId !== null &&
+          stateByJob.get(jobId) === "pending" &&
+          dispatchByJob.get(jobId) == null
+        ) {
+          const bucket = pendingByCampaign.get(l.campaignId) ?? [];
+          bucket.push(l);
+          pendingByCampaign.set(l.campaignId, bucket);
+        }
+      }
+
+      const estimatedAtByLink = new Map<string, Date>();
+      for (const c of campaigns) {
+        const pending = pendingByCampaign.get(c.id);
+        if (!pending || pending.length === 0) continue;
+        const sorted = [...pending].sort(
+          (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+        );
+        const times = estimateDelivery(
+          sorted.length,
+          new Date(),
+          c.nextAllowedAt ?? null,
+          c.window as unknown as ScheduleWindow,
+          c.daysOfWeek,
+          c.intervalMs,
+          tz,
+        );
+        if (!times) continue;
+        sorted.forEach((l, k) => {
+          const t = times[k];
+          if (t) estimatedAtByLink.set(l.id, t);
+        });
+      }
 
       const items = withJob.map(({ l, jobId }) => {
         const d = jobId !== null ? (dispatchByJob.get(jobId) ?? null) : null;
@@ -263,12 +326,16 @@ export const groupsRouter = router({
           occurredAt: d?.dispatchedAt ?? l.createdAt,
           delivered: d !== null,
           state: jobId !== null ? (stateByJob.get(jobId) ?? null) : null,
+          estimatedAt: estimatedAtByLink.get(l.id) ?? null,
         };
       });
+
+      const chips = chipGroups.map((cg) => cg.chip.label);
 
       return {
         items,
         nextCursor: hasMore ? page[page.length - 1]!.id : undefined,
+        chips,
       };
     }),
 

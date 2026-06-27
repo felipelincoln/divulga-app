@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
@@ -41,6 +41,7 @@ type Send = {
   occurredAt: string
   delivered: boolean
   state: string | null
+  estimatedAt: string | null
 }
 
 const num = (n: number) => n.toLocaleString('pt-BR')
@@ -48,17 +49,22 @@ const num = (n: number) => n.toLocaleString('pt-BR')
 const time = (d: Date) =>
   d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 
+// Relative day label for the section dividers — past AND future (queued items are
+// sectioned by their ESTIMATED delivery day): Hoje / Ontem / Amanhã / a date.
 function dayLabel(d: Date): string {
+  const startOfDay = (x: Date) =>
+    new Date(x.getFullYear(), x.getMonth(), x.getDate())
   const today = new Date()
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
-  if (sameDay(d, today)) return 'Hoje'
-  if (sameDay(d, yesterday)) return 'Ontem'
+  const diff = Math.round(
+    (startOfDay(d).getTime() - startOfDay(today).getTime()) / 86_400_000
+  )
+  if (diff === 0) return 'Hoje'
+  if (diff === -1) return 'Ontem'
+  if (diff === 1) return 'Amanhã'
   return d.toLocaleDateString('pt-BR', {
     day: '2-digit',
     month: 'short',
-    year: 'numeric',
+    ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
   })
 }
 
@@ -129,14 +135,54 @@ export function GroupDetail({
 
   // Pages arrive newest-first → flatten + reverse to chronological (oldest top).
   const sends: Send[] = (data?.pages ?? [])
-    .flatMap((p) => (p as { items: Send[] }).items)
+    .flatMap((p) => (p as unknown as { items: Send[] }).items)
     .slice()
     .reverse()
 
-  // Jump to the newest send when the group changes / first load.
-  const bottomRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' })
+  // The participating chips repeat per page; the first page is enough.
+  const chips: string[] =
+    (data?.pages?.[0] as { chips?: string[] } | undefined)?.chips ?? []
+
+  // "Felipe, business + 1 membro" — the group's chips + the OTHER (human) members.
+  const otherMembers = Math.max(0, (group.membersCount ?? 0) - chips.length)
+  const headerLine =
+    chips.length > 0
+      ? `${chips.join(', ')}${
+          otherMembers > 0
+            ? ` + ${otherMembers} ${otherMembers === 1 ? 'membro' : 'membros'}`
+            : ''
+        }`
+      : group.membersCount != null
+        ? `${num(group.membersCount)} membros`
+        : '—'
+
+  // Each send's EFFECTIVE instant: when it WAS sent (delivered) or is ESTIMATED to
+  // be (queued). Drives both the day section AND the footer time.
+  const effOf = (s: Send): Date =>
+    !s.delivered && s.estimatedAt ? new Date(s.estimatedAt) : new Date(s.occurredAt)
+
+  // Day sections (sorted by effective instant: delivered in the past, queued in the
+  // future), each with a STICKY date divider — a queued item for tomorrow lands in
+  // an "Amanhã" section, not under "Hoje".
+  const dayGroups: { key: string; label: string; items: { s: Send; eff: Date }[] }[] =
+    []
+  for (const it of [...sends]
+    .map((s) => ({ s, eff: effOf(s) }))
+    .sort((a, b) => a.eff.getTime() - b.eff.getTime())) {
+    const key = it.eff.toDateString()
+    const last = dayGroups[dayGroups.length - 1]
+    if (last && last.key === key) last.items.push(it)
+    else dayGroups.push({ key, label: dayLabel(it.eff), items: [it] })
+  }
+
+  // Open the thread already pinned to the newest message (and re-pin on group
+  // change / first load). useLayoutEffect + scrollTop = scrollHeight avoids a
+  // top-flash and is reliable once the day sections + bubbles have laid out.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (isLoading) return
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
   }, [group.id, isLoading])
 
   return (
@@ -163,9 +209,7 @@ export function GroupDetail({
           <div className='truncate font-semibold'>{group.subject || '—'}</div>
           <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
             <Users2 className='size-3' />
-            {group.membersCount != null
-              ? `${num(group.membersCount)} membros`
-              : '—'}
+            {headerLine}
           </div>
         </div>
         <DropdownMenu>
@@ -198,7 +242,10 @@ export function GroupDetail({
       </div>
 
       {/* ── Thread: the bot's sends to this group ── */}
-      <div className='min-h-0 flex-1 space-y-2 overflow-y-auto p-4'>
+      <div
+        ref={scrollRef}
+        className='min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pt-4 pb-6'
+      >
         {hasNextPage ? (
           <div className='flex justify-center'>
             <Button
@@ -237,48 +284,50 @@ export function GroupDetail({
             <p className='text-sm'>Nenhum envio neste grupo ainda</p>
           </div>
         ) : (
-          sends.map((s, i) => {
-            const at = new Date(s.occurredAt)
-            const prev = i > 0 ? new Date(sends[i - 1]!.occurredAt) : null
-            const showDay = !prev || prev.toDateString() !== at.toDateString()
-            return (
-              <div key={`${s.linkStatusId}-${i}`} className='space-y-2'>
-                {showDay ? (
-                  <div className='flex justify-center py-1'>
-                    <span className='whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground'>
-                      {dayLabel(at)}
-                    </span>
-                  </div>
-                ) : null}
-                <div className='flex justify-end'>
-                  <div className='max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-primary-foreground shadow-sm'>
-                    <a
-                      href={s.rawLink}
-                      target='_blank'
-                      rel='noreferrer'
-                      className='block break-all text-sm underline-offset-2 hover:underline'
-                    >
-                      {s.rawLink}
-                    </a>
-                    <div className='mt-1 flex items-center justify-end gap-1 text-[10px] text-primary-foreground/70'>
-                      <span className='min-w-0 truncate'>
-                        {s.campaignName}
-                        {s.chipLabel ? ` · ${s.chipLabel}` : ''}
-                      </span>
-                      <span className='whitespace-nowrap'>· {time(at)}</span>
-                      {s.delivered ? (
-                        <CheckCheck className='size-3 shrink-0' />
-                      ) : (
-                        <Clock className='size-3 shrink-0' />
-                      )}
+          dayGroups.map((g) => (
+            <div key={g.key}>
+              {/* STICKY date divider — the current day stays pinned at the top while
+                  you scroll its messages; the next day's divider pushes it out. */}
+              <div className='sticky top-1 z-10 flex justify-center py-1'>
+                <span className='whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground shadow-sm'>
+                  {g.label}
+                </span>
+              </div>
+              <div className='space-y-2'>
+                {g.items.map(({ s, eff }) => (
+                  <div key={s.linkStatusId} className='flex justify-end'>
+                    <div className='max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-primary-foreground shadow-sm'>
+                      <a
+                        href={s.rawLink}
+                        target='_blank'
+                        rel='noreferrer'
+                        className='block break-all text-sm underline-offset-2 hover:underline'
+                      >
+                        {s.rawLink}
+                      </a>
+                      <div className='mt-1 flex items-center justify-end gap-1 text-[10px] text-primary-foreground/70'>
+                        {s.delivered ? (
+                          <>
+                            <span className='min-w-0 truncate'>{s.chipLabel}</span>
+                            <span className='whitespace-nowrap'>· {time(eff)}</span>
+                            <CheckCheck className='size-3 shrink-0' />
+                          </>
+                        ) : (
+                          <>
+                            <span className='min-w-0 truncate'>
+                              Na fila{s.estimatedAt ? ` · ${time(eff)}` : ''}
+                            </span>
+                            <Clock className='size-3 shrink-0' />
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
+                ))}
               </div>
-            )
-          })
+            </div>
+          ))
         )}
-        <div ref={bottomRef} />
       </div>
     </div>
   )
