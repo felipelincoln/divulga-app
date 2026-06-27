@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Users } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Skeleton } from '@/components/ui/skeleton'
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '#'
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase()
-  return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase()
-}
 
 // Lazy, browser-cached group avatar. The WhatsApp photo URL is fetched on-demand
 // (one `groups.photo` call → one profilePictureUrl read on a live chip) ONLY when
@@ -60,11 +54,11 @@ export function GroupAvatar({
     <span ref={ref} className='inline-flex shrink-0'>
       <Avatar className={cn('size-9 rounded-md', className)}>
         {url ? <AvatarImage src={url} alt={name} /> : null}
-        <AvatarFallback className='rounded-md text-xs'>
+        <AvatarFallback className='rounded-md'>
           {inView && isLoading && !url ? (
             <Skeleton className='size-full rounded-md' />
           ) : (
-            initials(name)
+            <Users className='size-1/2 text-muted-foreground' aria-label={name} />
           )}
         </AvatarFallback>
       </Avatar>

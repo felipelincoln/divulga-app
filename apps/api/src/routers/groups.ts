@@ -152,7 +152,7 @@ export const groupsRouter = router({
         ctx.db,
       );
       if (!g || g.accountId !== ctx.accountId) return { url: null as string | null };
-      const url = await fetchGroupPhotoUrl(ctx.accountId, g.jid);
+      const url = await fetchGroupPhotoUrl(ctx.accountId, input.groupId, g.jid);
       return { url };
     }),
 

@@ -625,14 +625,33 @@ export async function resyncAccountGroups(
 // or no chip is connected — and best-effort null on no picture / privacy.
 export async function fetchGroupPhotoUrl(
   accountId: string,
+  groupId: string,
   groupJid: string,
 ): Promise<string | null> {
   const rt = controlsRuntimeForAccount(accountId);
   if (!rt) return null; // split deploy / orchestration not here
-  // First CONNECTED chip (open socket). allChips includes qr_pending/down chips;
-  // we need an operable one to actually reach WhatsApp.
-  const chipId = rt.connectedChips()[0];
-  if (!chipId) return null; // nothing live to ask
+  const connected = rt.connectedChips();
+  if (connected.length === 0) return null; // nothing live to ask
+  // The photo can only be read by a chip that is actually a MEMBER of the group —
+  // a connected NON-member just fails. So pick a CONNECTED chip that participates
+  // in THIS group; null when none (→ the web shows initials until a member chip
+  // reconnects).
+  const members = await withAccount(
+    accountId,
+    (tx) =>
+      tx.chipGroup.findMany({
+        where: {
+          accountId,
+          groupId,
+          participates: true,
+          chipId: { in: connected },
+        },
+        select: { chipId: true },
+      }),
+    prisma,
+  );
+  const chipId = members[0]?.chipId;
+  if (!chipId) return null; // no connected chip is a member of this group
   const transport = rt.transportByChip(chipId);
   if (!transport) return null;
   return transport.profilePictureUrl(groupJid).catch(() => null);
