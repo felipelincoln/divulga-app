@@ -23,6 +23,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { withAccount } from "@divulga/db";
+import { campaignJobId } from "@divulga/domain";
 import { resyncAccountGroups } from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
@@ -122,6 +123,114 @@ export const groupsRouter = router({
       );
       if (!g) throw new TRPCError({ code: "NOT_FOUND", message: "grupo não encontrado" });
       return g;
+    }),
+
+  // ── SENDS to this group (the bot's dispatches) — chat-thread source ──────────
+  // Pivots campaigns.dispatches by GROUP: pages the links whose stored fan-out
+  // targeted this group, mints the deterministic job_id per (link → group), and
+  // resolves the dispatch (when + which chip) + job state + campaign name. Newest
+  // first (the UI reverses it for the chat thread).
+  dispatches: publicProcedure
+    .input(z.object({ groupId: z.string().uuid() }).merge(cursorInput))
+    .query(async ({ ctx, input }) => {
+      const limit = input.limit ?? 50;
+
+      const links = await withAccount(
+        ctx.accountId,
+        (tx) =>
+          tx.campaignLinkStatus.findMany({
+            where: {
+              accountId: ctx.accountId,
+              targetGroups: { has: input.groupId },
+            },
+            orderBy: { id: "desc" },
+            take: limit + 1,
+            ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
+            select: {
+              id: true,
+              rawLink: true,
+              canonicalProductId: true,
+              cooldownCycle: true,
+              campaignId: true,
+              createdAt: true,
+            },
+          }),
+        ctx.db,
+      );
+
+      const hasMore = links.length > limit;
+      const page = hasMore ? links.slice(0, limit) : links;
+
+      // Mint the deterministic job_id for each (link → this group).
+      const withJob = page.map((l) => ({
+        l,
+        jobId:
+          l.canonicalProductId !== null && l.cooldownCycle !== null
+            ? campaignJobId({
+                accountId: ctx.accountId,
+                canonicalProductId: l.canonicalProductId,
+                groupId: input.groupId,
+                cycle: l.cooldownCycle,
+              })
+            : null,
+      }));
+
+      const jobIds = [
+        ...new Set(
+          withJob
+            .map((w) => w.jobId)
+            .filter((x): x is NonNullable<typeof x> => x !== null),
+        ),
+      ];
+      const campaignIds = [...new Set(page.map((l) => l.campaignId))];
+
+      // Empty `in: []` matches nothing → no ternary needed (keeps the inferred
+      // Prisma select payload types intact, incl. the `chip` relation).
+      const [jobs, dispatchRows, campaigns] = await withAccount(
+        ctx.accountId,
+        (tx) =>
+          Promise.all([
+            tx.job.findMany({
+              where: { accountId: ctx.accountId, jobId: { in: jobIds } },
+              select: { jobId: true, state: true },
+            }),
+            tx.dispatch.findMany({
+              where: { accountId: ctx.accountId, jobId: { in: jobIds } },
+              select: {
+                jobId: true,
+                despachadoEm: true,
+                chip: { select: { label: true } },
+              },
+            }),
+            tx.campaign.findMany({
+              where: { id: { in: campaignIds } },
+              select: { id: true, name: true },
+            }),
+          ]),
+        ctx.db,
+      );
+
+      const stateByJob = new Map(jobs.map((j) => [j.jobId, j.state]));
+      const dispatchByJob = new Map(dispatchRows.map((d) => [d.jobId, d]));
+      const nameByCampaign = new Map(campaigns.map((c) => [c.id, c.name]));
+
+      const items = withJob.map(({ l, jobId }) => {
+        const d = jobId !== null ? (dispatchByJob.get(jobId) ?? null) : null;
+        return {
+          linkStatusId: l.id,
+          rawLink: l.rawLink,
+          campaignName: nameByCampaign.get(l.campaignId) ?? "Campanha",
+          chipLabel: d?.chip.label ?? null,
+          occurredAt: d?.despachadoEm ?? l.createdAt,
+          delivered: d !== null,
+          state: jobId !== null ? (stateByJob.get(jobId) ?? null) : null,
+        };
+      });
+
+      return {
+        items,
+        nextCursor: hasMore ? page[page.length - 1]!.id : undefined,
+      };
     }),
 
   // ── EDIT (partial PATCH — only real schema columns) ─────────────────────────
