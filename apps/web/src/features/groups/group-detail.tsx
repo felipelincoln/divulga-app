@@ -261,7 +261,7 @@ export function GroupDetail({
               <div key={`${s.linkStatusId}-${i}`} className='space-y-2'>
                 {showDay ? (
                   <div className='flex justify-center py-1'>
-                    <span className='rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground'>
+                    <span className='whitespace-nowrap rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground'>
                       {dayLabel(at)}
                     </span>
                   </div>
@@ -277,11 +277,11 @@ export function GroupDetail({
                       {s.rawLink}
                     </a>
                     <div className='mt-1 flex items-center justify-end gap-1 text-[10px] text-primary-foreground/70'>
-                      <span className='truncate'>
+                      <span className='min-w-0 truncate'>
                         {s.campaignName}
                         {s.chipLabel ? ` · ${s.chipLabel}` : ''}
                       </span>
-                      <span>· {time(at)}</span>
+                      <span className='whitespace-nowrap'>· {time(at)}</span>
                       {s.delivered ? (
                         <CheckCheck className='size-3 shrink-0' />
                       ) : (

@@ -203,7 +203,7 @@ export const groupsRouter = router({
               },
             }),
             tx.campaign.findMany({
-              where: { id: { in: campaignIds } },
+              where: { accountId: ctx.accountId, id: { in: campaignIds } },
               select: { id: true, name: true },
             }),
           ]),

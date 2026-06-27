@@ -92,7 +92,10 @@ export function Groups() {
                 onClick={() => resync.mutate()}
                 disabled={resync.isPending}
               >
-                <RefreshCw className={cn(resync.isPending && 'animate-spin')} />
+                <RefreshCw
+                  aria-hidden='true'
+                  className={cn(resync.isPending && 'animate-spin')}
+                />
                 Atualizar
               </Button>
             </div>
@@ -149,6 +152,7 @@ export function Groups() {
                       <button
                         type='button'
                         onClick={() => select(g.id)}
+                        aria-current={selectedId === g.id ? 'true' : undefined}
                         className={cn(
                           'w-full rounded-md px-3 py-2 text-start transition-colors hover:bg-accent',
                           selectedId === g.id && 'bg-accent'
