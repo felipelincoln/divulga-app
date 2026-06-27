@@ -62,6 +62,11 @@ export async function createServer(opts: CreateServerOpts = {}): Promise<Fastify
     logger: opts.logger ?? false,
     // tRPC mutation bodies can grow (pasting many links).
     bodyLimit: 5 * 1024 * 1024,
+    // httpBatchLink packs every batched query's procedure into the URL PATH
+    // (`/trpc/groups.photo,groups.photo,...`). Fastify's default maxParamLength
+    // (100) rejects a big batch → 404 "Route not found". Raise it so large page
+    // batches (e.g. the lazy group avatars) resolve in a single request.
+    maxParamLength: 15_000,
   });
 
   // tRPC plugin under /trpc. The adapter builds the per-request ctx with {req,res}.
