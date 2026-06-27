@@ -12,7 +12,7 @@
 
 export const PACKAGE_NAME = "@divulga/queue";
 
-export { createQueue } from "./queue.js";
+export { createQueue, terminalPendingJobs } from "./queue.js";
 export type {
   Queue,
   DepositResult,

@@ -65,6 +65,36 @@ interface JobRow {
   terminal_reason: string | null;
 }
 
+/**
+ * Terminal the PENDING + UNLOCKED jobs matching `where` (a disabled/left group's
+ * links, a producer cancel, …): row -> state=not_delivered + reason, durable
+ * jobTombstone finalState=cancelled. THE single home for the cancel-tombstone write.
+ * M2-safe: updateMany the still pending+unlocked rows FIRST, then re-read by the
+ * just-set `reason` to tombstone — a job leased between the two never gets an orphan
+ * tombstone, and re-runs stay idempotent (skipDuplicates). Returns the cancelled ids.
+ */
+export async function terminalPendingJobs(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  where: Prisma.JobWhereInput,
+  reason: string,
+): Promise<string[]> {
+  const upd = await tx.job.updateMany({
+    where: { accountId, ...where, state: "pending", lockedBy: null },
+    data: { state: "not_delivered", terminalReason: reason },
+  });
+  if (upd.count === 0) return [];
+  const cancelled = await tx.job.findMany({
+    where: { accountId, ...where, state: "not_delivered", terminalReason: reason },
+    select: { jobId: true },
+  });
+  await tx.jobTombstone.createMany({
+    data: cancelled.map((j) => ({ jobId: j.jobId, accountId, finalState: "cancelled" as const })),
+    skipDuplicates: true,
+  });
+  return cancelled.map((j) => j.jobId);
+}
+
 class QueueImpl implements Queue {
   private readonly db: PrismaClient;
   private readonly now: () => Date;
@@ -181,49 +211,36 @@ class QueueImpl implements Queue {
           },
         });
 
+        // Only the PENDING + UNLOCKED targets are eligible — anything claimed or
+        // already terminal belongs to the consumer (ack/nack) and goes to `ignored`.
+        // terminalPendingJobs re-asserts state="pending"/lockedBy=null under the TX,
+        // so a job claimed between this read and the write is NOT in cancelledIds.
+        const eligible = targets.filter(
+          (p) => p.state === "pending" && p.lockedBy === null,
+        );
+        const cancelledIds = eligible.length
+          ? await terminalPendingJobs(
+              tx,
+              account_id,
+              { jobId: { in: eligible.map((p) => p.jobId) } },
+              "cancelled by producer",
+            )
+          : [];
+        const cancelledSet = new Set(cancelledIds);
+
         const cancelled: JobId[] = [];
         const ignored: JobId[] = [];
         const feedback: TerminalFeedback[] = [];
 
         for (const p of targets) {
-          // Only cancel what is VISIBLE (pending, not claimed). Already terminal
-          // or claimed (locked_by set) → the decision belongs to the consumer
-          // (ack/nack).
-          if (p.state !== "pending" || p.lockedBy !== null) {
+          if (cancelledSet.has(p.jobId)) {
+            cancelled.push(p.jobId as JobId);
+            feedback.push(
+              buildFeedback(p, account_id, "not_delivered", "cancelled", now),
+            );
+          } else {
             ignored.push(p.jobId as JobId);
-            continue;
           }
-          // CAS: only affects `pending` rows that are NOT claimed (locked_by NULL).
-          const upd = await tx.job.updateMany({
-            where: {
-              jobId: p.jobId,
-              state: "pending",
-              lockedBy: null,
-            },
-            data: {
-              state: "not_delivered",
-              terminalReason: "cancelled by producer",
-            },
-          });
-          if (upd.count === 0) {
-            // cancel vs. consume race: got claimed (locked_by set) or became
-            // terminal between the read and the write.
-            ignored.push(p.jobId as JobId);
-            continue;
-          }
-          // Durable tombstone → replay becomes a no-op.
-          await tx.jobTombstone.create({
-            data: {
-              jobId: p.jobId,
-              accountId: account_id,
-              finalState: "cancelled",
-              terminalizedAt: now,
-            },
-          });
-          cancelled.push(p.jobId as JobId);
-          feedback.push(
-            buildFeedback(p, account_id, "not_delivered", "cancelled", now),
-          );
         }
 
         return { cancelled, ignored, feedback };
