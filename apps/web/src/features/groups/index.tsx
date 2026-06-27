@@ -7,7 +7,10 @@ import {
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
   AlertCircle,
+  ArrowLeft,
+  ChevronRight,
   Loader2,
+  PowerOff,
   RefreshCw,
   Search as SearchIcon,
   Users2,
@@ -33,7 +36,9 @@ export function Groups() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const { group: selectedId } = useSearch({ from: '/_authenticated/groups/' })
+  const { group: selectedId, disabled: disabledView } = useSearch({
+    from: '/_authenticated/groups/',
+  })
 
   // Debounced SERVER-side search (spans all groups, not just the loaded pages).
   const [q, setQ] = useState('')
@@ -55,7 +60,12 @@ export function Groups() {
     trpc.groups.list.infiniteQueryOptions(
       // Small page size → the avatar fetch burst is bounded to one page (each row
       // fetches its photo on mount); more pages load (and fetch) only as you scroll.
-      { search: search || undefined, limit: 25 },
+      {
+        search: search || undefined,
+        limit: 25,
+        // Active groups by default; the "Desabilitados" view shows disabled ones.
+        state: disabledView ? 'disabled' : 'active',
+      },
       { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
     )
   )
@@ -66,8 +76,14 @@ export function Groups() {
   const selected = items.find((g) => g.id === selectedId)
 
   const select = (id: string) =>
-    navigate({ to: '/groups', search: { group: id } })
-  const clear = () => navigate({ to: '/groups', search: {} })
+    navigate({ to: '/groups', search: (prev) => ({ ...prev, group: id }) })
+  const clear = () =>
+    navigate({ to: '/groups', search: (prev) => ({ ...prev, group: undefined }) })
+  // "Desabilitados" view (à la WhatsApp's Archived): swaps the left list to the
+  // disabled groups. Selecting/closing keeps it; the back arrow returns to active.
+  const openDisabled = () =>
+    navigate({ to: '/groups', search: { disabled: true } })
+  const backToActive = () => navigate({ to: '/groups', search: {} })
 
   // Infinite scroll: load more as the sentinel nears the viewport.
   const sentinelRef = useRef<HTMLDivElement>(null)
@@ -120,21 +136,38 @@ export function Groups() {
               selectedId && 'hidden sm:flex'
             )}
           >
-            <div className='mb-3 flex items-center justify-between gap-2'>
-              <h1 className='text-2xl font-bold tracking-tight'>Grupos</h1>
-              <Button
-                variant='outline'
-                size='sm'
-                onClick={() => resync.mutate()}
-                disabled={resync.isPending}
-              >
-                <RefreshCw
-                  aria-hidden='true'
-                  className={cn(resync.isPending && 'animate-spin')}
-                />
-                Atualizar
-              </Button>
-            </div>
+            {disabledView ? (
+              <div className='mb-3 flex items-center gap-2'>
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-8'
+                  onClick={backToActive}
+                >
+                  <ArrowLeft />
+                  <span className='sr-only'>Voltar</span>
+                </Button>
+                <h1 className='text-2xl font-bold tracking-tight'>
+                  Desabilitados
+                </h1>
+              </div>
+            ) : (
+              <div className='mb-3 flex items-center justify-between gap-2'>
+                <h1 className='text-2xl font-bold tracking-tight'>Grupos</h1>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={() => resync.mutate()}
+                  disabled={resync.isPending}
+                >
+                  <RefreshCw
+                    aria-hidden='true'
+                    className={cn(resync.isPending && 'animate-spin')}
+                  />
+                  Atualizar
+                </Button>
+              </div>
+            )}
 
             <div className='relative mb-3'>
               <label htmlFor='group-search' className='sr-only'>
@@ -151,6 +184,21 @@ export function Groups() {
             </div>
 
             <div className='-mx-1 flex-1 overflow-y-auto px-1'>
+              {!disabledView ? (
+                <button
+                  type='button'
+                  onClick={openDisabled}
+                  className='mb-1 flex w-full items-center gap-3 rounded-md px-3 py-2 text-start transition-colors hover:bg-accent'
+                >
+                  <span className='flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground'>
+                    <PowerOff className='size-4' />
+                  </span>
+                  <span className='flex-1 text-sm font-medium'>
+                    Desabilitados
+                  </span>
+                  <ChevronRight className='size-4 shrink-0 text-muted-foreground' />
+                </button>
+              ) : null}
               {isLoading ? (
                 <div className='space-y-1'>
                   {Array.from({ length: 8 }).map((_, i) => (
@@ -210,7 +258,9 @@ export function Groups() {
                   ) : null}
                   {!search && items.length === 0 ? (
                     <p className='px-3 py-8 text-center text-xs text-muted-foreground'>
-                      Nenhum grupo. Conecte um chip e toque em Atualizar.
+                      {disabledView
+                        ? 'Nenhum grupo desabilitado.'
+                        : 'Nenhum grupo. Conecte um chip e toque em Atualizar.'}
                     </p>
                   ) : null}
                 </>
