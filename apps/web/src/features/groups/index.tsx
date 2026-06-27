@@ -61,7 +61,7 @@ export function Groups() {
       // Small page size → the avatar fetch burst is bounded to one page (each row
       // fetches its photo on mount); more pages load (and fetch) only as you scroll.
       {
-        search: search || undefined,
+        search: disabledView ? undefined : search || undefined,
         limit: 25,
         // Active groups by default; the "Desabilitados" view shows disabled ones.
         state: disabledView ? 'disabled' : 'active',
@@ -147,7 +147,7 @@ export function Groups() {
                   <ArrowLeft />
                   <span className='sr-only'>Voltar</span>
                 </Button>
-                <h1 className='text-2xl font-bold tracking-tight'>
+                <h1 className='text-lg font-semibold tracking-tight'>
                   Desabilitados
                 </h1>
               </div>
@@ -169,19 +169,26 @@ export function Groups() {
               </div>
             )}
 
-            <div className='relative mb-3'>
-              <label htmlFor='group-search' className='sr-only'>
-                Buscar grupo
-              </label>
-              <SearchIcon className='pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-              <Input
-                id='group-search'
-                placeholder='Buscar grupo…'
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                className='ps-8'
-              />
-            </div>
+            {disabledView ? (
+              <p className='mb-3 px-1 text-xs text-muted-foreground'>
+                Nenhum chip tem permissão de leitura ou escrita em grupos
+                desabilitados.
+              </p>
+            ) : (
+              <div className='relative mb-3'>
+                <label htmlFor='group-search' className='sr-only'>
+                  Buscar grupo
+                </label>
+                <SearchIcon className='pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
+                <Input
+                  id='group-search'
+                  placeholder='Buscar grupo…'
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  className='ps-8'
+                />
+              </div>
+            )}
 
             <div className='-mx-1 flex-1 overflow-y-auto px-1'>
               {!disabledView ? (
