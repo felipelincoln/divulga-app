@@ -32,14 +32,28 @@ export interface InventorySnapshot {
   sellerCommissionRate: number | null;
 }
 
+/**
+ * Normalize free text from Shopee for storage AND search: collapse every run of
+ * whitespace — INCLUDING the non-breaking space (U+00A0) Shopee shop names frequently
+ * carry — into a single regular space, then trim (empty → null). JS `\s` already covers
+ * U+00A0 and the other Unicode spaces. Without this, a shop stored as "six<NBSP>fashion"
+ * never matches a user typing "six fashion" with an ordinary space. Apply the SAME
+ * function to the stored value and the search term so both sides agree.
+ */
+export function normalizeText(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  return cleaned.length === 0 ? null : cleaned;
+}
+
 export function snapshotFromProduct(product: CanonicalProduct): InventorySnapshot {
   return {
     shopId: product.shopId,
     itemId: product.itemId,
-    name: product.name,
+    name: normalizeText(product.name),
     priceMin: product.priceMin,
     commissionRate: product.commissionRate,
-    shopName: product.shopName,
+    shopName: normalizeText(product.shopName),
     imageUrl: product.imageUrl,
     isOfficial: product.isOfficial ?? false,
     sellerCommissionRate: product.sellerCommissionRate ?? null,

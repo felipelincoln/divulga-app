@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { Prisma } from "@divulga/db";
 
 import {
+  normalizeText,
   productThumbKey,
   snapshotFromProduct,
   toInventoryItem,
@@ -65,6 +66,32 @@ describe("snapshotFromProduct", () => {
     expect(snap.name).toBeNull();
     expect(snap.priceMin).toBeNull();
     expect(snap.isOfficial).toBe(false);
+  });
+
+  it("normalizes NBSP/whitespace in name + shopName so a normal-space search matches", () => {
+    const snap = snapshotFromProduct({
+      ...base,
+      name: "Blusa\u00a0Feminina",
+      shopName: "six\u00a0fashion",
+    });
+    expect(snap.name).toBe("Blusa Feminina");
+    expect(snap.shopName).toBe("six fashion");
+  });
+});
+
+describe("normalizeText — whitespace hygiene for storage + search", () => {
+  it("collapses a non-breaking space (U+00A0) to a regular space", () => {
+    expect(normalizeText("six\u00a0fashion")).toBe("six fashion");
+  });
+
+  it("collapses runs of mixed whitespace and trims the ends", () => {
+    expect(normalizeText("  Loja \t\n Legal  ")).toBe("Loja Legal");
+  });
+
+  it("null / undefined / blank-only → null", () => {
+    expect(normalizeText(null)).toBeNull();
+    expect(normalizeText(undefined)).toBeNull();
+    expect(normalizeText("  \u00a0 ")).toBeNull();
   });
 });
 

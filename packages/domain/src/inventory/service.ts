@@ -12,6 +12,7 @@ import { composeThumbnail, type CanonicalProduct } from "@divulga/shopee";
 
 import { inventoryStorage, thumbUrlResolver } from "./storage.js";
 import {
+  normalizeText,
   productThumbKey,
   snapshotFromProduct,
   toInventoryItem,
@@ -125,7 +126,9 @@ export async function listInventory(
   client: PrismaClient = prismaSingleton,
 ): Promise<{ items: InventoryItem[]; nextCursor?: string }> {
   const limit = opts.limit ?? 50;
-  const search = opts.search?.trim();
+  // Normalize the term the SAME way stored text is normalized (NBSP → space, collapse,
+  // trim) so "six fashion" matches a shop stored from Shopee as "six<NBSP>fashion".
+  const search = normalizeText(opts.search);
   const rows = await withAccount(
     accountId,
     (tx) =>
