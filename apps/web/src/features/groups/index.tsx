@@ -20,6 +20,7 @@ import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -191,19 +192,22 @@ export function Groups() {
 
             <div className='-mx-1 flex-1 overflow-y-auto px-1'>
               {!disabledView ? (
-                <button
-                  type='button'
-                  onClick={openDisabled}
-                  className='mb-1 flex w-full items-center gap-3 rounded-md px-3 py-2 text-start transition-colors hover:bg-accent'
-                >
-                  <span className='flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground'>
-                    <PowerOff className='size-4' />
-                  </span>
-                  <span className='flex-1 text-sm font-medium'>
-                    Desabilitados
-                  </span>
-                  <ChevronRight className='size-4 shrink-0 text-muted-foreground' />
-                </button>
+                <>
+                  <button
+                    type='button'
+                    onClick={openDisabled}
+                    className='flex w-full items-center gap-3 rounded-md px-3 py-2 text-start transition-colors hover:bg-accent'
+                  >
+                    <span className='flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground'>
+                      <PowerOff className='size-4' />
+                    </span>
+                    <span className='flex-1 text-sm font-medium'>
+                      Desabilitados
+                    </span>
+                    <ChevronRight className='size-4 shrink-0 text-muted-foreground' />
+                  </button>
+                  <Separator className='my-1' />
+                </>
               ) : null}
               {isLoading ? (
                 <div className='space-y-1'>
@@ -227,7 +231,7 @@ export function Groups() {
                 </div>
               ) : (
                 <>
-                  <ul className='space-y-1'>
+                  <ul>
                     {items.map((g) => (
                       <li key={g.id}>
                         <button
@@ -251,6 +255,7 @@ export function Groups() {
                             </div>
                           </div>
                         </button>
+                        <Separator className='my-1' />
                       </li>
                     ))}
                   </ul>
