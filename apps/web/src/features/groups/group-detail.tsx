@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
@@ -128,7 +128,7 @@ export function GroupDetail({
     isFetchingNextPage,
   } = useInfiniteQuery(
     trpc.groups.dispatches.infiniteQueryOptions(
-      { groupId: group.id },
+      { groupId: group.id, limit: 30 },
       { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
     )
   )
@@ -179,11 +179,42 @@ export function GroupDetail({
   // change / first load). useLayoutEffect + scrollTop = scrollHeight avoids a
   // top-flash and is reliable once the day sections + bubbles have laid out.
   const scrollRef = useRef<HTMLDivElement>(null)
+  // While loading OLDER messages, remember the distance from the bottom: it's
+  // invariant under a top prepend, so restoring it keeps the same message under the
+  // cursor (no jump). null = no older-load in flight.
+  const pinnedFromBottomRef = useRef<number | null>(null)
+
   useLayoutEffect(() => {
     if (isLoading) return
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
+    pinnedFromBottomRef.current = null // a fresh (re)load cancels any pending older-anchor
   }, [group.id, isLoading])
+
+  // Reverse infinite scroll: nearing the TOP auto-loads OLDER sends. A plain scroll
+  // listener (not IntersectionObserver) — it fires on programmatic scroll too and is a
+  // cheap passive scrollTop check.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      if (el.scrollTop < 120 && hasNextPage && !isFetchingNextPage) {
+        // Anchor to the bottom BEFORE the prepend so the viewport doesn't jump.
+        pinnedFromBottomRef.current = el.scrollHeight - el.scrollTop
+        void fetchNextPage()
+      }
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+
+  // After older messages prepend, restore the bottom-anchored position (before paint).
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || pinnedFromBottomRef.current == null) return
+    el.scrollTop = el.scrollHeight - pinnedFromBottomRef.current
+    pinnedFromBottomRef.current = null
+  }, [sends.length])
 
   return (
     <div className='flex h-full flex-col'>
@@ -247,16 +278,12 @@ export function GroupDetail({
         className='min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pt-4 pb-6'
       >
         {hasNextPage ? (
-          <div className='flex justify-center'>
-            <Button
-              variant='ghost'
-              size='sm'
-              disabled={isFetchingNextPage}
-              onClick={() => void fetchNextPage()}
-            >
-              {isFetchingNextPage ? <Loader2 className='animate-spin' /> : null}
-              Carregar mais antigas
-            </Button>
+          // "Loading older" indicator. Fixed height so toggling the spinner never
+          // shifts the thread.
+          <div className='flex h-6 items-center justify-center'>
+            {isFetchingNextPage ? (
+              <Loader2 className='size-4 animate-spin text-muted-foreground' />
+            ) : null}
           </div>
         ) : null}
 
