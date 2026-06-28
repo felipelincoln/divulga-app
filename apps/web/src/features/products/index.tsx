@@ -317,35 +317,33 @@ export function Products() {
                       rel='noreferrer'
                       className='flex flex-col overflow-hidden rounded-lg border transition-shadow hover:shadow-md'
                     >
-                      <div className='relative'>
-                        <ProductThumb product={p} />
-                        {p.isOfficial ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-[#d0011b] px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
-                                <BadgeCheck className='size-3' />
-                                Oficial
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>Loja Oficial</TooltipContent>
-                          </Tooltip>
-                        ) : null}
-                        {p.sellerCommissionRate && p.sellerCommissionRate > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
-                                <Zap className='size-3' />
-                                Extra
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              Comissão extra {pct(p.sellerCommissionRate)}
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : null}
-                      </div>
+                      <ProductThumb product={p} />
                       <div className='flex flex-1 flex-col gap-1 p-3'>
                         <div className='line-clamp-2 text-sm font-medium'>
+                          {p.isOfficial ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className='me-1 inline whitespace-nowrap rounded bg-[#d0011b] px-1 py-0.5 text-[10px] font-semibold text-white'>
+                                  <BadgeCheck className='mr-0.5 inline size-3 align-[-2px]' />
+                                  Oficial
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>Loja Oficial</TooltipContent>
+                            </Tooltip>
+                          ) : null}
+                          {p.sellerCommissionRate && p.sellerCommissionRate > 0 ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className='me-1 inline whitespace-nowrap rounded bg-emerald-600 px-1 py-0.5 text-[10px] font-semibold text-white'>
+                                  <Zap className='mr-0.5 inline size-3 align-[-2px]' />
+                                  Extra
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                Comissão extra {pct(p.sellerCommissionRate)}
+                              </TooltipContent>
+                            </Tooltip>
+                          ) : null}
                           {p.name ?? 'Produto sem nome'}
                         </div>
                         <div className='mt-auto pt-1'>
