@@ -265,6 +265,7 @@ model Account {
   variables              Variable[]
   coupons                Coupon[]
   couponsV2              CouponV2[]
+  variablesV2            VariableV2[]
   jobs                   Job[]
   blasts                 Blast[]
   cooldownReservations   CooldownReservation[]
@@ -833,6 +834,27 @@ model VariableValue {
 
   @@index([variableId])
   @@map("variable_value")
+}
+
+/// VARIÁVEIS NOVAS (textos alternados $name) — FOUNDATION, ainda NÃO ligado a template.
+/// Coexiste com `variable`/`variable_value` legados até o redesign de templates.
+/// `name` = identificador (o token é $name); `values` = lista — sorteia 1 por envio,
+/// determinístico por seed (drawVariableValue em @divulga/contracts). Modelo simples.
+model VariableV2 {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+
+  name   String
+  values String[]
+
+  archivedAt DateTime? @map("archived_at") // soft-delete (nunca hard-delete)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([accountId, name])
+  @@map("variable_v2")
 }
 
 /// Biblioteca manual por-tenant (Shopee não tem endpoint de coupon).

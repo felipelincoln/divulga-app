@@ -33,6 +33,12 @@ export * from "./inventory/index.js";
 // redesign); coexists with the legacy `coupon` until then.
 export * from "./coupons/index.js";
 
+// VARIABLES module — the single owner of variable_v2 (the NEW per-account variable
+// library: $name → one of N values, deterministic draw per send). CRUD + soft-delete;
+// pure rules (validate + drawVariableValue) in @divulga/contracts. FOUNDATION — not wired
+// to template/assembly yet; coexists with the legacy variable/variable_value until then.
+export * from "./variables/index.js";
+
 // CONTROLS module — Force (ignores cooldown, forcado_seq) + Revert (cancel by
 // batch_id + revoke + revoke-on-confirm), idempotent.
 export * from "./controls/index.js";

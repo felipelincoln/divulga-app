@@ -15,7 +15,6 @@ export {
 
 export {
   rowToCoupon,
-  rowToConfig,
   type CouponItem,
   type CouponRow,
 } from "./shape.js";

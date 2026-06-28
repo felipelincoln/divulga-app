@@ -16,6 +16,8 @@
 //                 SINGLE source of truth so no module re-derives group logic
 //  - coupons    : the canonical COUPON rules (apply math, applicability, pickBestCoupon)
 //                 for the new coupon library — FOUNDATION, not wired yet
+//  - variables  : the canonical VARIABLE rules (validate + deterministic value draw)
+//                 for the new variable library — FOUNDATION, not wired yet
 
 export const PACKAGE_NAME = "@divulga/contracts";
 
@@ -29,3 +31,4 @@ export * from "./feedback.js";
 export * from "./transport.js";
 export * from "./groups.js";
 export * from "./coupons.js";
+export * from "./variables.js";
