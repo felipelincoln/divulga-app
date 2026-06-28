@@ -132,7 +132,16 @@ export async function listInventory(
       tx.productInventory.findMany({
         where: {
           accountId,
-          ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+          // Match the product name OR the shop name (e.g. "Stanley" finds the Stanley
+          // store's products even when the term isn't in the product title).
+          ...(search
+            ? {
+                OR: [
+                  { name: { contains: search, mode: "insensitive" as const } },
+                  { shopName: { contains: search, mode: "insensitive" as const } },
+                ],
+              }
+            : {}),
           ...(opts.onlyOfficial ? { isOfficial: true } : {}),
           ...(opts.onlyExtra ? { sellerCommissionRate: { gt: 0 } } : {}),
         },
