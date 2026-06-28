@@ -7,6 +7,7 @@ import {
   Smartphone,
   Users,
   Ticket,
+  Package,
   Link2,
   Settings,
   UserCog,
@@ -45,6 +46,7 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Números', url: '/numbers', icon: Smartphone },
         { title: 'Grupos', url: '/groups', icon: Users },
+        { title: 'Produtos', url: '/products', icon: Package },
         { title: 'Cupons', url: '/coupons', icon: Ticket },
         { title: 'Convites', url: '/invites', icon: Link2 },
       ],

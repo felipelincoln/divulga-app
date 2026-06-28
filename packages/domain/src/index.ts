@@ -21,6 +21,12 @@ export * from "./assembly/index.js";
 // pending + claimable — no outbox/relay; the GCRA gate (queue) owns cadence.
 export * from "./producers/index.js";
 
+// INVENTORY module — the single owner of product_inventory (per-account product
+// catalog). WRITE (captureInventoryItem, from the producer resolve) + READ
+// (listInventory/getInventoryItem, for the API + future preview/message rendering) +
+// backfill. Thumb composed via @divulga/shopee, persisted to object storage.
+export * from "./inventory/index.js";
+
 // CONTROLS module — Force (ignores cooldown, forcado_seq) + Revert (cancel by
 // batch_id + revoke + revoke-on-confirm), idempotent.
 export * from "./controls/index.js";

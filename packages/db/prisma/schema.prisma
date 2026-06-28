@@ -276,6 +276,7 @@ model Account {
   ingestionDedups        IngestionDedup[]
   jobTombstones          JobTombstone[]
   chipDurableOutbounds   ChipOutboundDurable[]
+  productInventory       ProductInventory[]
 
   @@map("account")
 }
@@ -626,6 +627,7 @@ model CanonicalProduct {
   campaignLinkStatuses CampaignLinkStatus[]
   cooldownReservations CooldownReservation[]
   forceActions         ForceAction[]
+  inventoryItems       ProductInventory[]
 
   @@unique([shopId, itemId])
   @@map("canonical_product")
@@ -665,6 +667,51 @@ model ResolutionCache {
 
   @@id([accountId, rawLinkHash])
   @@map("resolution_cache")
+}
+
+/// Inventário de produtos POR CONTA — todo link enviado entra aqui (catálogo
+/// DEDUPLICADO por produto: @@unique account×produto; o upsert incrementa
+/// times_sent a cada envio). Snapshot ESTÁTICO dos dados no momento da captura —
+/// sobrevive ao TTL-eviction do canonical_product (compartilhado cross-account) e a
+/// um `degraded` futuro; refresh só num re-resolve "rico" do mesmo produto. A thumb
+/// persistida vai pro storage (MinIO/S3) e a object-key fica em thumbStorageRef.
+/// Escrita SEMPRE sob withAccount (RLS por account_id).
+model ProductInventory {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+
+  canonicalProductId String           @map("canonical_product_id")
+  canonicalProduct   CanonicalProduct @relation(fields: [canonicalProductId], references: [id])
+
+  // Snapshot denormalizado (estático) do produto no momento da captura.
+  shopId         BigInt   @map("shop_id")
+  itemId         BigInt   @map("item_id")
+  name           String?
+  priceMin       Decimal? @map("price_min") @db.Decimal(12, 2)
+  commissionRate Decimal? @map("commission_rate") @db.Decimal(12, 4)
+  shopName       String?  @map("shop_name")
+  imageUrl       String?  @map("image_url")
+
+  // Loja Oficial (Shopee Mall): shopType da API contém 1. Snapshot estático.
+  isOfficial Boolean @default(false) @map("is_official")
+
+  // Comissão Extra do vendedor (sellerCommissionRate da API), fração; > 0 → paga extra.
+  sellerCommissionRate Decimal? @map("seller_commission_rate") @db.Decimal(12, 4)
+
+  // Object-key da thumb no storage (MinIO/S3); null até o upload best-effort rodar.
+  thumbStorageRef String? @map("thumb_storage_ref")
+
+  firstSeenAt DateTime  @default(now()) @map("first_seen_at")
+  lastSentAt  DateTime? @map("last_sent_at")
+  timesSent   Int       @default(0) @map("times_sent")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([accountId, canonicalProductId])
+  @@index([accountId, lastSentAt])
+  @@map("product_inventory")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

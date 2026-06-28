@@ -24,6 +24,7 @@
     "@divulga/db": "workspace:*",
     "@divulga/queue": "workspace:*",
     "@divulga/shopee": "workspace:*",
+    "@divulga/storage": "workspace:*",
     "@divulga/transport": "workspace:*"
   }
 }

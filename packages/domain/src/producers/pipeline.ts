@@ -30,6 +30,7 @@ import {
   registerSubidCampaignMap,
   ShopeeError,
 } from "@divulga/shopee";
+import { captureInventoryItem } from "../inventory/index.js";
 import type { CanonicalProduct as ShopeeProduct } from "@divulga/shopee";
 import type { Job } from "@divulga/contracts";
 
@@ -118,6 +119,10 @@ async function resolve(
     { outcome: "resolved", canonicalProductId },
     deps.db,
   );
+  // INVENTORY: every resolved link enters the per-account catalog (snapshot +
+  // times_sent + thumbnail to storage). Best-effort — never throws, so it cannot
+  // break the per-group fan-out that follows.
+  await captureInventoryItem(accountId, canonicalProductId, outcome.product, deps.db);
   return { ok: true, canonicalProductId, product: outcome.product };
 }
 

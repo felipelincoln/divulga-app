@@ -16,6 +16,7 @@ import { notificationsRouter } from "./routers/notifications.js";
 import { invitesRouter } from "./routers/invites.js";
 import { configRouter } from "./routers/config.js";
 import { homeRouter } from "./routers/home.js";
+import { productsRouter } from "./routers/products.js";
 
 export const appRouter = router({
   // EXEMPLARS (complete).
@@ -30,6 +31,7 @@ export const appRouter = router({
   notifications: notificationsRouter,
   invites: invitesRouter,
   config: configRouter,
+  products: productsRouter,
 });
 
 /** The root router's type — imported by the client for end-to-end inference. */

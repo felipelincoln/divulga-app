@@ -9,6 +9,7 @@
     { "path": "../db" },
     { "path": "../queue" },
     { "path": "../shopee" },
+    { "path": "../storage" },
     { "path": "../transport" }
   ],
   "include": ["src/**/*"]
