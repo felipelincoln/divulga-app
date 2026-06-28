@@ -14,6 +14,8 @@
 //  - transport  : the Transport interface (raw hooks) + the hooks' payloads
 //  - groups     : the canonical GROUP rules (eligibility / inert / freeze) — the
 //                 SINGLE source of truth so no module re-derives group logic
+//  - coupons    : the canonical COUPON rules (apply math, applicability, pickBestCoupon)
+//                 for the new coupon library — FOUNDATION, not wired yet
 
 export const PACKAGE_NAME = "@divulga/contracts";
 
@@ -26,3 +28,4 @@ export * from "./job.js";
 export * from "./feedback.js";
 export * from "./transport.js";
 export * from "./groups.js";
+export * from "./coupons.js";

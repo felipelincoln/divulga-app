@@ -139,6 +139,12 @@ enum CouponStatus {
   inactive
 }
 
+/// Tipo do CUPOM NOVO (CouponV2): desconto fixo em R$ ou percentual com teto.
+enum CouponKind {
+  fixed
+  percentage
+}
+
 /// Source do job — metadado OPACO (contracts ORIGEM_TIPO).
 enum Source {
   campaign
@@ -258,6 +264,7 @@ model Account {
   affiliateLinkCaches    AffiliateLinkCache[]
   variables              Variable[]
   coupons                Coupon[]
+  couponsV2              CouponV2[]
   jobs                   Job[]
   blasts                 Blast[]
   cooldownReservations   CooldownReservation[]
@@ -858,6 +865,33 @@ model Coupon {
 
   @@index([accountId, state])
   @@map("coupon")
+}
+
+/// CUPOM NOVO (biblioteca por-tenant) — FOUNDATION, ainda NÃO ligado a template/campanha.
+/// Coexiste com o `Coupon` legado até o redesign de templates (aí unifica + renomeia).
+/// Uso futuro: um template seleciona VÁRIOS; no envio escolhe-se o MELHOR por produto
+/// (pickBestCoupon, em @divulga/contracts). Modelo simples por decisão do Felipe.
+model CouponV2 {
+  id        String  @id @default(uuid(7))
+  accountId String  @map("account_id")
+  account   Account @relation(fields: [accountId], references: [id])
+
+  name        String
+  type        CouponKind
+  value       Decimal   @db.Decimal(12, 2) // reais (fixed) ou pontos % (percentage)
+  maxDiscount Decimal?  @map("max_discount") @db.Decimal(12, 2) // teto em R$ — obrigatório no %
+  minPurchase Decimal?  @map("min_purchase") @db.Decimal(12, 2)
+  validUntil  DateTime? @map("valid_until")
+
+  onlyOfficialStore Boolean @default(false) @map("only_official_store")
+
+  archivedAt DateTime? @map("archived_at") // soft-delete (nunca hard-delete)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([accountId, archivedAt])
+  @@map("coupon_v2")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

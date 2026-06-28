@@ -27,6 +27,12 @@ export * from "./producers/index.js";
 // backfill. Thumb composed via @divulga/shopee, persisted to object storage.
 export * from "./inventory/index.js";
 
+// COUPONS module — the single owner of coupon_v2 (the NEW per-account coupon library):
+// CRUD + soft-delete; pure rules (apply math + pickBestCoupon) in @divulga/contracts.
+// FOUNDATION — not wired to template/campaign/assembly yet (connected in the template
+// redesign); coexists with the legacy `coupon` until then.
+export * from "./coupons/index.js";
+
 // CONTROLS module — Force (ignores cooldown, forcado_seq) + Revert (cancel by
 // batch_id + revoke + revoke-on-confirm), idempotent.
 export * from "./controls/index.js";
