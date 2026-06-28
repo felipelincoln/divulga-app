@@ -5,8 +5,6 @@ import {
   AlertCircle,
   BadgeCheck,
   Check,
-  Copy,
-  ExternalLink,
   ListFilter,
   Loader2,
   Package,
@@ -15,7 +13,6 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useTRPC } from '@/lib/trpc'
 import { Badge } from '@/components/ui/badge'
@@ -65,13 +62,6 @@ const brl = (n: number) =>
 
 const pct = (fraction: number) =>
   `${(fraction * 100).toFixed(1).replace('.', ',')}%`
-
-const copyLink = (url: string) => {
-  void navigator.clipboard.writeText(url).then(
-    () => toast.success('Link copiado'),
-    () => toast.error('Não foi possível copiar')
-  )
-}
 
 const FILTER_OPTIONS = [
   { value: 'official' as const, label: 'Loja Oficial', icon: BadgeCheck },
@@ -319,11 +309,12 @@ export function Products() {
             ) : (
               <>
                 <div className='grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'>
-                  {items.map((p) => {
-                    const url = `https://shopee.com.br/product/${p.shopId}/${p.itemId}`
-                    return (
-                    <div
+                  {items.map((p) => (
+                    <a
                       key={p.id}
+                      href={`https://shopee.com.br/product/${p.shopId}/${p.itemId}`}
+                      target='_blank'
+                      rel='noreferrer'
                       className='flex flex-col overflow-hidden rounded-lg border transition-shadow hover:shadow-md'
                     >
                       <div className='relative'>
@@ -379,36 +370,9 @@ export function Products() {
                             <span className='truncate'>{p.shopName}</span>
                           </div>
                         ) : null}
-
-                        {/* Link do produto + ações (navegar / copiar). */}
-                        <div className='mt-1 flex items-center gap-1'>
-                          <span className='min-w-0 flex-1 truncate rounded-md border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground'>
-                            {url.replace('https://', '')}
-                          </span>
-                          <a
-                            href={url}
-                            target='_blank'
-                            rel='noreferrer'
-                            title='Abrir na Shopee'
-                            className='inline-flex size-7 shrink-0 items-center justify-center rounded-md border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-                          >
-                            <ExternalLink className='size-3.5' />
-                            <span className='sr-only'>Abrir na Shopee</span>
-                          </a>
-                          <button
-                            type='button'
-                            onClick={() => copyLink(url)}
-                            title='Copiar link'
-                            className='inline-flex size-7 shrink-0 items-center justify-center rounded-md border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-                          >
-                            <Copy className='size-3.5' />
-                            <span className='sr-only'>Copiar link</span>
-                          </button>
-                        </div>
                       </div>
-                    </div>
-                    )
-                  })}
+                    </a>
+                  ))}
                 </div>
 
                 <div ref={sentinelRef} />
