@@ -10,6 +10,7 @@ import {
   Package,
   Search as SearchIcon,
   Store,
+  X,
   Zap,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -21,7 +22,6 @@ import {
   CommandGroup,
   CommandItem,
   CommandList,
-  CommandSeparator,
 } from '@/components/ui/command'
 import { Input } from '@/components/ui/input'
 import {
@@ -74,12 +74,10 @@ function BadgeFilter({
   official,
   extra,
   onToggle,
-  onClear,
 }: {
   official: boolean
   extra: boolean
   onToggle: (key: 'official' | 'extra') => void
-  onClear: () => void
 }) {
   const selected = new Set<string>(
     [official ? 'official' : null, extra ? 'extra' : null].filter(
@@ -135,19 +133,6 @@ function BadgeFilter({
                 )
               })}
             </CommandGroup>
-            {selected.size > 0 ? (
-              <>
-                <CommandSeparator />
-                <CommandGroup>
-                  <CommandItem
-                    onSelect={onClear}
-                    className='justify-center text-center'
-                  >
-                    Limpar filtros
-                  </CommandItem>
-                </CommandGroup>
-              </>
-            ) : null}
           </CommandList>
         </Command>
       </PopoverContent>
@@ -192,7 +177,6 @@ export function Products() {
       to: '/products',
       search: (prev) => ({ ...prev, [key]: prev[key] ? undefined : true }),
     })
-  const clearFilters = () => navigate({ to: '/products', search: {} })
 
   // Debounced SERVER-side search (spans the whole catalog, not just loaded pages).
   const [q, setQ] = useState('')
@@ -201,6 +185,14 @@ export function Products() {
     const t = setTimeout(() => setSearch(q.trim()), 300)
     return () => clearTimeout(t)
   }, [q])
+
+  // Any search text or active badge filter → show the ghost "Limpar" reset.
+  const isFiltered = q.trim().length > 0 || !!official || !!extra
+  const clearAll = () => {
+    setQ('')
+    setSearch('')
+    if (official || extra) navigate({ to: '/products', search: {} })
+  }
 
   const {
     data,
@@ -275,8 +267,18 @@ export function Products() {
               official={!!official}
               extra={!!extra}
               onToggle={toggle}
-              onClear={clearFilters}
             />
+            {isFiltered ? (
+              <Button
+                variant='ghost'
+                size='sm'
+                className='h-9 px-2 lg:px-3'
+                onClick={clearAll}
+              >
+                Limpar
+                <X className='size-4' />
+              </Button>
+            ) : null}
           </div>
 
           <div className='-mx-1 min-h-0 flex-1 overflow-y-auto px-1'>
@@ -300,15 +302,6 @@ export function Products() {
                 </p>
                 <p className='max-w-xs text-xs text-muted-foreground'>
                   {error instanceof Error ? error.message : 'Tente novamente.'}
-                </p>
-              </div>
-            ) : items.length === 0 ? (
-              <div className='flex flex-col items-center gap-2 py-16 text-center text-muted-foreground'>
-                <Package className='size-8' />
-                <p className='text-sm'>
-                  {search || official || extra
-                    ? 'Nenhum produto encontrado.'
-                    : 'Nenhum produto ainda. Envie um link e ele aparece aqui.'}
                 </p>
               </div>
             ) : (
