@@ -109,6 +109,10 @@ export interface ListInventoryOpts {
   cursor?: string;
   limit?: number;
   search?: string;
+  /** Only Loja Oficial (Shopee Mall) products. */
+  onlyOfficial?: boolean;
+  /** Only products that pay Comissão Extra (sellerCommissionRate > 0). */
+  onlyExtra?: boolean;
 }
 
 /**
@@ -129,6 +133,8 @@ export async function listInventory(
         where: {
           accountId,
           ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+          ...(opts.onlyOfficial ? { isOfficial: true } : {}),
+          ...(opts.onlyExtra ? { sellerCommissionRate: { gt: 0 } } : {}),
         },
         select: ITEM_SELECT,
         orderBy: [{ lastSentAt: "desc" }, { id: "desc" }],

@@ -1,17 +1,41 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
   AlertCircle,
   BadgeCheck,
+  Check,
+  ListFilter,
   Loader2,
   Package,
   Search as SearchIcon,
   Store,
   Zap,
 } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { useTRPC } from '@/lib/trpc'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Command,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from '@/components/ui/command'
 import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
@@ -38,6 +62,98 @@ const brl = (n: number) =>
 
 const pct = (fraction: number) =>
   `${(fraction * 100).toFixed(1).replace('.', ',')}%`
+
+const FILTER_OPTIONS = [
+  { value: 'official' as const, label: 'Loja Oficial', icon: BadgeCheck },
+  { value: 'extra' as const, label: 'Comissão Extra', icon: Zap },
+]
+
+// Standalone multi-select (Popover + Command + checkboxes) — same shape as the
+// data-table faceted filter, but driven by our URL state instead of a TanStack column.
+function BadgeFilter({
+  official,
+  extra,
+  onToggle,
+  onClear,
+}: {
+  official: boolean
+  extra: boolean
+  onToggle: (key: 'official' | 'extra') => void
+  onClear: () => void
+}) {
+  const selected = new Set<string>(
+    [official ? 'official' : null, extra ? 'extra' : null].filter(
+      (x): x is string => x != null
+    )
+  )
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant='outline' size='sm' className='h-9 border-dashed'>
+          <ListFilter className='size-4' />
+          Filtros
+          {selected.size > 0 ? (
+            <>
+              <Separator orientation='vertical' className='mx-1 h-4' />
+              {FILTER_OPTIONS.filter((o) => selected.has(o.value)).map((o) => (
+                <Badge
+                  key={o.value}
+                  variant='secondary'
+                  className='rounded-sm px-1 font-normal'
+                >
+                  {o.label}
+                </Badge>
+              ))}
+            </>
+          ) : null}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className='w-52 p-0' align='start'>
+        <Command>
+          <CommandList>
+            <CommandGroup>
+              {FILTER_OPTIONS.map((o) => {
+                const isSelected = selected.has(o.value)
+                return (
+                  <CommandItem
+                    key={o.value}
+                    onSelect={() => onToggle(o.value)}
+                  >
+                    <div
+                      className={cn(
+                        'flex size-4 items-center justify-center rounded-sm border border-primary',
+                        isSelected
+                          ? 'bg-primary text-primary-foreground'
+                          : 'opacity-50 [&_svg]:invisible'
+                      )}
+                    >
+                      <Check className='size-3.5' />
+                    </div>
+                    <o.icon className='size-4 text-muted-foreground' />
+                    <span>{o.label}</span>
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+            {selected.size > 0 ? (
+              <>
+                <CommandSeparator />
+                <CommandGroup>
+                  <CommandItem
+                    onSelect={onClear}
+                    className='justify-center text-center'
+                  >
+                    Limpar filtros
+                  </CommandItem>
+                </CommandGroup>
+              </>
+            ) : null}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 // Thumb served from storage (MinIO); falls back to the Shopee CDN URL, then to a
 // placeholder icon if both fail to load.
@@ -67,6 +183,16 @@ function ProductThumb({ product }: { product: Product }) {
 // Each card deep-links to the product on Shopee.
 export function Products() {
   const trpc = useTRPC()
+  const navigate = useNavigate()
+  const { official, extra } = useSearch({ from: '/_authenticated/products/' })
+
+  // Badge filters live in the URL (shareable); each active filter ANDs into the query.
+  const toggle = (key: 'official' | 'extra') =>
+    navigate({
+      to: '/products',
+      search: (prev) => ({ ...prev, [key]: prev[key] ? undefined : true }),
+    })
+  const clearFilters = () => navigate({ to: '/products', search: {} })
 
   // Debounced SERVER-side search (spans the whole catalog, not just loaded pages).
   const [q, setQ] = useState('')
@@ -86,7 +212,12 @@ export function Products() {
     isFetchingNextPage,
   } = useInfiniteQuery(
     trpc.products.list.infiniteQueryOptions(
-      { search: search || undefined, limit: 40 },
+      {
+        search: search || undefined,
+        limit: 40,
+        official: official || undefined,
+        extra: extra || undefined,
+      },
       { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
     )
   )
@@ -125,17 +256,26 @@ export function Products() {
             Todo produto que você já divulgou — capturado a cada link enviado.
           </p>
 
-          <div className='relative mb-4 max-w-sm'>
-            <label htmlFor='product-search' className='sr-only'>
-              Buscar produto
-            </label>
-            <SearchIcon className='pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-            <Input
-              id='product-search'
-              placeholder='Buscar produto…'
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              className='ps-8'
+          {/* Control bar — search + multi-select badge filter. */}
+          <div className='mb-4 flex flex-wrap items-center gap-2'>
+            <div className='relative w-full max-w-xs'>
+              <label htmlFor='product-search' className='sr-only'>
+                Buscar produto
+              </label>
+              <SearchIcon className='pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
+              <Input
+                id='product-search'
+                placeholder='Buscar produto…'
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                className='ps-8'
+              />
+            </div>
+            <BadgeFilter
+              official={!!official}
+              extra={!!extra}
+              onToggle={toggle}
+              onClear={clearFilters}
             />
           </div>
 
@@ -166,7 +306,7 @@ export function Products() {
               <div className='flex flex-col items-center gap-2 py-16 text-center text-muted-foreground'>
                 <Package className='size-8' />
                 <p className='text-sm'>
-                  {search
+                  {search || official || extra
                     ? 'Nenhum produto encontrado.'
                     : 'Nenhum produto ainda. Envie um link e ele aparece aqui.'}
                 </p>
@@ -180,21 +320,33 @@ export function Products() {
                       href={`https://shopee.com.br/product/${p.shopId}/${p.itemId}`}
                       target='_blank'
                       rel='noreferrer'
-                      className='group flex flex-col overflow-hidden rounded-lg border transition-colors hover:border-primary/50 hover:bg-accent/40'
+                      className='flex flex-col overflow-hidden rounded-lg border transition-shadow hover:shadow-md'
                     >
                       <div className='relative'>
                         <ProductThumb product={p} />
                         {p.isOfficial ? (
-                          <span className='absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
-                            <BadgeCheck className='size-3' />
-                            Oficial
-                          </span>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className='absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-[#d0011b] px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
+                                <BadgeCheck className='size-3' />
+                                Oficial
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>Loja Oficial</TooltipContent>
+                          </Tooltip>
                         ) : null}
                         {p.sellerCommissionRate && p.sellerCommissionRate > 0 ? (
-                          <span className='absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
-                            <Zap className='size-3' />
-                            Extra
-                          </span>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className='absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
+                                <Zap className='size-3' />
+                                Extra
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              Comissão extra {pct(p.sellerCommissionRate)}
+                            </TooltipContent>
+                          </Tooltip>
                         ) : null}
                       </div>
                       <div className='flex flex-1 flex-col gap-1 p-3'>
@@ -223,9 +375,6 @@ export function Products() {
                             <span className='truncate'>{p.shopName}</span>
                           </div>
                         ) : null}
-                        <div className='text-[11px] text-muted-foreground'>
-                          Enviado {p.timesSent}×
-                        </div>
                       </div>
                     </a>
                   ))}
