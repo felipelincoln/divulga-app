@@ -218,19 +218,24 @@ export function Products() {
     (p) => (p as { items: Product[] }).items
   )
 
-  // Infinite scroll: load more as the sentinel nears the viewport.
-  const sentinelRef = useRef<HTMLDivElement>(null)
+  // Infinite scroll: load more as you near the bottom. A passive scroll listener
+  // (not IntersectionObserver) — fires on programmatic scroll too and is a cheap
+  // distance-to-bottom check. Same pattern as the groups thread.
+  const scrollRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasNextPage) return
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && !isFetchingNextPage) void fetchNextPage()
-      },
-      { rootMargin: '300px' }
-    )
-    io.observe(el)
-    return () => io.disconnect()
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      if (
+        el.scrollHeight - el.scrollTop - el.clientHeight < 300 &&
+        hasNextPage &&
+        !isFetchingNextPage
+      ) {
+        void fetchNextPage()
+      }
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   return (
@@ -283,7 +288,10 @@ export function Products() {
 
           <Separator className='mb-4 shadow-sm' />
 
-          <div className='-mx-1 min-h-0 flex-1 overflow-y-auto px-1'>
+          <div
+            ref={scrollRef}
+            className='-mx-1 min-h-0 flex-1 overflow-y-auto px-1'
+          >
             {isLoading ? (
               <div className='grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'>
                 {Array.from({ length: 10 }).map((_, i) => (
@@ -373,7 +381,6 @@ export function Products() {
                   ))}
                 </div>
 
-                <div ref={sentinelRef} />
                 {isFetchingNextPage ? (
                   <div className='flex justify-center py-4'>
                     <Loader2 className='size-4 animate-spin text-muted-foreground' />
