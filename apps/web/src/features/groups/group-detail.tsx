@@ -10,7 +10,6 @@ import {
   MoreHorizontal,
   Power,
   PowerOff,
-  Users2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC } from '@/lib/trpc'
@@ -238,8 +237,7 @@ export function GroupDetail({
         />
         <div className='min-w-0 flex-1'>
           <div className='truncate font-semibold'>{group.subject || '—'}</div>
-          <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
-            <Users2 className='size-3' />
+          <div className='truncate text-xs text-muted-foreground'>
             {headerLine}
           </div>
         </div>
