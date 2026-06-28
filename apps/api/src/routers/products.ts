@@ -16,8 +16,6 @@ const cursorInput = z.object({
   cursor: z.string().uuid().optional(),
   limit: z.number().int().min(1).max(200).optional(),
   search: z.string().optional(),
-  official: z.boolean().optional(),
-  extra: z.boolean().optional(),
 });
 
 export const productsRouter = router({
@@ -27,13 +25,7 @@ export const productsRouter = router({
     .query(({ ctx, input }) =>
       listInventory(
         ctx.accountId,
-        {
-          cursor: input?.cursor,
-          limit: input?.limit,
-          search: input?.search,
-          onlyOfficial: input?.official,
-          onlyExtra: input?.extra,
-        },
+        { cursor: input?.cursor, limit: input?.limit, search: input?.search },
         ctx.db,
       ),
     ),

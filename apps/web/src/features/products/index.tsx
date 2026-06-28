@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
   AlertCircle,
   BadgeCheck,
@@ -10,15 +9,9 @@ import {
   Store,
   Zap,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
 import { useTRPC } from '@/lib/trpc'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
@@ -45,23 +38,6 @@ const brl = (n: number) =>
 
 const pct = (fraction: number) =>
   `${(fraction * 100).toFixed(1).replace('.', ',')}%`
-
-// Human breakdown of a product's commission for the tooltip: total = Shopee base +
-// seller extra (Comissão Xtra), plus the R$ the affiliate earns per sale.
-function commissionTooltip(p: Product): string {
-  if (p.commissionRate == null) return ''
-  const total = pct(p.commissionRate)
-  const earn =
-    p.priceMin != null
-      ? ` → ${brl(p.priceMin * p.commissionRate)} por venda`
-      : ''
-  const extra = p.sellerCommissionRate ?? 0
-  if (extra > 0) {
-    const base = Math.max(0, p.commissionRate - extra)
-    return `Comissão ${total} = ${pct(base)} base Shopee + ${pct(extra)} extra do vendedor${earn}`
-  }
-  return `Comissão ${total} (base Shopee)${earn}`
-}
 
 // Thumb served from storage (MinIO); falls back to the Shopee CDN URL, then to a
 // placeholder icon if both fail to load.
@@ -91,15 +67,6 @@ function ProductThumb({ product }: { product: Product }) {
 // Each card deep-links to the product on Shopee.
 export function Products() {
   const trpc = useTRPC()
-  const navigate = useNavigate()
-  const { official, extra } = useSearch({ from: '/_authenticated/products/' })
-
-  // Badge filters live in the URL (shareable). Toggling one off removes it.
-  const toggle = (key: 'official' | 'extra') =>
-    navigate({
-      to: '/products',
-      search: (prev) => ({ ...prev, [key]: prev[key] ? undefined : true }),
-    })
 
   // Debounced SERVER-side search (spans the whole catalog, not just loaded pages).
   const [q, setQ] = useState('')
@@ -119,12 +86,7 @@ export function Products() {
     isFetchingNextPage,
   } = useInfiniteQuery(
     trpc.products.list.infiniteQueryOptions(
-      {
-        search: search || undefined,
-        limit: 40,
-        official: official || undefined,
-        extra: extra || undefined,
-      },
+      { search: search || undefined, limit: 40 },
       { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
     )
   )
@@ -177,38 +139,6 @@ export function Products() {
             />
           </div>
 
-          {/* Badge filters (URL-driven toggles). */}
-          <div className='mb-4 flex flex-wrap items-center gap-2'>
-            <button
-              type='button'
-              onClick={() => toggle('official')}
-              aria-pressed={!!official}
-              className={cn(
-                'flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                official
-                  ? 'border-orange-600 bg-orange-600 text-white'
-                  : 'text-muted-foreground hover:bg-accent'
-              )}
-            >
-              <BadgeCheck className='size-3.5' />
-              Oficial
-            </button>
-            <button
-              type='button'
-              onClick={() => toggle('extra')}
-              aria-pressed={!!extra}
-              className={cn(
-                'flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                extra
-                  ? 'border-emerald-600 bg-emerald-600 text-white'
-                  : 'text-muted-foreground hover:bg-accent'
-              )}
-            >
-              <Zap className='size-3.5' />
-              Comissão Extra
-            </button>
-          </div>
-
           <div className='-mx-1 min-h-0 flex-1 overflow-y-auto px-1'>
             {isLoading ? (
               <div className='grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'>
@@ -236,7 +166,7 @@ export function Products() {
               <div className='flex flex-col items-center gap-2 py-16 text-center text-muted-foreground'>
                 <Package className='size-8' />
                 <p className='text-sm'>
-                  {search || official || extra
+                  {search
                     ? 'Nenhum produto encontrado.'
                     : 'Nenhum produto ainda. Envie um link e ele aparece aqui.'}
                 </p>
@@ -255,32 +185,16 @@ export function Products() {
                       <div className='relative'>
                         <ProductThumb product={p} />
                         {p.isOfficial ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
-                                <BadgeCheck className='size-3' />
-                                Oficial
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              Loja Oficial (Shopee Mall) — vendedor verificado,
-                              produto garantido.
-                            </TooltipContent>
-                          </Tooltip>
+                          <span className='absolute left-1.5 top-1.5 flex items-center gap-0.5 rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
+                            <BadgeCheck className='size-3' />
+                            Oficial
+                          </span>
                         ) : null}
                         {p.sellerCommissionRate && p.sellerCommissionRate > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
-                                <Zap className='size-3' />
-                                Extra
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              Comissão Extra: o vendedor paga +
-                              {pct(p.sellerCommissionRate)} além da base da Shopee.
-                            </TooltipContent>
-                          </Tooltip>
+                          <span className='absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm'>
+                            <Zap className='size-3' />
+                            Extra
+                          </span>
                         ) : null}
                       </div>
                       <div className='flex flex-1 flex-col gap-1 p-3'>
@@ -292,22 +206,15 @@ export function Products() {
                             {p.priceMin != null ? brl(p.priceMin) : '—'}
                           </div>
                           {p.commissionRate != null ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <div className='w-fit cursor-help text-xs font-medium text-emerald-600 dark:text-emerald-500'>
-                                  {p.priceMin != null
-                                    ? `${brl(p.priceMin * p.commissionRate)} comissão`
-                                    : `${pct(p.commissionRate)} comissão`}
-                                  <span className='font-normal text-muted-foreground'>
-                                    {' · '}
-                                    {pct(p.commissionRate)}
-                                  </span>
-                                </div>
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                {commissionTooltip(p)}
-                              </TooltipContent>
-                            </Tooltip>
+                            <div className='text-xs font-medium text-emerald-600 dark:text-emerald-500'>
+                              {p.priceMin != null
+                                ? `${brl(p.priceMin * p.commissionRate)} comissão`
+                                : `${pct(p.commissionRate)} comissão`}
+                              <span className='font-normal text-muted-foreground'>
+                                {' · '}
+                                {pct(p.commissionRate)}
+                              </span>
+                            </div>
                           ) : null}
                         </div>
                         {p.shopName ? (
