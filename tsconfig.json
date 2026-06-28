@@ -4,6 +4,7 @@
     { "path": "packages/contracts" },
     { "path": "packages/db" },
     { "path": "packages/crypto" },
+    { "path": "packages/storage" },
     { "path": "packages/queue" },
     { "path": "packages/transport" },
     { "path": "packages/shopee" },
