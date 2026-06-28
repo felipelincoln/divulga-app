@@ -374,6 +374,8 @@ function degradedFrom(pair: CanonicalPair): CanonicalProduct {
 function productFromNode(pair: CanonicalPair, node: ProductOfferNode): CanonicalProduct {
   const priceMin = node.priceMin != null ? Number.parseFloat(node.priceMin) : null;
   const commission = node.commissionRate != null ? Number.parseFloat(node.commissionRate) : null;
+  const sellerComm =
+    node.sellerCommissionRate != null ? Number.parseFloat(node.sellerCommissionRate) : null;
   return {
     shopId: pair.shopId,
     itemId: pair.itemId,
@@ -382,6 +384,10 @@ function productFromNode(pair: CanonicalPair, node: ProductOfferNode): Canonical
     imageUrl: node.imageUrl ?? null,
     commissionRate: commission != null && Number.isFinite(commission) ? commission : null,
     shopName: node.shopName ?? null,
+    // shopType list contains 1 → Loja Oficial (Shopee Mall).
+    isOfficial: Array.isArray(node.shopType) && node.shopType.includes(1),
+    // seller's extra commission (Comissão Xtra); > 0 → pays Comissão Extra.
+    sellerCommissionRate: sellerComm != null && Number.isFinite(sellerComm) ? sellerComm : null,
     degraded: false,
   };
 }

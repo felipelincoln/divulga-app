@@ -53,9 +53,13 @@ export interface CanonicalProduct {
   /** Minimum price in reais (raw string "12.34" → number). */
   readonly priceMin: number | null;
   readonly imageUrl: string | null;
-  /** Commission rate (fraction, e.g. 0.05). */
+  /** TOTAL commission rate (fraction, e.g. 0.05) — base + seller extra. */
   readonly commissionRate: number | null;
   readonly shopName: string | null;
+  /** `true` when the shop is a Loja Oficial / Shopee Mall (shopType contains 1). */
+  readonly isOfficial?: boolean;
+  /** Seller's EXTRA commission (Comissão Xtra), fraction; > 0 → pays Comissão Extra. */
+  readonly sellerCommissionRate?: number | null;
   /** Item outside the program → generic card (no name/price). */
   readonly degraded: boolean;
 }

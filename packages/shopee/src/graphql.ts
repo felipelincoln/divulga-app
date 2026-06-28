@@ -2,8 +2,12 @@
 //
 // (integracao-shopee §Confirmado, live against the BR endpoint.)
 //  - productOfferV2(itemId:<Int>, shopId:<Int>){nodes{productName priceMin
-//    imageUrl commissionRate shopName}} — itemId/shopId go INLINE as Int (an
-//    Int64 variable is rejected — error 10010). Result in nodes[].
+//    imageUrl commissionRate shopName shopType sellerCommissionRate}} — itemId/shopId
+//    go INLINE as Int (an Int64 variable is rejected — error 10010). Result in nodes[].
+//    `shopType` is an int list: 1 = Official (Loja Oficial / Shopee Mall), 2 =
+//    Preferred, 4 = Preferred Plus. `commissionRate` is the TOTAL; `sellerCommissionRate`
+//    is the seller's EXTRA (Comissão Xtra) on top of Shopee's base — > 0 means the
+//    product pays Comissão Extra.
 //  - generateShortLink(input:{originUrl, subIds[]}){shortLink} (≤5 subIds).
 //
 // The body is serialized ONCE and signed byte-for-byte (see assinatura.ts:
@@ -33,7 +37,7 @@ export const ERRS_INVALID_SIGN: readonly number[] = [10020, 10024];
 export function bodyProductOffer(pair: CanonicalPair): string {
   const query =
     `{productOfferV2(itemId:${pair.itemId.toString()},shopId:${pair.shopId.toString()})` +
-    `{nodes{productName priceMin imageUrl commissionRate shopName}}}`;
+    `{nodes{productName priceMin imageUrl commissionRate shopName shopType sellerCommissionRate}}}`;
   return JSON.stringify({ query });
 }
 
@@ -143,6 +147,10 @@ export interface ProductOfferNode {
   imageUrl?: string | null;
   commissionRate?: string | null;
   shopName?: string | null;
+  /** Shop tier list: 1 = Official (Loja Oficial / Shopee Mall), 2 = Preferred, 4 = Preferred Plus. */
+  shopType?: number[] | null;
+  /** Seller's EXTRA commission (Comissão Xtra) on top of Shopee's base; > 0 → Comissão Extra. */
+  sellerCommissionRate?: string | null;
 }
 
 export interface GraphQLResponse<T> {
