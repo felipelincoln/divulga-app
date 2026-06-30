@@ -43,7 +43,7 @@ import {
   DataTablePagination,
   DataTableToolbar,
 } from '@/components/data-table'
-import { InitialsAvatar } from './atoms'
+import { GroupAvatar } from '@/features/groups/group-avatar'
 
 type CoverageStatus = 'covered' | 'at-risk' | 'no-network'
 
@@ -70,17 +70,6 @@ const STATUS_META: Record<CoverageStatus, { label: string; cls: string }> = {
     label: 'Sem cobertura',
     cls: 'bg-red-500/10 text-red-600 dark:text-red-400',
   },
-}
-
-// Group avatar: the real WhatsApp group picture (on-demand via groups.photo), else
-// deterministic initials.
-function GroupAvatar({ groupId, name }: { groupId: string; name: string }) {
-  const trpc = useTRPC()
-  const { data } = useQuery({
-    ...trpc.groups.photo.queryOptions({ groupId }),
-    staleTime: 5 * 60 * 1000,
-  })
-  return <InitialsAvatar name={name} avatarUrl={data?.url} className='size-8' />
 }
 
 export function CoverageTab() {
@@ -140,6 +129,7 @@ export function CoverageTab() {
           <GroupAvatar
             groupId={row.original.groupId}
             name={row.original.groupName ?? '?'}
+            className='size-8'
           />
           <span className='font-medium'>{row.original.groupName ?? '—'}</span>
         </div>
