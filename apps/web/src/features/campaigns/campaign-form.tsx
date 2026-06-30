@@ -326,21 +326,22 @@ function TemplateEditor({
             <textarea ref={textareaRef} className='min-h-40 font-mono text-sm' />
           </MentionInput>
           <MentionContent>
-            {variablesQuery.isLoading ? (
-              <div className='px-2 py-1.5 text-sm text-muted-foreground'>
-                Carregando…
-              </div>
-            ) : userVariables.length === 0 ? (
-              <div className='px-2 py-1.5 text-sm text-muted-foreground'>
-                Nenhuma variável cadastrada.
-              </div>
-            ) : (
-              userVariables.map((v) => (
-                <MentionItem key={v.id} value={v.name} label={v.name}>
-                  <span className='font-mono text-xs'>${v.name}</span>
+            {/* SYSTEM variables (always available) — resolved at send time. */}
+            {SYSTEM_TAGS.map((t) => {
+              const name = t.replace(/^\$/, '')
+              return (
+                <MentionItem key={t} value={name} label={name}>
+                  <span className='font-mono text-xs'>${name}</span>
+                  <span className='ml-2 text-[10px] text-muted-foreground'>sistema</span>
                 </MentionItem>
-              ))
-            )}
+              )
+            })}
+            {/* USER variables (variable_v2). */}
+            {userVariables.map((v) => (
+              <MentionItem key={v.id} value={v.name} label={v.name}>
+                <span className='font-mono text-xs'>${v.name}</span>
+              </MentionItem>
+            ))}
           </MentionContent>
         </Mention>
         <p className='text-xs text-muted-foreground'>
@@ -370,21 +371,11 @@ function TemplateEditor({
         </div>
       ) : null}
 
-      {/* system tags + coupon blocks */}
+      {/* coupon BLOCKS — {{cupom}}…{{/cupom}} conditional syntax (not a $variable,
+          so it can't go in the $ mention picker). */}
       <div className='space-y-2'>
-        <p className='text-xs font-medium text-muted-foreground'>Tags do sistema</p>
+        <p className='text-xs font-medium text-muted-foreground'>Blocos de cupom</p>
         <div className='flex flex-wrap gap-2'>
-          {SYSTEM_TAGS.map((t) => (
-            <button
-              key={t}
-              type='button'
-              onClick={() => insert(t)}
-              className='rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs hover:bg-muted'
-              title='Inserir no template'
-            >
-              {t}
-            </button>
-          ))}
           {COUPON_BLOCKS.map((b) => (
             <button
               key={b.label}
