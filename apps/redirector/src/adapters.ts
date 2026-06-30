@@ -99,18 +99,29 @@ export function criarRoteador(db: PrismaClient = prisma): Router {
  * Resolves the account + state of an invite_link with RAW PRISMA (no withAccount):
  * the clicker carries no account, and the slug is global. `Router.route` opens the
  * `withAccount(accountId)` internally for the reservation + click INSERT under RLS.
- * // WIRE-PROD: confirm that the invite_link_group/group_invite_cache policy
- * allows the `SELECT ... FOR UPDATE` under app.account_id=accountId (the optimistic
- * reservation depends on the row-lock working under RLS).
+ *
+ * RLS: invite_link_group and group_invite_cache now carry account_id and have the
+ * account_isolation policy (migration 20260630000000_invite_tables_account_id_rls).
+ * The reservation's `SELECT ... FOR UPDATE OF clg SKIP LOCKED` runs under
+ * app.account_id=accountId: both clg and the joined group are filtered to the
+ * account, and the row-lock applies to the visible rows (RLS does not block locking).
  */
 export async function resolveAccountFromLink(
   inviteLinkId: string,
   db: PrismaClient = prisma,
-): Promise<{ accountId: string; sourceLabel: string | null } | null> {
+): Promise<{
+  accountId: string;
+  sourceLabel: string | null;
+  landingMode: boolean;
+} | null> {
   const link = await db.inviteLink.findUnique({
     where: { id: inviteLinkId },
-    select: { accountId: true, state: true, sourceLabel: true },
+    select: { accountId: true, state: true, sourceLabel: true, landingMode: true },
   });
   if (!link || link.state !== "active") return null;
-  return { accountId: link.accountId, sourceLabel: link.sourceLabel };
+  return {
+    accountId: link.accountId,
+    sourceLabel: link.sourceLabel,
+    landingMode: link.landingMode,
+  };
 }

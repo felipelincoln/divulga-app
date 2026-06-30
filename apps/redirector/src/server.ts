@@ -8,10 +8,12 @@
 import { createHash } from "node:crypto";
 
 import Fastify, { type FastifyInstance } from "fastify";
+import { prisma } from "@divulga/db";
 import {
   registerProductClick,
   type ProductClickDeps,
 } from "@divulga/domain/redirect";
+import { InviteLinkStore, renderInviteLanding } from "@divulga/domain";
 import type { Router } from "@divulga/domain";
 
 import {
@@ -90,18 +92,48 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
   // populated by the C14a scheduler in the worker). The account is resolved with
   // raw prisma BEFORE (the clicker carries no account); the Router opens
   // withAccount(accountId) internally.
+  // Cache-only store for the landing-page group peek (no admin chip in the edge).
+  const inviteStore = new InviteLinkStore({ db: prisma });
+
   const inviteHandler = async (
-    req: { params: { invite_link: string; source?: string } },
+    req: {
+      params: { invite_link: string; source?: string };
+      query?: { go?: string; s?: string; preview?: string };
+    },
     reply: import("fastify").FastifyReply,
   ) => {
     const { invite_link, source } = req.params;
+    const go = req.query?.go === "1";
+    const preview = req.query?.preview === "1";
+    // source comes on the path for a direct hit, or as ?s when carried over by the
+    // landing's "continue" button.
+    const effSource = source ?? req.query?.s ?? null;
 
     const link = await resolveAccountFromLink(invite_link);
     if (!link) {
       return reply.code(404).send({ error: "not_found" });
     }
 
-    const r = await router.route(link.accountId, invite_link, source ?? null);
+    // LANDING MODE: serve the interstitial — UNLESS this is the "continue" hit (?go=1),
+    // which falls through to the real routing below.
+    if (link.landingMode && !go) {
+      const info = await inviteStore
+        .peekLandingGroup(link.accountId, invite_link)
+        .catch(() => null);
+      const continueUrl = preview
+        ? "#"
+        : `/c/${encodeURIComponent(invite_link)}?go=1` +
+          (effSource ? `&s=${encodeURIComponent(effSource)}` : "");
+      const html = renderInviteLanding({
+        groupName: info?.groupName ?? null,
+        members: info?.members ?? null,
+        continueUrl,
+        preview,
+      });
+      return reply.header("cache-control", "no-store").type("text/html").send(html);
+    }
+
+    const r = await router.route(link.accountId, invite_link, effSource);
 
     switch (r.type) {
       case "routed":
@@ -113,14 +145,15 @@ export async function createServer(opts: ServerOpts = {}): Promise<FastifyInstan
     }
   };
 
-  app.get<{ Params: { invite_link: string; source: string } }>(
+  type InviteQs = { go?: string; s?: string; preview?: string };
+  app.get<{ Params: { invite_link: string; source: string }; Querystring: InviteQs }>(
     "/c/:invite_link/:source",
-    inviteHandler,
+    (req, reply) => inviteHandler({ params: req.params, query: req.query }, reply),
   );
   // source is optional in the contract (the label captured from the URL may be absent).
-  app.get<{ Params: { invite_link: string } }>(
+  app.get<{ Params: { invite_link: string }; Querystring: InviteQs }>(
     "/c/:invite_link",
-    (req, reply) => inviteHandler({ params: req.params }, reply),
+    (req, reply) => inviteHandler({ params: req.params, query: req.query }, reply),
   );
 
   return app;

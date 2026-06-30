@@ -28,6 +28,16 @@ export interface CreateInviteLinkInput {
   criterion?: InviteCriterion;
   /** Opaque source label (the link's default; the click may override it). */
   sourceLabel?: string | null;
+  /** "Modo landing page": interstitial page before the WhatsApp redirect. */
+  landingMode?: boolean;
+}
+
+/** Config patch for an existing link (groups handled separately). */
+export interface UpdateInviteLinkPatch {
+  name?: string;
+  criterion?: InviteCriterion;
+  sourceLabel?: string | null;
+  landingMode?: boolean;
 }
 
 /** View of a link with its groups (CRUD output). */
@@ -38,6 +48,60 @@ export interface InviteLinkView {
   sourceLabel: string | null;
   state: "active" | "disabled" | "archived";
   groupIds: string[];
+  landingMode: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  disabledAt: Date | null;
+  archivedAt: Date | null;
+}
+
+/** Detail view (a single link) with its click total. */
+export interface InviteLinkDetail extends InviteLinkView {
+  clicksTotal: number;
+}
+
+/** List row — lean (no groupIds), with the aggregate counts for the table. */
+export interface InviteLinkListItem {
+  id: string;
+  name: string;
+  criterion: InviteCriterion;
+  sourceLabel: string | null;
+  state: "active" | "disabled" | "archived";
+  landingMode: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  disabledAt: Date | null;
+  archivedAt: Date | null;
+  /** Number of ROUTABLE (active) groups served — inert groups are excluded. */
+  groupsCount: number;
+  clicksTotal: number;
+}
+
+/** Keyset-pagination options for {@link InviteLinkStore.list}. */
+export interface ListInviteLinksOpts {
+  cursor?: string;
+  limit?: number;
+  includeArchived?: boolean;
+}
+
+/** Paginated list result. */
+export interface ListInviteLinksResult {
+  items: InviteLinkListItem[];
+  nextCursor?: string;
+}
+
+/**
+ * Typed CRUD error so the API can map a domain failure to the right tRPC code
+ * without string-matching: `slug_taken` → CONFLICT, `invalid_groups` → BAD_REQUEST.
+ */
+export class InviteLinkError extends Error {
+  constructor(
+    public readonly code: "slug_taken" | "invalid_groups",
+    message: string,
+  ) {
+    super(message);
+    this.name = "InviteLinkError";
+  }
 }
 
 /**

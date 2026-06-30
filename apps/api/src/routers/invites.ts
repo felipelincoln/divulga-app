@@ -1,24 +1,20 @@
 // @divulga/api — INVITES router / capture router.
 //
-// 03-api-contratos §9. CRUD of the invite links (ConviteLink) + lifecycle
+// 03-api-contratos §9. CRUD of the invite links (InviteLink) + lifecycle
 // (enable/disable) + copy-url. Each link has its OWN subset of groups
-// (ConviteLinkGrupo) and a routing criterion (least_full).
+// (InviteLinkGroup) and a routing criterion (least_full).
 //
-// GENERAL RULES mirrored from the contracts (see campanhas.ts, the EXEMPLAR):
-//  - conta_id NEVER comes from the input — it comes from ctx.contaId (single-workspace).
-//  - every domain query runs under withConta (per-account RLS).
-//  - paginated lists → { items, nextCursor } (keyset).
-//  - DELETE = archive (soft); NEVER hard-delete (06-ciclo-vida).
-//
-// The routing (302 + optimistic reservation + invite_cache) lives in @divulga/domain
-// (router) and is served by the public edge (apps/redirector). This router only
-// does the CRUD of the ConviteLink entity; only the click AGGREGATES appear in
-// metricas.captacao.
+// THIN CALLER: this router owns NO data access — it delegates every operation to
+// @divulga/domain's InviteLinkStore (the single WRITE owner of invite_link +
+// invite_link_group). It only does HTTP-shape concerns: input validation, the
+// public-URL composition (presentation, env-derived), and mapping the store's typed
+// InviteLinkError to the right tRPC code. The routing (302 + optimistic reservation
+// + invite cache) lives in the domain Router, served by apps/redirector.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withAccount } from "@divulga/db";
+import { InviteLinkStore, InviteLinkError, renderInviteLanding } from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -29,7 +25,7 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-// The ConviteLink `id` IS the slug (account subdomain/path). No default in the
+// The InviteLink `id` IS the slug (account subdomain/path). No default in the
 // schema → the client chooses (a readable slug); we validate the format here.
 const slugInput = z
   .string()
@@ -47,6 +43,7 @@ const createInviteInput = z.object({
   sourceLabel: z.string().min(1).optional(),
   criterion: inviteCriterion.optional(),
   groupIds: z.array(z.string().uuid()).optional(),
+  landingMode: z.boolean().optional(),
 });
 
 const editInviteInput = z.object({
@@ -56,6 +53,7 @@ const editInviteInput = z.object({
   criterion: inviteCriterion.optional(),
   // re-syncs the link's group set when present (replaces the set).
   groupIds: z.array(z.string().uuid()).optional(),
+  landingMode: z.boolean().optional(),
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -71,10 +69,24 @@ function publicUrl(slug: string): string {
   return `${base}/c/${slug}`;
 }
 
-/** Maps the row → contract DTO (LinkConvite entity). */
-function withUrl<T extends { id: string }>(row: T) {
+/** Maps a store view/row → DTO with the public URL appended. */
+function withUrl<T extends { id: string }>(row: T): T & { publicUrl: string } {
   return { ...row, publicUrl: publicUrl(row.id) };
 }
+
+/** Maps the store's typed error to the right tRPC code; re-throws anything else. */
+function mapInviteError(e: unknown): never {
+  if (e instanceof InviteLinkError) {
+    throw new TRPCError({
+      code: e.code === "slug_taken" ? "CONFLICT" : "BAD_REQUEST",
+      message: e.message,
+    });
+  }
+  throw e;
+}
+
+const notFound = () =>
+  new TRPCError({ code: "NOT_FOUND", message: "link de convite não encontrado" });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Router
@@ -85,179 +97,113 @@ export const invitesRouter = router({
   list: publicProcedure
     .input(cursorInput.optional())
     .query(async ({ ctx, input }) => {
-      const limit = input?.limit ?? 50;
-      const rows = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.inviteLink.findMany({
-            where: { accountId: ctx.accountId, state: { not: "archived" } },
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            take: limit + 1,
-            ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
-            include: { _count: { select: { groups: true, clicks: true } } },
-          }),
-        ctx.db,
-      );
-      const hasMore = rows.length > limit;
-      const slice = hasMore ? rows.slice(0, limit) : rows;
-      return {
-        items: slice.map((r) => ({
-          ...withUrl(r),
-          groupsCount: r._count.groups,
-          clicksTotal: r._count.clicks,
-        })),
-        nextCursor: hasMore ? slice[slice.length - 1]!.id : undefined,
-      };
+      const store = new InviteLinkStore({ db: ctx.db });
+      const { items, nextCursor } = await store.list(ctx.accountId, {
+        cursor: input?.cursor,
+        limit: input?.limit ?? 50,
+      });
+      return { items: items.map(withUrl), nextCursor };
     }),
 
-  // ── DETAIL (+ the link's groups) ────────────────────────────────────────────
+  // ── DETAIL (+ the link's groups + click total) ──────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
-      const c = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.inviteLink.findUnique({
-            where: { id: input.id },
-            include: {
-              groups: { include: { group: true } },
-              _count: { select: { clicks: true } },
-            },
-          }),
-        ctx.db,
-      );
-      if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "link de convite não encontrado" });
-      return {
-        ...withUrl(c),
-        groupIds: c.groups.map((g) => g.groupId),
-        clicksTotal: c._count.clicks,
-      };
+      const store = new InviteLinkStore({ db: ctx.db });
+      const detail = await store.get(ctx.accountId, input.id);
+      if (!detail) throw notFound();
+      return withUrl(detail);
     }),
 
   // ── CREATE (slug chosen by the client) ──────────────────────────────────────
   create: publicProcedure.input(createInviteInput).mutation(async ({ ctx, input }) => {
-    // slug is the PK → a collision becomes a friendly CONFLICT (instead of a raw Prisma error).
-    const existing = await withAccount(
-      ctx.accountId,
-      (tx) => tx.inviteLink.findUnique({ where: { id: input.slug }, select: { id: true } }),
-      ctx.db,
-    );
-    if (existing) {
-      throw new TRPCError({ code: "CONFLICT", message: "slug já em uso." });
+    const store = new InviteLinkStore({ db: ctx.db });
+    try {
+      const view = await store.create(ctx.accountId, {
+        id: input.slug,
+        name: input.name,
+        groupIds: input.groupIds ?? [],
+        criterion: input.criterion,
+        sourceLabel: input.sourceLabel,
+        landingMode: input.landingMode,
+      });
+      return withUrl(view);
+    } catch (e) {
+      mapInviteError(e);
     }
-    const row = await withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.inviteLink.create({
-          data: {
-            id: input.slug,
-            accountId: ctx.accountId,
-            name: input.name,
-            sourceLabel: input.sourceLabel,
-            criterion: input.criterion ?? "least_full",
-            ...(input.groupIds && input.groupIds.length > 0
-              ? { groups: { create: input.groupIds.map((groupId) => ({ groupId })) } }
-              : {}),
-          },
-        }),
-      ctx.db,
-    );
-    return withUrl(row);
   }),
 
-  // ── EDIT (config + re-sync groups) ──────────────────────────────────────────
+  // ── EDIT (config + re-sync groups, preserving estimated_space) ───────────────
   update: publicProcedure.input(editInviteInput).mutation(async ({ ctx, input }) => {
     const { id, groupIds, ...rest } = input;
-    const row = await withAccount(
-      ctx.accountId,
-      async (tx) => {
-        // re-syncs the group set if it comes in the input (replaces the set).
-        if (groupIds) {
-          await tx.inviteLinkGroup.deleteMany({ where: { inviteLinkId: id } });
-          if (groupIds.length > 0) {
-            await tx.inviteLinkGroup.createMany({
-              data: groupIds.map((groupId) => ({ inviteLinkId: id, groupId })),
-            });
-          }
-        }
-        return tx.inviteLink.update({
-          where: { id },
-          data: {
-            ...(rest.name !== undefined && { name: rest.name }),
-            ...(rest.sourceLabel !== undefined && { sourceLabel: rest.sourceLabel }),
-            ...(rest.criterion !== undefined && { criterion: rest.criterion }),
-          },
-        });
-      },
-      ctx.db,
-    );
-    return withUrl(row);
+    const store = new InviteLinkStore({ db: ctx.db });
+    try {
+      const view = await store.updateWithGroups(ctx.accountId, id, rest, groupIds);
+      if (!view) throw notFound();
+      return withUrl(view);
+    } catch (e) {
+      mapInviteError(e);
+    }
   }),
 
   // ── ENABLE / DISABLE (lifecycle) ────────────────────────────────────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      const row = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.inviteLink.update({
-            where: { id: input.id },
-            data: { state: "active", disabledAt: null },
-          }),
-        ctx.db,
-      );
-      return withUrl(row);
+      const store = new InviteLinkStore({ db: ctx.db });
+      const view = await store.enable(ctx.accountId, input.id);
+      if (!view) throw notFound();
+      return withUrl(view);
     }),
 
   disable: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      const row = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.inviteLink.update({
-            where: { id: input.id },
-            data: { state: "disabled", disabledAt: new Date() },
-          }),
-        ctx.db,
-      );
-      return withUrl(row);
+      const store = new InviteLinkStore({ db: ctx.db });
+      const view = await store.disable(ctx.accountId, input.id);
+      if (!view) throw notFound();
+      return withUrl(view);
     }),
 
   // ── DELETE = ARCHIVE (soft) ─────────────────────────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.inviteLink.update({
-            where: { id: input.id },
-            data: { state: "archived", archivedAt: new Date() },
-          }),
-        ctx.db,
-      );
+      const store = new InviteLinkStore({ db: ctx.db });
+      const view = await store.archive(ctx.accountId, input.id);
+      if (!view) throw notFound();
+      return withUrl(view);
     }),
 
   // ── COPY-URL (public address for the front's copy button) ───────────────────
-  // The 302 edge lives in apps/redirector; here we only return the link's
-  // canonical URL, already validated (exists + not archived).
+  // The 302 edge lives in apps/redirector; here we only return the link's canonical
+  // URL, already validated (exists + not archived).
   copyUrl: publicProcedure
     .input(z.object({ id: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
-      const c = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.inviteLink.findUnique({
-            where: { id: input.id },
-            select: { id: true, state: true },
-          }),
-        ctx.db,
-      );
-      if (!c || c.state === "archived") {
-        throw new TRPCError({ code: "NOT_FOUND", message: "link de convite não encontrado" });
-      }
-      return { url: publicUrl(c.id) };
+      const store = new InviteLinkStore({ db: ctx.db });
+      const detail = await store.get(ctx.accountId, input.id);
+      if (!detail || detail.state === "archived") throw notFound();
+      return { url: publicUrl(detail.id) };
+    }),
+
+  // ── LANDING PREVIEW (in-app) ────────────────────────────────────────────────
+  // Returns the exact HTML the public landing page will render (preview mode: the
+  // "continue" button is inert), so the web can show it in an iframe. Same render
+  // (@divulga/domain renderInviteLanding) the redirector serves — single source.
+  previewLanding: publicProcedure
+    .input(z.object({ id: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const store = new InviteLinkStore({ db: ctx.db });
+      const detail = await store.get(ctx.accountId, input.id);
+      if (!detail) throw notFound();
+      const info = await store.peekLandingGroup(ctx.accountId, input.id);
+      const html = renderInviteLanding({
+        groupName: info?.groupName ?? null,
+        members: info?.members ?? null,
+        continueUrl: "#",
+        preview: true,
+      });
+      return { html };
     }),
 });

@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
+import { seedSpace } from "@divulga/contracts";
 import type { GroupId } from "@divulga/queue";
 
 import {
@@ -229,8 +230,7 @@ export class Router {
         for (const g of groups) {
           const readAt = g.group.membersCountReadAt;
           if (!readAt || readAt < freshLimit) continue;
-          const members = g.group.membersCount ?? 0;
-          const space = Math.max(0, this.memberLimit - members);
+          const space = seedSpace(this.memberLimit, g.group.membersCount);
           await tx.inviteLinkGroup.update({
             where: { inviteLinkId_groupId: { inviteLinkId, groupId: g.groupId } },
             data: { estimatedSpace: space },
@@ -282,7 +282,7 @@ export class Router {
         tx.groupInviteCache.upsert({
           where: { groupId },
           update: { inviteCode: code, readAt: now, valid: true },
-          create: { groupId, inviteCode: code, readAt: now, valid: true },
+          create: { groupId, accountId, inviteCode: code, readAt: now, valid: true },
         }),
       this.db,
     );
@@ -300,7 +300,7 @@ export class Router {
         tx.groupInviteCache.upsert({
           where: { groupId },
           update: { valid: false },
-          create: { groupId, inviteCode: "", readAt: this.now(), valid: false },
+          create: { groupId, accountId, inviteCode: "", readAt: this.now(), valid: false },
         }),
       this.db,
     );

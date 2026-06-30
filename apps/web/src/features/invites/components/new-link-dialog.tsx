@@ -1,0 +1,145 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import { useTRPC } from '@/lib/trpc'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { GroupMultiselect } from './group-multiselect'
+
+export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
+  const [groupIds, setGroupIds] = useState<string[]>([])
+  const [landingMode, setLandingMode] = useState(false)
+
+  const create = useMutation(
+    trpc.invites.create.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries({
+          queryKey: trpc.invites.list.queryKey(),
+        })
+        setOpen(false)
+        setName('')
+        setSlug('')
+        setGroupIds([])
+        setLandingMode(false)
+      },
+    })
+  )
+
+  const slugValid = /^[a-z0-9][a-z0-9-]*$/.test(slug)
+  const canSave =
+    name.trim().length > 0 && slug.length > 0 && slugValid && !create.isPending
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        {trigger ?? (
+          <Button>
+            <Plus />
+            Novo link
+          </Button>
+        )}
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Novo link de convite</DialogTitle>
+          <DialogDescription>
+            Crie um link de captação. O slug compõe a URL pública e os grupos
+            selecionados definem para onde ele roteia.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className='space-y-4 py-2'>
+          <div className='space-y-2'>
+            <Label htmlFor='convite-nome'>Nome</Label>
+            <Input
+              id='convite-nome'
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder='Ex.: Instagram bio'
+            />
+          </div>
+
+          <div className='space-y-2'>
+            <Label htmlFor='convite-slug'>Slug</Label>
+            <Input
+              id='convite-slug'
+              value={slug}
+              onChange={(e) => setSlug(e.target.value.toLowerCase())}
+              placeholder='instagram-bio'
+            />
+            {slug.length > 0 && !slugValid ? (
+              <p className='text-xs text-destructive'>
+                Use minúsculas, dígitos e hífens (sem hífen inicial).
+              </p>
+            ) : (
+              <p className='text-xs text-muted-foreground'>
+                Compõe a URL pública do link.
+              </p>
+            )}
+          </div>
+
+          <div className='space-y-2'>
+            <Label>Grupos atendidos</Label>
+            <GroupMultiselect value={groupIds} onChange={setGroupIds} />
+          </div>
+
+          <div className='flex items-center justify-between gap-4 rounded-md border p-3'>
+            <div className='space-y-0.5'>
+              <Label htmlFor='convite-landing'>Modo landing page</Label>
+              <p className='text-xs text-muted-foreground'>
+                Abre uma página intermediária (info do grupo + botão) antes de ir pro
+                WhatsApp — necessário para usar o link em anúncios.
+              </p>
+            </div>
+            <Switch
+              id='convite-landing'
+              checked={landingMode}
+              onCheckedChange={setLandingMode}
+            />
+          </div>
+
+          {create.isError ? (
+            <p className='text-xs text-destructive'>
+              {create.error instanceof Error
+                ? create.error.message
+                : 'Não foi possível criar o link.'}
+            </p>
+          ) : null}
+        </div>
+
+        <DialogFooter>
+          <Button
+            disabled={!canSave}
+            onClick={() =>
+              create.mutate({
+                name: name.trim(),
+                slug,
+                landingMode,
+                ...(groupIds.length > 0 ? { groupIds } : {}),
+              })
+            }
+          >
+            {create.isPending ? 'Criando…' : 'Criar link'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

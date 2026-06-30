@@ -1614,7 +1614,13 @@ export function startInviteCacheScheduler(opts: {
               tx.groupInviteCache.upsert({
                 where: { groupId: g.id },
                 update: { valid: false },
-                create: { groupId: g.id, inviteCode: "", readAt: new Date(), valid: false },
+                create: {
+                  groupId: g.id,
+                  accountId: opts.accountId,
+                  inviteCode: "",
+                  readAt: new Date(),
+                  valid: false,
+                },
               }),
             prisma,
           );
@@ -1636,7 +1642,13 @@ export function startInviteCacheScheduler(opts: {
             await tx.groupInviteCache.upsert({
               where: { groupId: g.id },
               update: { inviteCode: code, readAt: ts, valid: true },
-              create: { groupId: g.id, inviteCode: code, readAt: ts, valid: true },
+              create: {
+                groupId: g.id,
+                accountId: opts.accountId,
+                inviteCode: code,
+                readAt: ts,
+                valid: true,
+              },
             });
             await tx.group.update({
               where: { id: g.id },
@@ -1647,11 +1659,18 @@ export function startInviteCacheScheduler(opts: {
         );
 
         // Reconciles the estimated space of each link serving this group (from the
-        // fresh member snapshot). Idempotent; off the click path.
-        const links = await prisma.inviteLinkGroup.findMany({
-          where: { groupId: g.id },
-          select: { inviteLinkId: true },
-        });
+        // fresh member snapshot). Idempotent; off the click path. MUST run under
+        // withAccount — invite_link_group is now RLS-protected, so a raw read returns
+        // 0 rows (the GUC is unset) and the reconcile would silently never run.
+        const links = await withAccount(
+          opts.accountId,
+          (tx) =>
+            tx.inviteLinkGroup.findMany({
+              where: { groupId: g.id },
+              select: { inviteLinkId: true },
+            }),
+          prisma,
+        );
         for (const { inviteLinkId } of links) {
           await router.reconcileSpace(opts.accountId, inviteLinkId);
         }

@@ -297,6 +297,8 @@ model Account {
   readReceipts           ReadReceipt[]
   inviteLinks            InviteLink[]
   inviteClickEvents      InviteClickEvent[]
+  inviteLinkGroups       InviteLinkGroup[]
+  groupInviteCaches      GroupInviteCache[]
   notifications          Notification[]
   forceActions           ForceAction[]
   revertBatches          RevertBatch[]
@@ -1303,6 +1305,11 @@ model InviteLink {
   criterion   InviteCriterion @default(least_full)
   sourceLabel String?         @map("source_label")
 
+  // "Modo landing page": instead of a direct 302 to WhatsApp, the click opens an
+  // intermediate page (group info + a "continue" button) — ad platforms reject raw
+  // wa.me/chat.whatsapp.com links, so affiliates need an interstitial.
+  landingMode Boolean @default(false) @map("landing_mode")
+
   state      LifecycleState @default(active)
   disabledAt DateTime?      @map("disabled_at")
   archivedAt DateTime?      @map("archived_at")
@@ -1322,11 +1329,14 @@ model InviteLinkGroup {
   inviteLink   InviteLink @relation(fields: [inviteLinkId], references: [id], onDelete: Cascade)
   groupId      String     @map("group_id")
   group        Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  accountId    String     @map("account_id")
+  account      Account    @relation(fields: [accountId], references: [id])
 
   estimatedSpace Int @default(0) @map("estimated_space")
 
   @@id([inviteLinkId, groupId])
   @@index([groupId])
+  @@index([accountId])
   @@map("invite_link_group")
 }
 
@@ -1334,10 +1344,13 @@ model InviteLinkGroup {
 model GroupInviteCache {
   groupId    String   @id @map("group_id")
   group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  accountId  String   @map("account_id")
+  account    Account  @relation(fields: [accountId], references: [id])
   inviteCode String   @map("invite_code")
   readAt     DateTime @default(now()) @map("read_at")
   valid      Boolean  @default(true)
 
+  @@index([accountId])
   @@map("group_invite_cache")
 }
 
