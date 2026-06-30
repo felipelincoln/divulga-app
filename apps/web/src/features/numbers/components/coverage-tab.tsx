@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { BadgeOverflow } from '@/components/ui/badge-overflow'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,6 +40,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  DataTableBulkActions,
   DataTableColumnHeader,
   DataTablePagination,
   DataTableToolbar,
@@ -79,6 +81,7 @@ export function CoverageTab() {
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [sorting, setSorting] = useState<SortingState>([])
+  const [rowSelection, setRowSelection] = useState({})
 
   const { data, isLoading, isError, error } = useQuery(
     trpc.chips.coverage.queryOptions()
@@ -95,6 +98,9 @@ export function CoverageTab() {
       onError: (e) => toast.error(e.message),
     })
   )
+
+  // Side-effect-free mutation looped for the bulk pin (one invalidate at the end).
+  const bulkSetPrimary = useMutation(trpc.chips.setPrimary.mutationOptions())
 
   const pin = (groupId: string, chipId: string | null, label?: string) => {
     setPrimary.mutate(
@@ -118,6 +124,29 @@ export function CoverageTab() {
   ).map(([value, label]) => ({ value, label }))
 
   const columns: ColumnDef<CoverageRow>[] = [
+    {
+      id: 'select',
+      header: ({ table }) => (
+        <Checkbox
+          checked={
+            table.getIsAllPageRowsSelected() ||
+            (table.getIsSomePageRowsSelected() && 'indeterminate')
+          }
+          onCheckedChange={(v) => table.toggleAllPageRowsSelected(!!v)}
+          aria-label='Selecionar todos'
+        />
+      ),
+      cell: ({ row }) => (
+        <Checkbox
+          checked={row.getIsSelected()}
+          onCheckedChange={(v) => row.toggleSelected(!!v)}
+          aria-label='Selecionar linha'
+        />
+      ),
+      enableSorting: false,
+      enableHiding: false,
+      meta: { className: 'w-8' },
+    },
     {
       id: 'group',
       accessorFn: (row) => row.groupName ?? '',
@@ -250,8 +279,10 @@ export function CoverageTab() {
   const table = useReactTable({
     data: rows,
     columns,
-    state: { sorting, columnVisibility, columnFilters },
+    state: { sorting, columnVisibility, columnFilters, rowSelection },
     getRowId: (row) => row.groupId,
+    enableRowSelection: true,
+    onRowSelectionChange: setRowSelection,
     onSortingChange: setSorting,
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
@@ -263,6 +294,38 @@ export function CoverageTab() {
     getFacetedUniqueValues: getFacetedUniqueValues(),
     initialState: { pagination: { pageSize: 20 } },
   })
+
+  // Bulk pin: act on the selected groups. Offer only chips connected + member of
+  // EVERY selected group (so the pin lands on all of them).
+  const selectedGroups = table
+    .getFilteredSelectedRowModel()
+    .rows.map((r) => r.original)
+  const commonChips = (() => {
+    if (!selectedGroups.length) return [] as Array<{ id: string; label: string }>
+    const sets = selectedGroups.map(
+      (g) => new Set(g.members.filter((m) => m.connected).map((m) => m.id))
+    )
+    return selectedGroups[0].members
+      .filter((m) => m.connected && sets.every((s) => s.has(m.id)))
+      .map((m) => ({ id: m.id, label: m.label }))
+  })()
+
+  const bulkPin = async (chipId: string | null, label?: string) => {
+    const ids = selectedGroups.map((g) => g.groupId)
+    const res = await Promise.allSettled(
+      ids.map((groupId) => bulkSetPrimary.mutateAsync({ groupId, chipId }))
+    )
+    const ok = res.filter((r) => r.status === 'fulfilled').length
+    await queryClient.invalidateQueries({
+      queryKey: trpc.chips.coverage.queryKey(),
+    })
+    toast.success(
+      chipId
+        ? `Primário fixado em ${ok} grupo${ok !== 1 ? 's' : ''}: ${label}`
+        : `Primário liberado em ${ok} grupo${ok !== 1 ? 's' : ''}`
+    )
+    table.resetRowSelection()
+  }
 
   return (
     <div className='flex flex-1 flex-col gap-4'>
@@ -351,6 +414,40 @@ export function CoverageTab() {
       </div>
 
       {table.getPageCount() > 1 ? <DataTablePagination table={table} /> : null}
+
+      <DataTableBulkActions table={table} entityName='grupo'>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant='secondary' size='sm' className='h-8'>
+              <Pin className='size-3.5' />
+              Fixar primário
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end' className='w-56'>
+            <DropdownMenuLabel>Fixar nos selecionados</DropdownMenuLabel>
+            {commonChips.length ? (
+              commonChips.map((c) => (
+                <DropdownMenuItem
+                  key={c.id}
+                  onClick={() => void bulkPin(c.id, c.label)}
+                >
+                  <Star className='size-3.5 text-muted-foreground' />
+                  {c.label}
+                </DropdownMenuItem>
+              ))
+            ) : (
+              <DropdownMenuItem disabled>
+                Nenhum número conectado em todos
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => void bulkPin(null)}>
+              <PinOff className='size-3.5 text-muted-foreground' />
+              Liberar (automático)
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </DataTableBulkActions>
     </div>
   )
 }
