@@ -22,6 +22,7 @@ import {
   firstWindowOpen,
   hhmmToMinutes,
   localParts,
+  localWallToUtc,
   dayActive,
   type ScheduleWindow,
 } from "./schedule.js";
@@ -62,9 +63,18 @@ export function estimateDelivery(
         let guard = 0;
         while (!dayActive(localParts(t, tz).weekday, weekDays)) {
           if (guard++ >= 8) return null; // no active day in the lookahead.
+          // Roll to the NEXT local calendar day's 00:00. Anchor through today's
+          // local midnight first so the +36h probe always lands on the following
+          // calendar date regardless of t's time-of-day, then re-anchor to that
+          // date's 00:00 via localWallToUtc — DST-correct (its fixpoint) and with
+          // seconds zeroed (minutesOfDay=0), unlike a fixed-24h ms add.
           const lp = localParts(t, tz);
-          const minsToMidnight = 24 * 60 - (lp.hour * 60 + lp.minute);
-          t = new Date(t.getTime() + minsToMidnight * 60_000);
+          const todayMidnight = localWallToUtc(lp.year, lp.month, lp.day, 0, tz);
+          const next = localParts(
+            new Date(todayMidnight.getTime() + 36 * 60 * 60_000),
+            tz,
+          );
+          t = localWallToUtc(next.year, next.month, next.day, 0, tz);
         }
       }
       out.push(t);

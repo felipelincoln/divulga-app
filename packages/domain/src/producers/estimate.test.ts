@@ -245,3 +245,37 @@ describe("estimateDelivery — DST (America/New_York), oracle reused from schedu
     expect(at(out, 1).toISOString()).toBe("2026-03-08T13:00:00.000Z"); // 09:00 EDT
   });
 });
+
+describe("estimateDelivery — NULL window (24/7)", () => {
+  it("active day → round 0 is the anchor itself, seconds preserved (no roll)", () => {
+    // Mon 2026-06-22 10:00:30 SP, Mondays active → fires now, unchanged.
+    const now = new Date("2026-06-22T10:00:30-03:00");
+    const out = estimateDelivery(1, now, null, null, [1], 5 * MIN, TZ);
+    expect(at(out, 0).toISOString()).toBe("2026-06-22T13:00:30.000Z");
+  });
+
+  it("rolls past inactive weekdays to the next active day's clean 00:00 (seconds zeroed)", () => {
+    // Tue 2026-06-23 23:30:45 SP, only Mondays active → next Monday is Jun 29.
+    // The roll must land on 00:00:00 local (2026-06-29T03:00Z), NOT 00:00:45.
+    const now = new Date("2026-06-23T23:30:45-03:00");
+    const out = estimateDelivery(1, now, null, null, [1], 5 * MIN, TZ);
+    expect(at(out, 0).toISOString()).toBe("2026-06-29T03:00:00.000Z");
+  });
+
+  it("roll across a spring-forward day lands on the next active day's local 00:00 (DST-correct)", () => {
+    // Sat 2026-03-07 23:30 EST, only Mondays active. The roll crosses the
+    // 2026-03-08 NY spring-forward; it must land on Mon 2026-03-09 00:00 EDT
+    // (04:00Z) — a fixed-24h ms add would overshoot to 01:00 local.
+    const NY = "America/New_York";
+    const now = new Date("2026-03-08T04:30:00Z"); // Sat 23:30 EST
+    const out = estimateDelivery(1, now, null, null, [1], 5 * MIN, NY);
+    expect(at(out, 0).toISOString()).toBe("2026-03-09T04:00:00.000Z");
+  });
+
+  it("empty weekDays = always active → no roll, just interval spacing", () => {
+    const now = new Date("2026-06-23T23:30:00-03:00");
+    const out = estimateDelivery(2, now, null, null, [], 30 * MIN, TZ);
+    expect(at(out, 0).toISOString()).toBe("2026-06-24T02:30:00.000Z");
+    expect(at(out, 1).toISOString()).toBe("2026-06-24T03:00:00.000Z");
+  });
+});
