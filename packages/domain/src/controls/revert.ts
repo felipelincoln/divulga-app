@@ -30,6 +30,10 @@ import type { PrismaClient } from "@divulga/db";
 import type { Cancellation, Jid, MessageId, Transport } from "@divulga/contracts";
 
 import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
+import {
+  dispatchReportByBatch,
+  dispatchReportByJob,
+} from "../chips/dispatch.js";
 
 export interface RevertDeps {
   db: PrismaClient;
@@ -84,16 +88,6 @@ export interface RevertResult {
   idempotent: boolean;
 }
 
-interface BatchDispatch {
-  jobId: string;
-  chipId: string;
-  messageId: string;
-  groupId: string;
-  sendCalled: boolean;
-  ackReceived: boolean;
-  state: string;
-}
-
 /**
  * Reverts an entire batch by batch_id. Idempotent: if a revert_batch already
  * exists for this batch_id, returns the existing report without re-running
@@ -144,18 +138,7 @@ export async function revert(
   //     job_id↔messageId↔chip↔group). Joined by batch_id on the dispatch.
   const dispatches = await withAccount(
     accountId,
-    (tx) => tx.$queryRaw<BatchDispatch[]>`
-      SELECT d.job_id       AS "jobId",
-             d.chip_id         AS "chipId",
-             d.message_id      AS "messageId",
-             p.group_id        AS "groupId",
-             d.send_called    AS "sendCalled",
-             d.ack_received    AS "ackReceived",
-             p.state          AS "state"
-      FROM dispatch d
-      JOIN job p ON p.job_id = d.job_id
-      WHERE d.account_id = ${accountId} AND d.batch_id = ${batchId}
-    `,
+    (tx) => dispatchReportByBatch(tx, accountId, batchId),
     deps.db,
   );
 
@@ -296,18 +279,7 @@ export async function revertJob(
     // (2) READ this job's dispatch (if any) + state.
     const dispatches = await withAccount(
       accountId,
-      (tx) => tx.$queryRaw<BatchDispatch[]>`
-        SELECT d.job_id        AS "jobId",
-               d.chip_id       AS "chipId",
-               d.message_id    AS "messageId",
-               p.group_id      AS "groupId",
-               d.send_called   AS "sendCalled",
-               d.ack_received  AS "ackReceived",
-               p.state         AS "state"
-        FROM dispatch d
-        JOIN job p ON p.job_id = d.job_id
-        WHERE d.account_id = ${accountId} AND d.job_id = ${jobId}
-      `,
+      (tx) => dispatchReportByJob(tx, accountId, jobId),
       deps.db,
     );
 

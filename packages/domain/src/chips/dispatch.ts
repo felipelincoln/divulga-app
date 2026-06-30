@@ -203,3 +203,55 @@ export function countDispatchesSince(
     where: { accountId, dispatchedAt: { gte: since } },
   });
 }
+
+/** A dispatch joined with its job — the revert flow's view (adds group + job state). */
+export interface DispatchReportRow {
+  jobId: string;
+  chipId: string;
+  messageId: string;
+  groupId: string;
+  sendCalled: boolean;
+  ackReceived: boolean;
+  state: string;
+}
+
+/** The batch's dispatch report rows (dispatch ⋈ job). The revert/controls flow reads
+ *  through here instead of a raw cross-module SQL on the dispatch table. */
+export function dispatchReportByBatch(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  batchId: string,
+): Promise<DispatchReportRow[]> {
+  return tx.$queryRaw<DispatchReportRow[]>`
+    SELECT d.job_id       AS "jobId",
+           d.chip_id      AS "chipId",
+           d.message_id   AS "messageId",
+           p.group_id     AS "groupId",
+           d.send_called  AS "sendCalled",
+           d.ack_received AS "ackReceived",
+           p.state        AS "state"
+    FROM dispatch d
+    JOIN job p ON p.job_id = d.job_id
+    WHERE d.account_id = ${accountId} AND d.batch_id = ${batchId}
+  `;
+}
+
+/** One job's dispatch report row (dispatch ⋈ job). */
+export function dispatchReportByJob(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  jobId: string,
+): Promise<DispatchReportRow[]> {
+  return tx.$queryRaw<DispatchReportRow[]>`
+    SELECT d.job_id       AS "jobId",
+           d.chip_id      AS "chipId",
+           d.message_id   AS "messageId",
+           p.group_id     AS "groupId",
+           d.send_called  AS "sendCalled",
+           d.ack_received AS "ackReceived",
+           p.state        AS "state"
+    FROM dispatch d
+    JOIN job p ON p.job_id = d.job_id
+    WHERE d.account_id = ${accountId} AND d.job_id = ${jobId}
+  `;
+}

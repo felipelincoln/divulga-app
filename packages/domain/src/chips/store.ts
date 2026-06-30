@@ -12,9 +12,15 @@
 
 import type { PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
-import { seedEffectiveLimit, warmupRampState, GROUP_ELIGIBLE } from "@divulga/contracts";
+import {
+  seedEffectiveLimit,
+  warmupRampState,
+  GROUP_ELIGIBLE,
+  type SessionState,
+} from "@divulga/contracts";
 
 import { dayInTz } from "./balance.js";
+import { warmupCurve, daysElapsed, RAMP_DAYS } from "./ramp.js";
 import { Assigner } from "./assigner.js";
 import { recordChipEvent } from "./events.js";
 
@@ -319,6 +325,160 @@ export async function discardSessionCred(
     type: "session_logged_out",
     detail: "Desconectado pelo painel",
   }, client);
+}
+
+// ── WRITE (dispatch-RUNTIME seams) ────────────────────────────────────────────
+// The engine (session machine + warmup scheduler + admin probe) persists its state
+// THROUGH the owner instead of writing chip / chip_auth / chip_group raw. The reads
+// the engine does to drive sockets stay in the engine (see the header).
+
+/** Persists a session transition (the worker's ChipSession state machine). phone is
+ *  stamped only when provided (the open event carries it). */
+export async function persistSessionState(
+  accountId: string,
+  chipId: string,
+  sessionState: SessionState,
+  phone: string | undefined,
+  client: PrismaClient = prismaSingleton,
+): Promise<void> {
+  await withAccount(
+    accountId,
+    (tx) =>
+      tx.chip.update({
+        where: { id: chipId },
+        data: { sessionState, ...(phone ? { phone } : {}) },
+      }),
+    client,
+  );
+}
+
+export interface WarmupAdvance {
+  changed: boolean;
+  newLimit: number;
+  warmed: boolean;
+  days: number;
+}
+
+/** Advances one chip's warmup ramp: recomputes effectiveLimitToday from the PURE
+ *  curve (warmupCurve over daysElapsed) and persists it. Idempotent — returns
+ *  changed=false (no write) when the limit didn't move. Owns the warmup chip write +
+ *  the ramp transition decision; the caller (scheduler) reflects the new limit into
+ *  the day balance + cadence. */
+export async function advanceWarmupRamp(
+  accountId: string,
+  chip: {
+    id: string;
+    dailyLimit: number;
+    effectiveLimitToday: number;
+    rampState: string;
+    rampStart: Date | null;
+  },
+  now: Date,
+  tz: string,
+  client: PrismaClient = prismaSingleton,
+): Promise<WarmupAdvance> {
+  if (!chip.rampStart) {
+    return {
+      changed: false,
+      newLimit: chip.effectiveLimitToday,
+      warmed: chip.rampState === "warmed",
+      days: 0,
+    };
+  }
+  const days = daysElapsed(chip.rampStart, now, tz);
+  const warmed = days >= RAMP_DAYS;
+  const newLimit = warmed ? chip.dailyLimit : warmupCurve(days, chip.dailyLimit);
+  // Only persist/recompute when the effective limit changes (idempotent).
+  if (newLimit === chip.effectiveLimitToday && (!warmed || chip.rampState === "warmed")) {
+    return { changed: false, newLimit, warmed, days };
+  }
+  await withAccount(
+    accountId,
+    (tx) =>
+      tx.chip.update({
+        where: { id: chip.id },
+        data: { effectiveLimitToday: newLimit, rampState: warmed ? "warmed" : "warming" },
+      }),
+    client,
+  );
+  return { changed: true, newLimit, warmed, days };
+}
+
+// chip_auth — the encrypted Baileys credential. The CRYPTO stays at the worker edge
+// (it holds the KMS keys); the store owns the DB row + the base64 ↔ Bytes bridge
+// (a DB-edge concern). The blob carries its binary fields as base64. chipId-keyed.
+
+export interface ChipAuthBlob {
+  keyId: string;
+  iv: string;
+  authTag: string;
+  ciphertext: string;
+}
+
+/** Reads the encrypted credential (base64 blob; the worker edge decrypts it). null =
+ *  not paired. */
+export async function readChipAuthRow(
+  chipId: string,
+  client: PrismaClient = prismaSingleton,
+): Promise<ChipAuthBlob | null> {
+  const row = await client.chipAuth.findUnique({
+    where: { chipId },
+    select: { keyId: true, iv: true, tag: true, encryptedBlob: true },
+  });
+  if (!row) return null;
+  return {
+    keyId: row.keyId,
+    iv: Buffer.from(row.iv).toString("base64"),
+    authTag: Buffer.from(row.tag).toString("base64"),
+    ciphertext: Buffer.from(row.encryptedBlob).toString("base64"),
+  };
+}
+
+/** Upserts the encrypted credential (base64 blob; the worker edge encrypted it). */
+export function writeChipAuthRow(
+  chipId: string,
+  blob: ChipAuthBlob,
+  client: PrismaClient = prismaSingleton,
+): Promise<unknown> {
+  const cols = {
+    keyId: blob.keyId,
+    iv: Buffer.from(blob.iv, "base64"),
+    tag: Buffer.from(blob.authTag, "base64"),
+    encryptedBlob: Buffer.from(blob.ciphertext, "base64"),
+  };
+  return client.chipAuth.upsert({
+    where: { chipId },
+    update: cols,
+    create: { chipId, ...cols },
+  });
+}
+
+/** Discards the encrypted credential (the socket-side logout cred wipe). */
+export function discardChipAuth(
+  chipId: string,
+  client: PrismaClient = prismaSingleton,
+): Promise<unknown> {
+  return client.chipAuth.deleteMany({ where: { chipId } });
+}
+
+/** Persists an admin-probe result onto a chip↔group relation (the chips half of the
+ *  junction's curation attributes). */
+export function setChipGroupAdmin(
+  accountId: string,
+  chipId: string,
+  groupId: string,
+  isAdmin: boolean,
+  client: PrismaClient = prismaSingleton,
+): Promise<unknown> {
+  return withAccount(
+    accountId,
+    (tx) =>
+      tx.chipGroup.update({
+        where: { chipId_groupId: { chipId, groupId } },
+        data: { isAdmin },
+      }),
+    client,
+  );
 }
 
 // ── CURATION (chip×group eligibility — the canSend set) ──────────────────────

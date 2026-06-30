@@ -276,31 +276,58 @@ export class Router {
       return null;
     }
 
-    await withAccount(
-      accountId,
-      (tx) =>
-        tx.groupInviteCache.upsert({
-          where: { groupId },
-          update: { inviteCode: code, readAt: now, valid: true },
-          create: { groupId, accountId, inviteCode: code, readAt: now, valid: true },
-        }),
-      this.db,
-    );
+    await this.refreshInviteCode(accountId, groupId, code);
     return code;
   }
 
   private async markInviteInvalid(accountId: string, groupId: string): Promise<void> {
-    // Upsert: writes/updates a valid=false tombstone to record the ineligibility
-    // even when there was never a cache (the 1st read already failed). Preserves the
-    // old code (if any) for auditing; the valid=false flag is what matters for the
-    // re-fetch.
+    // Tombstone (valid=false): record ineligibility even when there was never a cache
+    // (the 1st read already failed). Preserves the old code for auditing; the
+    // valid=false flag is what matters for the re-fetch.
+    await this.refreshInviteCode(accountId, groupId, null);
+  }
+
+  /**
+   * Writes the group's invite-code cache — the SINGLE owner of group_invite_cache
+   * writes. A fresh `code` → valid=true; `code=null` → a valid=false tombstone
+   * (ineligible until an admin chip reappears). Reused by the worker's cache
+   * scheduler so it no longer upserts the table raw.
+   */
+  async refreshInviteCode(
+    accountId: string,
+    groupId: string,
+    code: string | null,
+  ): Promise<void> {
+    const now = this.now();
     await withAccount(
       accountId,
       (tx) =>
-        tx.groupInviteCache.upsert({
+        code !== null
+          ? tx.groupInviteCache.upsert({
+              where: { groupId },
+              update: { inviteCode: code, readAt: now, valid: true },
+              create: { groupId, accountId, inviteCode: code, readAt: now, valid: true },
+            })
+          : tx.groupInviteCache.upsert({
+              where: { groupId },
+              update: { valid: false },
+              create: { groupId, accountId, inviteCode: "", readAt: now, valid: false },
+            }),
+      this.db,
+    );
+  }
+
+  /** The invite links currently serving a group (for space reconciliation). */
+  async linksServingGroup(
+    accountId: string,
+    groupId: string,
+  ): Promise<Array<{ inviteLinkId: string }>> {
+    return withAccount(
+      accountId,
+      (tx) =>
+        tx.inviteLinkGroup.findMany({
           where: { groupId },
-          update: { valid: false },
-          create: { groupId, accountId, inviteCode: "", readAt: this.now(), valid: false },
+          select: { inviteLinkId: true },
         }),
       this.db,
     );

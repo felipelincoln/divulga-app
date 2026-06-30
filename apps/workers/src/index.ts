@@ -82,8 +82,12 @@ import {
   dayInTz,
   ensureDayBalance,
   remainingBalance,
-  warmupCurve,
-  daysElapsed,
+  persistSessionState,
+  advanceWarmupRamp,
+  readChipAuthRow,
+  writeChipAuthRow,
+  discardChipAuth,
+  setChipGroupAdmin,
   onInbound,
   cancelGroupJobs,
   dropChipParticipation,
@@ -215,35 +219,18 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 // Prisma+crypto AuthStore — crypto/PG stay OUTSIDE the transport. DESIGN §8.
 // ───────────────────────────────────────────────────────────────────────────
 function createAuthStore(chipId: ChipId, keys: KeyProvider): AuthStore {
-  // The EncryptedBlob carries binary fields as base64 (text); the columns
-  // chip_auth.{encryptedBlob,iv,tag} are Bytes — base64 ↔ Buffer bridge at the edge.
+  // Crypto stays HERE (the worker edge holds the KMS keys); the DB row read/write
+  // goes through the chips module (readChipAuthRow/writeChipAuthRow — the owner of
+  // chip_auth). The Bytes columns ↔ base64 bridge happens at this edge.
   return {
     async loadAuth(): Promise<unknown | null> {
-      const row = await prisma.chipAuth.findUnique({ where: { chipId } });
-      if (!row) return null;
-      return decryptChipAuth(
-        {
-          keyId: row.keyId,
-          iv: Buffer.from(row.iv).toString("base64"),
-          authTag: Buffer.from(row.tag).toString("base64"),
-          ciphertext: Buffer.from(row.encryptedBlob).toString("base64"),
-        },
-        keys,
-      );
+      const blob = await readChipAuthRow(chipId, prisma);
+      if (!blob) return null;
+      return decryptChipAuth(blob, keys);
     },
     async saveAuth(blob: unknown): Promise<void> {
       const enc = encryptChipAuth(blob as ChipAuthState, keys);
-      const data = {
-        encryptedBlob: Buffer.from(enc.ciphertext, "base64"),
-        keyId: enc.keyId,
-        iv: Buffer.from(enc.iv, "base64"),
-        tag: Buffer.from(enc.authTag, "base64"),
-      };
-      await prisma.chipAuth.upsert({
-        where: { chipId },
-        update: data,
-        create: { chipId, ...data },
-      });
+      await writeChipAuthRow(chipId, enc, prisma);
     },
   };
 }
@@ -960,17 +947,8 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
   // phone captured in onGroups/onOpen to report to the publisher.
   const session = new ChipSession({
     transport,
-    persistState: async (state, phone) => {
-      await withAccount(
-        accountId,
-        (tx) =>
-          tx.chip.update({
-            where: { id: chipId },
-            data: { sessionState: state, ...(phone ? { phone } : {}) },
-          }),
-        prisma,
-      );
-    },
+    persistState: (state, phone) =>
+      persistSessionState(accountId, chipId, state, phone, prisma),
     reconcileMembership: async (groups) => {
       // SET-DIFFERENCE reconciliation (upsert present + reap absent + freshness
       // stamp), the SAME one reused by the "Refresh" button. §refresh-membros.
@@ -1095,7 +1073,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     // is best-effort (never throws).
     publishQr: (qr) => pub.session(chipId, "qr", { qr }),
     discardCredential: async () => {
-      await prisma.chipAuth.deleteMany({ where: { chipId } });
+      await discardChipAuth(chipId, prisma);
       pub.session(chipId, "logged_out", {});
       void recordChipEvent(accountId, { chipId, type: "session_logged_out", detail: "Sessão encerrada no aparelho" });
     },
@@ -1531,15 +1509,7 @@ async function resolveAdminReader(
     try {
       const md = await t.readGroupMetadata(jid as Jid);
       // Persists what the read revealed (admin/non-admin) for the next ticks.
-      await withAccount(
-        accountId,
-        (tx) =>
-          tx.chipGroup.update({
-            where: { chipId_groupId: { chipId, groupId } },
-            data: { isAdmin: md.amAdmin },
-          }),
-        prisma,
-      );
+      await setChipGroupAdmin(accountId, chipId, groupId, md.amAdmin, prisma);
       if (md.amAdmin) return t;
     } catch {
       // chip dropped / read failed → tries the next candidate.
@@ -1630,22 +1600,8 @@ export function startInviteCacheScheduler(opts: {
         const adm = await resolveAdminReader(opts.accountId, g.id, g.jid, opts.chipsRegistry);
         if (!adm) {
           // No live admin chip → tombstone (ineligible until it reappears) + notif.
-          await withAccount(
-            opts.accountId,
-            (tx) =>
-              tx.groupInviteCache.upsert({
-                where: { groupId: g.id },
-                update: { valid: false },
-                create: {
-                  groupId: g.id,
-                  accountId: opts.accountId,
-                  inviteCode: "",
-                  readAt: new Date(),
-                  valid: false,
-                },
-              }),
-            prisma,
-          );
+          // The cache write goes through the convites module (Router owns the table).
+          await router.refreshInviteCode(opts.accountId, g.id, null);
           await notif.emit({ type: "group_without_admin_chip", entityRef: g.id });
           continue;
         }
@@ -1657,42 +1613,24 @@ export function startInviteCacheScheduler(opts: {
         }
         const code = await adm.readInviteCode(g.jid as Jid);
 
+        // Cache the fresh code via the convites module (owner of group_invite_cache).
+        await router.refreshInviteCode(opts.accountId, g.id, code);
+        // Membership snapshot (the system-owned membership engine writes group).
         const ts = new Date();
         await withAccount(
           opts.accountId,
-          async (tx) => {
-            await tx.groupInviteCache.upsert({
-              where: { groupId: g.id },
-              update: { inviteCode: code, readAt: ts, valid: true },
-              create: {
-                groupId: g.id,
-                accountId: opts.accountId,
-                inviteCode: code,
-                readAt: ts,
-                valid: true,
-              },
-            });
-            await tx.group.update({
+          (tx) =>
+            tx.group.update({
               where: { id: g.id },
               data: { membersCount: md.members, membersCountReadAt: ts },
-            });
-          },
+            }),
           prisma,
         );
 
         // Reconciles the estimated space of each link serving this group (from the
-        // fresh member snapshot). Idempotent; off the click path. MUST run under
-        // withAccount — invite_link_group is now RLS-protected, so a raw read returns
-        // 0 rows (the GUC is unset) and the reconcile would silently never run.
-        const links = await withAccount(
-          opts.accountId,
-          (tx) =>
-            tx.inviteLinkGroup.findMany({
-              where: { groupId: g.id },
-              select: { inviteLinkId: true },
-            }),
-          prisma,
-        );
+        // fresh member snapshot). Idempotent; off the click path. Links read through
+        // the convites module (RLS-scoped).
+        const links = await router.linksServingGroup(opts.accountId, g.id);
         for (const { inviteLinkId } of links) {
           await router.reconcileSpace(opts.accountId, inviteLinkId);
         }
@@ -1740,29 +1678,16 @@ export function startWarmupRamp(opts: {
       where: { accountId: opts.accountId, state: "active", warmupOn: true },
     });
     for (const chip of chips) {
-      if (!chip.rampStart) continue; // ramp on but no start → ignores.
-      const days = daysElapsed(chip.rampStart, now, opts.accountTz);
-      const warmed = days >= 7;
-      const newLimit = warmed
-        ? chip.dailyLimit
-        : warmupCurve(days, chip.dailyLimit);
-
-      // Only persists/recomputes when the effective limit changes (idempotent).
-      if (newLimit === chip.effectiveLimitToday && (!warmed || chip.rampState === "warmed")) {
-        continue;
-      }
-      await withAccount(
+      // The ramp transition + the chip write live in the chips module (owner of the
+      // warmup chip fields); here only the schedule + the runtime reflections.
+      const { changed, newLimit, warmed, days } = await advanceWarmupRamp(
         opts.accountId,
-        (tx) =>
-          tx.chip.update({
-            where: { id: chip.id },
-            data: {
-              effectiveLimitToday: newLimit,
-              rampState: warmed ? "warmed" : "warming",
-            },
-          }),
+        chip,
+        now,
+        opts.accountTz,
         prisma,
       );
+      if (!changed) continue;
       // Reflects in the day balance (preserves consumed — only updates the effective limit).
       await ensureDayBalance({ db: prisma }, opts.accountId, chip.id as ChipId, day, newLimit);
       // Registros: the warmup advanced the chip's daily ceiling.

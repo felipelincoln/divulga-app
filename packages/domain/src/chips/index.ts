@@ -19,8 +19,15 @@ export {
   dispatchesByJobIds,
   messageIdsForBatch,
   countDispatchesSince,
+  dispatchReportByBatch,
+  dispatchReportByJob,
 } from "./dispatch.js";
-export type { DispatchRow, DispatchStoreDeps, DispatchByJob } from "./dispatch.js";
+export type {
+  DispatchRow,
+  DispatchStoreDeps,
+  DispatchByJob,
+  DispatchReportRow,
+} from "./dispatch.js";
 // EVENTS — the per-chip activity log (Registros): writer + read (GC by the worker).
 export { recordChipEvent, listChipEvents } from "./events.js";
 export type { ChipEventType, RecordChipEventInput, ChipEventRow } from "./events.js";
@@ -48,6 +55,12 @@ export {
   deleteChip,
   markConnecting,
   discardSessionCred,
+  persistSessionState,
+  advanceWarmupRamp,
+  readChipAuthRow,
+  writeChipAuthRow,
+  discardChipAuth,
+  setChipGroupAdmin,
   listChipGroups,
   setChipGroupEligibility,
   listGroupCoverage,
@@ -59,6 +72,8 @@ export type {
   CreateChipInput,
   UpdateChipInput,
   MarkConnectingResult,
+  WarmupAdvance,
+  ChipAuthBlob,
   ChipGroupRow,
   CurateItem,
   CoverageStatus,

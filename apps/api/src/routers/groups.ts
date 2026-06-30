@@ -58,12 +58,6 @@ const membership = z.enum([
   "ineligible",
 ]);
 
-const editGroupInput = z.object({
-  id: z.string().uuid(),
-  enabled: z.boolean().optional(),
-  primaryChipId: z.string().uuid().nullable().optional(),
-});
-
 const curateChipInput = z.object({
   id: z.string().uuid(), // chipId
   groups: z.array(
@@ -334,28 +328,6 @@ export const groupsRouter = router({
         nextCursor: hasMore ? page[page.length - 1]!.id : undefined,
         chips,
       };
-    }),
-
-  // ── EDIT (partial PATCH — only real schema columns) ─────────────────────────
-  // Assignment (current_chip/covered) is read-only (comes from orchestration);
-  // here the user only adjusts what belongs to them: enabled + chip preference.
-  update: publicProcedure
-    .input(editGroupInput)
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.group.update({
-            where: { id: input.id },
-            data: {
-              ...(input.enabled !== undefined && { enabled: input.enabled }),
-              ...(input.primaryChipId !== undefined && {
-                primaryChipId: input.primaryChipId,
-              }),
-            },
-          }),
-        ctx.db,
-      );
     }),
 
   // ── ENABLE / DISABLE (lifecycle — disabled receives no sends) ───────────────
