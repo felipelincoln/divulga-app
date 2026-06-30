@@ -346,13 +346,7 @@ export function CoverageTab() {
         </Table>
       </div>
 
-      <DataTablePagination table={table} className='mt-auto' />
-
-      <p className='text-xs text-muted-foreground'>
-        Pool de cobertura: se o chip <strong>primário</strong> cair, qualquer
-        membro conectado do grupo assume — não só um reserva fixo. <Pin className='inline size-3' />{' '}
-        = primário fixado manualmente (o balanceamento automático respeita).
-      </p>
+      {table.getPageCount() > 1 ? <DataTablePagination table={table} /> : null}
     </div>
   )
 }

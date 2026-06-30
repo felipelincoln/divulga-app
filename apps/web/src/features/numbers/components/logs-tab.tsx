@@ -19,7 +19,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import type { ChipEventType } from '../data/types'
-import { EventBadge } from './atoms'
+import { EventBadge, EVENT_META } from './atoms'
 
 const ALL = '__all__'
 
@@ -53,6 +53,7 @@ function detailOf(e: EventRow): string {
 export function LogsTab() {
   const trpc = useTRPC()
   const [chipId, setChipId] = useState<string>(ALL)
+  const [type, setType] = useState<string>(ALL)
 
   const { data: chipsData } = useQuery(trpc.chips.list.queryOptions())
   const chips = (chipsData?.items ?? []) as Array<{ id: string; label: string }>
@@ -67,7 +68,11 @@ export function LogsTab() {
     isFetchingNextPage,
   } = useInfiniteQuery(
     trpc.chips.events.infiniteQueryOptions(
-      { limit: 50, ...(chipId !== ALL && { chipId }) },
+      {
+        limit: 50,
+        ...(chipId !== ALL && { chipId }),
+        ...(type !== ALL && { type: type as ChipEventType }),
+      },
       { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
     )
   )
@@ -93,7 +98,7 @@ export function LogsTab() {
 
   return (
     <div className='flex flex-1 flex-col gap-4'>
-      <div className='flex'>
+      <div className='flex flex-wrap gap-2'>
         <Select value={chipId} onValueChange={setChipId}>
           <SelectTrigger className='w-56'>
             <SelectValue placeholder='Todos os números' />
@@ -103,6 +108,20 @@ export function LogsTab() {
             {chips.map((c) => (
               <SelectItem key={c.id} value={c.id}>
                 {c.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={type} onValueChange={setType}>
+          <SelectTrigger className='w-48'>
+            <SelectValue placeholder='Todos os eventos' />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Todos os eventos</SelectItem>
+            {Object.entries(EVENT_META).map(([t, meta]) => (
+              <SelectItem key={t} value={t}>
+                {meta.label}
               </SelectItem>
             ))}
           </SelectContent>

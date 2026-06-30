@@ -17,6 +17,9 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { GroupMultiselect } from './group-multiselect'
 
+// Display-only prefix for the slug input (matches the API's publicUrl base).
+const PUBLIC_BASE = 'https://r.divulga.app/c/'
+
 export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -77,22 +80,24 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
           </div>
 
           <div className='space-y-2'>
-            <Label htmlFor='convite-slug'>Slug</Label>
-            <Input
-              id='convite-slug'
-              value={slug}
-              onChange={(e) => setSlug(e.target.value.toLowerCase())}
-              placeholder='instagram-bio'
-            />
+            <Label htmlFor='convite-slug'>Link</Label>
+            <div className='flex h-9 items-center overflow-hidden rounded-md border border-input ps-3 text-sm focus-within:ring-1 focus-within:ring-ring'>
+              <span className='shrink-0 select-none whitespace-nowrap text-muted-foreground'>
+                {PUBLIC_BASE}
+              </span>
+              <Input
+                id='convite-slug'
+                value={slug}
+                onChange={(e) => setSlug(e.target.value.toLowerCase())}
+                placeholder='instagram-bio'
+                className='h-8 min-w-0 flex-1 border-0 bg-transparent ps-1 shadow-none focus-visible:ring-0'
+              />
+            </div>
             {slug.length > 0 && !slugValid ? (
               <p className='text-xs text-destructive'>
                 Use minúsculas, dígitos e hífens (sem hífen inicial).
               </p>
-            ) : (
-              <p className='text-xs text-muted-foreground'>
-                Compõe a URL pública do link.
-              </p>
-            )}
+            ) : null}
           </div>
 
           <div className='space-y-2'>

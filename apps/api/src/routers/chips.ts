@@ -165,6 +165,24 @@ export const chipsRouter = router({
     .input(
       z.object({
         chipId: z.string().uuid().optional(),
+        type: z
+          .enum([
+            "session_open",
+            "session_qr",
+            "session_reconnect",
+            "session_drop",
+            "session_logged_out",
+            "session_parked",
+            "membership_sync",
+            "group_left",
+            "send",
+            "warmup_step",
+            "limit_reached",
+            "config_change",
+            "enabled",
+            "disabled",
+          ])
+          .optional(),
         cursor: z.string().optional(),
         limit: z.number().int().min(1).max(200).optional(),
       }),

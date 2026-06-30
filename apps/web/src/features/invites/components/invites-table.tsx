@@ -191,24 +191,21 @@ export function InvitesTable() {
 
   const columns: ColumnDef<InviteRow>[] = [
     {
-      id: 'name',
-      accessorFn: (row) => row.name,
-      header: ({ column }) => <DataTableColumnHeader column={column} title='Nome' />,
+      id: 'slug',
+      accessorFn: (row) => row.id,
+      header: ({ column }) => <DataTableColumnHeader column={column} title='Link' />,
       cell: ({ row }) => (
-        <div>
-          <div className='flex items-center gap-2'>
-            <span className='font-medium'>{row.original.name}</span>
-            {row.original.landingMode ? (
-              <Badge
-                variant='outline'
-                className='gap-1 font-normal text-muted-foreground'
-              >
-                <Eye className='size-3' />
-                Landing
-              </Badge>
-            ) : null}
-          </div>
-          <div className='text-xs text-muted-foreground'>{row.original.id}</div>
+        <div className='flex items-center gap-2'>
+          <span className='font-medium'>{row.original.id}</span>
+          {row.original.landingMode ? (
+            <Badge
+              variant='outline'
+              className='gap-1 font-normal text-muted-foreground'
+            >
+              <Eye className='size-3' />
+              Landing
+            </Badge>
+          ) : null}
         </div>
       ),
       enableHiding: false,
@@ -291,7 +288,7 @@ export function InvitesTable() {
     <div className='flex flex-1 flex-col gap-4'>
       <DataTableToolbar
         table={table}
-        searchKey='name'
+        searchKey='slug'
         searchPlaceholder='Buscar link…'
         filters={[{ columnId: 'state', title: 'Estado', options: STATE_OPTIONS }]}
       />
@@ -378,7 +375,7 @@ export function InvitesTable() {
         </Table>
       </div>
 
-      <DataTablePagination table={table} className='mt-auto' />
+      {table.getPageCount() > 1 ? <DataTablePagination table={table} /> : null}
 
       <EditLinkDialog
         key={editId ?? 'closed'}
