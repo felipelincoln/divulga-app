@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Check, Loader2, Plus } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { Button } from '@/components/ui/button'
 import {
@@ -111,6 +111,13 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
                 placeholder='instagram-bio'
                 className='h-8 min-w-0 flex-1 border-0 bg-transparent ps-1 shadow-none focus-visible:ring-0'
               />
+              {slug.length > 0 && slugValid ? (
+                slugCheck.isFetching || debouncedSlug !== slug ? (
+                  <Loader2 className='me-2 size-4 shrink-0 animate-spin text-muted-foreground' />
+                ) : slugCheck.data?.available === true ? (
+                  <Check className='me-2 size-4 shrink-0 text-emerald-500' />
+                ) : null
+              ) : null}
             </div>
             {slug.length > 0 && !slugValid ? (
               <p className='text-xs text-destructive'>
