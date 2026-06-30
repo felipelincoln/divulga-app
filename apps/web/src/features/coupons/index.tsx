@@ -119,8 +119,8 @@ const TYPE_OPTIONS = [
 ]
 
 const STORE_OPTIONS = [
-  { value: 'official', label: 'Loja oficial' },
-  { value: 'regular', label: 'Geral' },
+  { value: 'official', label: 'Oficial' },
+  { value: 'regular', label: 'Não oficial' },
 ]
 
 // ── Create / edit dialog (coupon=null → create) ───────────────────────────────
