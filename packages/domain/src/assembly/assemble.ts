@@ -13,12 +13,11 @@
 // blocks instead of rendering an empty link.
 
 import type { Post } from "@divulga/contracts";
+import { pickBestCoupon, priceWithCoupon, resolveVariables } from "@divulga/contracts";
 
-import { applyCoupon } from "./coupon.js";
 import { formatPrice } from "./format.js";
 import { parseTemplate } from "./template-parse.js";
 import { renderTemplate, type Environment } from "./template-render.js";
-import { resolveVariables } from "./variables.js";
 import {
   InvalidProductError,
   type AssemblyInput,
@@ -86,7 +85,7 @@ export function buildPost(
   input: AssemblyInput,
   now: Date = new Date(),
 ): AssemblyResult {
-  const { product, link, templateBody, variables, coupon, preview, mode, jobId } = input;
+  const { product, link, templateBody, variables, coupons, preview, mode, jobId } = input;
 
   // (0) degraded branch: invalid product → blocks.
   validateProduct(product, link);
@@ -94,11 +93,18 @@ export function buildPost(
   // (1) template parse + validation (rejects malformed).
   const ast = parseTemplate(templateBody);
 
-  // (2) applied coupon (or not) + prices.
-  const appliedCoupon = applyCoupon(product, coupon, now);
+  // (2) BEST applicable coupon (multi → one per product) + prices. The pure
+  // contracts rules pick the biggest applicable discount; null ⇒ no coupon enters
+  // (the {{cupom}} block is omitted — no From/To without savings).
+  const couponCtx = { price: product.price ?? 0, isOfficial: product.isOfficial, now };
+  const bestCoupon = pickBestCoupon(coupons, couponCtx);
+  const couponApplicable = bestCoupon !== null;
+  const finalPrice = bestCoupon ? priceWithCoupon(bestCoupon, couponCtx) : (product.price ?? 0);
+  const couponCode = bestCoupon?.name ?? "";
+
   const hasPrice = product.price !== null && product.price > 0;
   const priceFmt = hasPrice ? formatPrice(product.price!) : "";
-  const priceWithCouponFmt = appliedCoupon.applicable ? formatPrice(appliedCoupon.priceWithCoupon) : "";
+  const priceWithCouponFmt = couponApplicable ? formatPrice(finalPrice) : "";
 
   // $variables drawn deterministically by job_id.
   const vars = resolveVariables(variables, jobId);
@@ -109,10 +115,10 @@ export function buildPost(
     nome_produto: product.name ?? "",
     preco: priceFmt,
     preco_com_cupom: priceWithCouponFmt,
-    cupom: appliedCoupon.applicable ? appliedCoupon.code : "",
+    cupom: couponApplicable ? couponCode : "",
     // no separate coupon-link endpoint: the product link serves both; the
     // {{cupom}} block governs when it appears. (field reserved for the future.)
-    link_cupom: appliedCoupon.applicable ? link : "",
+    link_cupom: couponApplicable ? link : "",
     link_produto: link,
   };
 
@@ -125,7 +131,7 @@ export function buildPost(
   const text = renderTemplate(ast, env);
 
   // (4) card preview (only in card mode; in media the image is real media).
-  const displayedPrice = appliedCoupon.applicable ? priceWithCouponFmt : priceFmt || undefined;
+  const displayedPrice = couponApplicable ? priceWithCouponFmt : priceFmt || undefined;
 
   let post: Post;
   if (mode === "media") {

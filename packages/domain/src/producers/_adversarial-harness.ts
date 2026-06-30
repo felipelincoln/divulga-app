@@ -73,7 +73,7 @@ export async function criarCampanha(
     groups,
     templateBody: "$nome_produto $link_produto",
     variables: [],
-    coupon: null,
+    coupons: [],
     preview: { title: true, description: true, image: "original", backgroundColor: "#ffffff" },
     previewMode: "card",
     timezone: "America/Sao_Paulo",

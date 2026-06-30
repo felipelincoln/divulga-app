@@ -17,6 +17,7 @@ const PRODUCT: CanonicalProduct = {
   name: "Fone Bluetooth",
   price: 99,
   safeImage: "img://fone",
+  isOfficial: false,
   degraded: false,
 };
 
@@ -29,8 +30,8 @@ function makeInput(over: Partial<AssemblyInput> = {}): AssemblyInput {
     product: PRODUCT,
     link: "https://x.short/abc",
     templateBody: TPL_FROM_TO,
-    variables: [{ slug: "saudacao", values: ["Oi!"] }],
-    coupon: null,
+    variables: [{ name: "saudacao", values: ["Oi!"] }],
+    coupons: [],
     preview: PREVIEW_DEFAULT,
     mode: "card",
     ...over,
@@ -41,17 +42,17 @@ describe("From/To with coupon and strikethrough", () => {
   it("WITH coupon: From ~R$99~ / To *R$66* 🎟️ CODE", () => {
     const { post } = buildPost(
       makeInput({
-        coupon: {
-          type: "fixed_reais",
-          value: 33,
-          discountCap: null,
-          code: "ACHADINHO",
-          shopIdRestriction: null,
-          minPurchase: null,
-          validFrom: null,
-          validUntil: null,
-          active: true,
-        },
+        coupons: [
+          {
+            name: "ACHADINHO",
+            type: "fixed",
+            value: 33,
+            maxDiscount: null,
+            minPurchase: null,
+            validUntil: null,
+            onlyOfficialStore: false,
+          },
+        ],
       }),
     );
     expect(post.text).toContain("De: ~R$ 99,00~");
@@ -62,7 +63,7 @@ describe("From/To with coupon and strikethrough", () => {
   });
 
   it("WITHOUT coupon: coupon block disappears, shows only To: *R$99*", () => {
-    const { post } = buildPost(makeInput({ coupon: null }));
+    const { post } = buildPost(makeInput({ coupons: [] }));
     expect(post.text).toContain("Por: *R$ 99,00*");
     expect(post.text).not.toContain("De:");
     expect(post.text).not.toContain("🎟️");
@@ -71,17 +72,17 @@ describe("From/To with coupon and strikethrough", () => {
   it("inapplicable coupon (expired) degrades gracefully: falls into the {{^cupom}} branch", () => {
     const { post } = buildPost(
       makeInput({
-        coupon: {
-          type: "fixed_reais",
-          value: 10,
-          discountCap: null,
-          code: "VELHO",
-          shopIdRestriction: null,
-          minPurchase: null,
-          validFrom: null,
-          validUntil: new Date("2020-01-01"),
-          active: true,
-        },
+        coupons: [
+          {
+            name: "VELHO",
+            type: "fixed",
+            value: 10,
+            maxDiscount: null,
+            minPurchase: null,
+            validUntil: new Date("2020-01-01"),
+            onlyOfficialStore: false,
+          },
+        ],
       }),
       new Date("2026-06-23"),
     );
@@ -119,17 +120,17 @@ describe("card preview per controls", () => {
   it("description uses the price WITH coupon when there is a coupon", () => {
     const { post } = buildPost(
       makeInput({
-        coupon: {
-          type: "fixed_reais",
-          value: 33,
-          discountCap: null,
-          code: "C",
-          shopIdRestriction: null,
-          minPurchase: null,
-          validFrom: null,
-          validUntil: null,
-          active: true,
-        },
+        coupons: [
+          {
+            name: "C",
+            type: "fixed",
+            value: 33,
+            maxDiscount: null,
+            minPurchase: null,
+            validUntil: null,
+            onlyOfficialStore: false,
+          },
+        ],
       }),
     );
     expect(post.preview?.description).toBe("R$ 66,00");
@@ -176,7 +177,7 @@ describe("degraded branch — refuses to assemble", () => {
 describe("determinism by jobId", () => {
   it("same jobId ⇒ SAME Post (identical text)", () => {
     const e = makeInput({
-      variables: [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }],
+      variables: [{ name: "saudacao", values: ["A", "B", "C", "D", "E"] }],
     });
     const a = buildPost(e);
     const b = buildPost(e);
@@ -184,7 +185,7 @@ describe("determinism by jobId", () => {
   });
 
   it("different ids may vary the drawn greeting", () => {
-    const vars = [{ slug: "saudacao", values: ["A", "B", "C", "D", "E"] }];
+    const vars = [{ name: "saudacao", values: ["A", "B", "C", "D", "E"] }];
     const texts = new Set<string>();
     for (let i = 0; i < 50; i++) {
       const { post } = buildPost(makeInput({ jobId: `ped-${i}`, variables: vars }));

@@ -8,13 +8,9 @@
 import type { PrismaClient } from "@divulga/db";
 import type { ShopeeClient } from "@divulga/shopee";
 import type { AccountId, GroupId } from "@divulga/queue";
-import type { BlastId } from "@divulga/contracts";
+import type { BlastId, CouponConfig, VariableConfig } from "@divulga/contracts";
 import type { NotificationsPort } from "../notifications/port.js";
-import type {
-  Coupon,
-  PreviewConfig,
-  VariableLib,
-} from "../assembly/types.js";
+import type { PreviewConfig } from "../assembly/types.js";
 
 /** Dependencies shared across the entire producers pipeline. */
 export interface PipelineDeps {
@@ -77,8 +73,10 @@ export interface CampaignSnapshot {
   groups: GroupId[];
   /** inline template body (validated on edit; assembly re-validates). */
   templateBody: string;
-  variables: readonly VariableLib[];
-  coupon?: Coupon | null;
+  /** account-wide active variables (contracts shape). */
+  variables: readonly VariableConfig[];
+  /** eligible coupons (best applicable picked per product at assembly). */
+  coupons: readonly CouponConfig[];
   preview: PreviewConfig;
   /** card (link preview) vs media (image file). */
   previewMode: "card" | "media";

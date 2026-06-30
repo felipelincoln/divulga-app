@@ -21,6 +21,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { windowSchema } from "@divulga/contracts";
+import type { CouponConfig, VariableConfig } from "@divulga/contracts";
 import { withAccount } from "@divulga/db";
 import {
   listCampaigns,
@@ -43,10 +44,8 @@ import {
   MalformedTemplateError,
   type ScheduleWindow,
   type DispatchByJob,
-  type Coupon as CouponAssembly,
   type PreviewConfig,
   type CanonicalProduct,
-  type VariableLib,
 } from "@divulga/domain";
 
 import { router, publicProcedure, externalEffectProcedure } from "../trpc.js";
@@ -126,6 +125,8 @@ const SAMPLE_PRODUCT: CanonicalProduct = {
   name: "Camiseta Premium Algodão",
   price: 79.9, // reais (assembly works in reais)
   safeImage: "https://exemplo/imagem-produto.jpg",
+  // official so `onlyOfficialStore` coupons also show up in the live preview.
+  isOfficial: true,
   degraded: false,
 };
 
@@ -215,53 +216,54 @@ export const campaignsRouter = router({
 
   // ── LIVE PREVIEW (pure / read-only — for the create form) ───────────────────
   // Renders a sample post on the fly against a FIXED sample product (there is no
-  // real product at edit time). Resolves the coupon (if couponId) like the real
-  // path and calls the pure `buildPost`. NO writes.
+  // real product at edit time). Resolves the eligible coupons (couponV2Ids) like
+  // the real path and calls the pure `buildPost` (the best applicable one wins).
+  // NO writes.
   preview: publicProcedure
     .input(
       z.object({
         templateBody: z.string(),
-        couponId: z.string().uuid().optional(),
+        couponV2Ids: z.array(z.string().uuid()).optional(),
         preview: previewInput,
       }),
     )
     .query(async ({ ctx, input }) => {
-      // user's $variables resolved for real (preview matches the editor's autocomplete).
+      // account-wide active variables (variable_v2) resolved for real (preview
+      // matches the editor's autocomplete). Same source as the snapshot loader.
       const variablesRaw = await withAccount(
         ctx.accountId,
         (tx) =>
-          tx.variable.findMany({
-            where: { accountId: ctx.accountId, state: "active" },
-            include: { values: true },
+          tx.variableV2.findMany({
+            where: { accountId: ctx.accountId, archivedAt: null },
           }),
         ctx.db,
       );
-      const variables: VariableLib[] = variablesRaw.map((v) => ({
-        slug: v.slug.replace(/^\$/, ""),
-        values: v.values.map((x) => x.value),
+      const variables: VariableConfig[] = variablesRaw.map((v) => ({
+        name: v.name,
+        values: v.values,
       }));
 
-      // resolve the coupon (if any) the SAME way the snapshot loader does.
-      let coupon: CouponAssembly | null = null;
-      if (input.couponId) {
-        const c = await withAccount(
+      // resolve the eligible coupons (couponV2) the SAME way the snapshot loader
+      // does → CouponConfig[]; assembly picks the best applicable one per product.
+      let coupons: CouponConfig[] = [];
+      if (input.couponV2Ids && input.couponV2Ids.length > 0) {
+        const rows = await withAccount(
           ctx.accountId,
-          (tx) => tx.coupon.findUnique({ where: { id: input.couponId! } }),
+          (tx) =>
+            tx.couponV2.findMany({
+              where: { id: { in: input.couponV2Ids! }, archivedAt: null },
+            }),
           ctx.db,
         );
-        if (c) {
-          coupon = {
-            type: c.type,
-            value: Number(c.value),
-            discountCap: c.discountCap ? Number(c.discountCap) : null,
-            code: c.code,
-            shopIdRestriction: c.shopIdRestriction,
-            minPurchase: c.minPurchase ? Number(c.minPurchase) : null,
-            validFrom: c.validFrom,
-            validUntil: c.validUntil,
-            active: c.status === "active",
-          };
-        }
+        coupons = rows.map((c) => ({
+          name: c.name,
+          type: c.type,
+          value: Number(c.value),
+          maxDiscount: c.maxDiscount == null ? null : Number(c.maxDiscount),
+          minPurchase: c.minPurchase == null ? null : Number(c.minPurchase),
+          validUntil: c.validUntil,
+          onlyOfficialStore: c.onlyOfficialStore,
+        }));
       }
 
       const cfg: PreviewConfig = {
@@ -278,7 +280,7 @@ export const campaignsRouter = router({
           link: "https://exemplo/produto",
           templateBody: input.templateBody,
           variables,
-          coupon,
+          coupons,
           preview: cfg,
           mode: input.preview?.mode ?? "card",
         });

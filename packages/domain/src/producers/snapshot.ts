@@ -10,18 +10,23 @@
 import { withAccount } from "@divulga/db";
 import type { PrismaClient, Prisma } from "@divulga/db";
 import { isGroupEligible } from "@divulga/contracts";
+import type { CouponConfig, VariableConfig } from "@divulga/contracts";
 import type { AccountId, GroupId } from "@divulga/queue";
 
-import type { Coupon, VariableLib } from "../assembly/types.js";
+import { rowToConfig as couponRowToConfig } from "../coupons/shape.js";
+import { rowToConfig as variableRowToConfig } from "../variables/shape.js";
 import type { CampaignSnapshot } from "./types.js";
 
 /** Campaign row already with the includes the builder needs. */
 type CampaignWithInclude = Prisma.CampaignGetPayload<{
-  include: { coupon: true; groups: { include: { group: true } } };
+  include: {
+    couponV2s: { include: { couponV2: true } };
+    groups: { include: { group: true } };
+  };
 }>;
 
 const SNAPSHOT_INCLUDE = {
-  coupon: true,
+  couponV2s: { include: { couponV2: true } },
   groups: { include: { group: true } },
 } satisfies Prisma.CampaignInclude;
 
@@ -44,29 +49,19 @@ async function buildSnapshot(
     .filter((cg) => isGroupEligible(cg.group))
     .map((cg) => cg.groupId as GroupId);
 
-  // account variables (slug → values).
-  const vars = await tx.variable.findMany({
-    where: { accountId, state: "active" },
-    include: { values: true },
+  // account-wide active variables (variable_v2; $name → values). Every active
+  // variable applies to every campaign (same as the legacy behavior).
+  const vars = await tx.variableV2.findMany({
+    where: { accountId, archivedAt: null },
   });
-  const variables: VariableLib[] = vars.map((v) => ({
-    slug: v.slug.replace(/^\$/, ""),
-    values: v.values.map((vv) => vv.value),
-  }));
+  const variables: VariableConfig[] = vars.map(variableRowToConfig);
 
-  const coupon: Coupon | null = c.coupon
-    ? {
-        type: c.coupon.type,
-        value: Number(c.coupon.value),
-        discountCap: c.coupon.discountCap ? Number(c.coupon.discountCap) : null,
-        code: c.coupon.code,
-        shopIdRestriction: c.coupon.shopIdRestriction,
-        minPurchase: c.coupon.minPurchase ? Number(c.coupon.minPurchase) : null,
-        validFrom: c.coupon.validFrom,
-        validUntil: c.coupon.validUntil,
-        active: c.coupon.status === "active",
-      }
-    : null;
+  // the campaign's eligible coupons (couponV2 join), dropping archived ones. The
+  // BEST applicable coupon is picked PER PRODUCT at assembly (pickBestCoupon).
+  const coupons: CouponConfig[] = c.couponV2s
+    .map((cc) => cc.couponV2)
+    .filter((cv) => cv.archivedAt === null)
+    .map(couponRowToConfig);
 
   // `window`/`intervalMs` are now required (non-null) on the campaign.
   const window = c.window as { start: string; end: string };
@@ -77,7 +72,7 @@ async function buildSnapshot(
     groups,
     templateBody: c.templateBody,
     variables,
-    coupon,
+    coupons,
     preview: {
       title: c.previewTitle,
       description: c.previewDescription,

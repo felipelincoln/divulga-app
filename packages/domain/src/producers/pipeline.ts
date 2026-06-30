@@ -57,6 +57,7 @@ function toAssembly(prod: ShopeeProduct): AssemblyProduct {
     name: prod.name,
     price: prod.priceMin,
     safeImage: prod.imageUrl,
+    isOfficial: prod.isOfficial ?? false,
     degraded: prod.degraded,
   };
 }
@@ -271,7 +272,7 @@ export async function prepareCampaignPosts(
       link,
       templateBody: e.campaign.templateBody,
       variables: e.campaign.variables,
-      coupon: e.campaign.coupon ?? null,
+      coupons: e.campaign.coupons,
       preview: e.campaign.preview,
       mode: e.campaign.previewMode === "media" ? "media" : "card",
     });
@@ -395,7 +396,7 @@ export async function processLink(
           link,
           templateBody: e.campaign.templateBody,
           variables: e.campaign.variables,
-          coupon: e.campaign.coupon ?? null,
+          coupons: e.campaign.coupons,
           preview: e.campaign.preview,
           mode: e.campaign.previewMode === "media" ? "media" : "card",
         });

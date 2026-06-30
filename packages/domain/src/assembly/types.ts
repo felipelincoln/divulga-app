@@ -10,7 +10,7 @@
 // is rounded to 2 decimals (cents). The persistence layer translates to/from
 // Prisma `Decimal` at the edge; assembly stays pure and deterministic.
 
-import type { Post } from "@divulga/contracts";
+import type { Post, CouponConfig, VariableConfig } from "@divulga/contracts";
 
 // ───────────────────────────────────────────────────────────────────────────
 // CANONICAL PRODUCT (snapshot already resolved by the Shopee Integration).
@@ -27,6 +27,8 @@ export interface CanonicalProduct {
   readonly price: number | null;
   /** opaque ref/URL of the already-normalized safe image; null = no card. */
   readonly safeImage: string | null;
+  /** Loja Oficial / Shopee Mall — gates `onlyOfficialStore` coupons. */
+  readonly isOfficial: boolean;
   /** item outside the program → card falls back to generic (resolution decides). */
   readonly degraded: boolean;
 }
@@ -105,8 +107,10 @@ export interface AssemblyInput {
   readonly link: string;
   /** inline template body (campaign.templateBody). */
   readonly templateBody: string;
-  readonly variables: readonly VariableLib[];
-  readonly coupon?: Coupon | null;
+  /** account-wide active variables (contracts shape; FNV draw by jobId). */
+  readonly variables: readonly VariableConfig[];
+  /** eligible coupons; the BEST applicable one is picked per product. */
+  readonly coupons: readonly CouponConfig[];
   readonly preview: PreviewConfig;
   readonly mode: PostMode;
 }

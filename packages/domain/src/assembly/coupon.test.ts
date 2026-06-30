@@ -11,6 +11,7 @@ const PRODUCT: CanonicalProduct = {
   name: "Fone",
   price: 100,
   safeImage: "img://x",
+  isOfficial: false,
   degraded: false,
 };
 
