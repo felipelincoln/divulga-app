@@ -20,9 +20,18 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { windowSchema, isGroupActive } from "@divulga/contracts";
-import { withAccount, Prisma } from "@divulga/db";
+import { windowSchema } from "@divulga/contracts";
+import { withAccount } from "@divulga/db";
 import {
+  listCampaigns,
+  getCampaign,
+  campaignForEstimate,
+  createCampaign,
+  updateCampaign,
+  pauseCampaign,
+  resumeCampaign,
+  archiveCampaign,
+  CampaignError,
   revertJob as revertJobDomain,
   classifyDispatchAction,
   campaignJobId,
@@ -65,14 +74,14 @@ const previewInput = z
   })
   .optional();
 
-// The campaign window: the contract's HH:MM (24h) regex on start/end PLUS an order
-// refine (start < end). A malformed/inverted window must fail HERE at create/edit —
-// never as a `(window->>'start')::time` cast exception inside reserveNext's TX or a
-// zombie campaign the gate can never open. (Lexicographic "HH:MM" < works because
-// both are zero-padded 24h.)
+// The campaign window: the contract's HH:MM (24h) regex on start/end PLUS a
+// start ≠ end refine (start > end = a valid OVERNIGHT window, e.g. 22:00–02:00;
+// start == end would be ambiguous 0h/24h). A malformed window must fail HERE at
+// create/edit — never as a cast exception inside reserveNext's TX. OPTIONAL:
+// omitting the window (null/undefined) = 24/7 (the queue runs anytime).
 const campaignWindow = windowSchema.refine(
-  (w) => w.start < w.end,
-  "janela: start deve ser < end",
+  (w) => w.start !== w.end,
+  "janela: início e fim devem ser diferentes",
 );
 
 const createCampaignInput = z.object({
@@ -80,10 +89,12 @@ const createCampaignInput = z.object({
   templateBody: z.string().min(1),
   templateValidated: z.boolean().optional(),
   couponId: z.string().uuid().optional(),
+  couponV2Ids: z.array(z.string().uuid()).optional(),
   targetGroupIds: z.array(z.string().uuid()).optional(),
-  window: campaignWindow,
+  window: campaignWindow.nullish(), // null/undefined = 24/7
   daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
   intervalMs: z.number().int().positive(),
+  intervalUnit: z.enum(["seconds", "minutes"]).optional(),
   entryGroupJid: z.string().optional(),
   convertAffiliate: z.boolean().optional(),
   preview: previewInput,
@@ -95,63 +106,16 @@ const editCampaignInput = createCampaignInput.partial().extend({
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Applies the preview fields (flattened in the table schema). */
-function previewFields(p?: z.infer<typeof previewInput>) {
-  if (!p) return {};
-  return {
-    ...(p.title !== undefined && { previewTitle: p.title }),
-    ...(p.description !== undefined && { previewDescription: p.description }),
-    ...(p.image !== undefined && { previewImage: p.image }),
-    ...(p.backgroundColor !== undefined && { previewBackgroundColor: p.backgroundColor }),
-    ...(p.mode !== undefined && { previewMode: p.mode }),
-  };
-}
-
-/**
- * convert-affiliate GUARD: a campaign that converts the affiliate link REQUIRES
- * the account's Shopee key to be health-checked (`state === 'active'`) — merely
- * registered is not enough. Reuses the same contract `config.shopee.get` reads.
- */
-async function assertShopeeActive(
-  accountId: string,
-  db: Parameters<typeof withAccount>[2],
-): Promise<void> {
-  const key = await withAccount(
-    accountId,
-    (tx) =>
-      tx.accountShopeeKey.findFirst({
-        where: { accountId },
-        orderBy: { createdAt: "desc" },
-        select: { state: true },
-      }),
-    db,
-  );
-  if (!key || key.state !== "active") {
+/** Maps a domain CampaignError to the right TRPCError (keeps API types out of the
+ *  store). not_found → NOT_FOUND; the validation guards → BAD_REQUEST. */
+function mapCampaignError(e: unknown): never {
+  if (e instanceof CampaignError) {
     throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Cadastre e valide suas credenciais Shopee para converter afiliado",
+      code: e.code === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+      message: e.message,
     });
   }
-}
-
-// A disabled entry group is INERT (no ingestion) — reject setting it as entry.
-async function assertEntryGroupActive(
-  accountId: string,
-  db: Parameters<typeof withAccount>[2],
-  entryGroupJid: string,
-): Promise<void> {
-  const grp = await withAccount(
-    accountId,
-    (tx) =>
-      tx.group.findUnique({
-        where: { accountId_jid: { accountId, jid: entryGroupJid } },
-        select: { state: true },
-      }),
-    db,
-  );
-  if (grp && !isGroupActive(grp.state)) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "grupo de entrada desabilitado" });
-  }
+  throw e;
 }
 
 // FIXED sample product for the live preview (no real product at edit time). A
@@ -173,44 +137,19 @@ export const campaignsRouter = router({
   // ── LIST ────────────────────────────────────────────────────────────────────
   list: publicProcedure
     .input(cursorInput.extend({ status: campaignStatus.optional() }).optional())
-    .query(async ({ ctx, input }) => {
-      const limit = input?.limit ?? 50;
-      const rows = await withAccount(
+    .query(({ ctx, input }) =>
+      listCampaigns(
         ctx.accountId,
-        (tx) =>
-          tx.campaign.findMany({
-            where: {
-              accountId: ctx.accountId,
-              state: { not: "archived" },
-              ...(input?.status ? { status: input.status } : {}),
-            },
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            take: limit + 1,
-            ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
-          }),
+        { status: input?.status, cursor: input?.cursor, limit: input?.limit },
         ctx.db,
-      );
-      const hasMore = rows.length > limit;
-      const items = hasMore ? rows.slice(0, limit) : rows;
-      return {
-        items,
-        nextCursor: hasMore ? items[items.length - 1]!.id : undefined,
-      };
-    }),
+      ),
+    ),
 
   // ── DETAIL (+ summarized log) ───────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const c = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.campaign.findUnique({
-            where: { id: input.id },
-            include: { groups: true, coupon: true },
-          }),
-        ctx.db,
-      );
+      const c = await getCampaign(ctx.accountId, input.id, ctx.db);
       if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "campanha não encontrada" });
       return c;
     }),
@@ -219,153 +158,32 @@ export const campaignsRouter = router({
   create: publicProcedure
     .input(createCampaignInput)
     .mutation(async ({ ctx, input }) => {
-      // convert-affiliate guard: gate on health-checked keys (state === 'active').
-      if (input.convertAffiliate === true) {
-        await assertShopeeActive(ctx.accountId, ctx.db);
+      try {
+        return await createCampaign(ctx.accountId, input, ctx.db);
+      } catch (e) {
+        mapCampaignError(e);
       }
-      // entry group must be ACTIVE — a disabled group is INERT (no ingestion).
-      if (input.entryGroupJid) {
-        await assertEntryGroupActive(ctx.accountId, ctx.db, input.entryGroupJid);
-      }
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.campaign.create({
-            data: {
-              accountId: ctx.accountId,
-              name: input.name,
-              templateBody: input.templateBody,
-              templateValidated: input.templateValidated ?? false,
-              couponId: input.couponId,
-              window: input.window as never,
-              daysOfWeek: input.daysOfWeek ?? [],
-              intervalMs: input.intervalMs,
-              entryGroupJid: input.entryGroupJid,
-              convertAffiliate: input.convertAffiliate ?? false,
-              ...previewFields(input.preview),
-              ...(input.targetGroupIds && input.targetGroupIds.length > 0
-                ? {
-                    groups: {
-                      create: input.targetGroupIds.map((groupId) => ({ groupId })),
-                    },
-                  }
-                : {}),
-            },
-          }),
-        ctx.db,
-      );
     }),
 
   // ── EDIT (re-queues the pending queue on cadence change) ────────────────────
   update: publicProcedure
     .input(editCampaignInput)
     .mutation(async ({ ctx, input }) => {
-      const { id, targetGroupIds, preview, ...rest } = input;
-
-      // convert-affiliate guard: same gate as create when turning conversion ON.
-      if (rest.convertAffiliate === true) {
-        await assertShopeeActive(ctx.accountId, ctx.db);
+      try {
+        return await updateCampaign(ctx.accountId, input, ctx.db);
+      } catch (e) {
+        mapCampaignError(e);
       }
-      // entry group must be ACTIVE — a disabled group is INERT (no ingestion).
-      if (rest.entryGroupJid) {
-        await assertEntryGroupActive(ctx.accountId, ctx.db, rest.entryGroupJid);
-      }
-
-      return withAccount(
-        ctx.accountId,
-        async (tx) => {
-          // Load the current cadence to decide whether to re-queue.
-          const current = await tx.campaign.findUnique({
-            where: { id },
-            select: {
-              window: true,
-              intervalMs: true,
-              daysOfWeek: true,
-              accountId: true,
-            },
-          });
-          if (!current) {
-            throw new TRPCError({ code: "NOT_FOUND", message: "campanha não encontrada" });
-          }
-
-          // re-sync target groups if present in the input (replaces the set).
-          if (targetGroupIds) {
-            await tx.campaignGroup.deleteMany({ where: { campaignId: id } });
-            if (targetGroupIds.length > 0) {
-              await tx.campaignGroup.createMany({
-                data: targetGroupIds.map((groupId) => ({ campaignId: id, groupId })),
-              });
-            }
-          }
-
-          const updated = await tx.campaign.update({
-            where: { id },
-            data: {
-              ...(rest.name !== undefined && { name: rest.name }),
-              ...(rest.templateBody !== undefined && { templateBody: rest.templateBody }),
-              ...(rest.templateValidated !== undefined && {
-                templateValidated: rest.templateValidated,
-              }),
-              ...(rest.couponId !== undefined && { couponId: rest.couponId }),
-              ...(rest.window !== undefined && { window: rest.window as never }),
-              ...(rest.daysOfWeek !== undefined && { daysOfWeek: rest.daysOfWeek }),
-              ...(rest.intervalMs !== undefined && { intervalMs: rest.intervalMs }),
-              ...(rest.entryGroupJid !== undefined && { entryGroupJid: rest.entryGroupJid }),
-              ...(rest.convertAffiliate !== undefined && {
-                convertAffiliate: rest.convertAffiliate,
-              }),
-              ...previewFields(preview),
-            },
-          });
-
-          // CADENCE change → re-schedule the pending queue (product owner's call:
-          // "cancel the current queue and re-enqueue with the new config; in-flight
-          // items already out of the queue are unaffected"). We re-stamp the
-          // pending rounds with the NEW schedule and reset the campaign cursor.
-          const cadenceChanged =
-            (rest.window !== undefined &&
-              JSON.stringify(rest.window) !== JSON.stringify(current.window)) ||
-            (rest.intervalMs !== undefined && rest.intervalMs !== current.intervalMs) ||
-            (rest.daysOfWeek !== undefined &&
-              JSON.stringify([...rest.daysOfWeek].sort()) !==
-                JSON.stringify([...current.daysOfWeek].sort()));
-
-          if (cadenceChanged) {
-            await requeuePending(tx, ctx.accountId, id, {
-              window: updated.window as unknown as ScheduleWindow,
-              daysOfWeek: updated.daysOfWeek,
-              intervalMs: updated.intervalMs,
-            });
-          }
-
-          return updated;
-        },
-        ctx.db,
-      );
     }),
 
   // ── PAUSE / RESUME (production status) ──────────────────────────────────────
   pause: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.campaign.update({ where: { id: input.id }, data: { status: "paused" } }),
-        ctx.db,
-      );
-    }),
+    .mutation(({ ctx, input }) => pauseCampaign(ctx.accountId, input.id, ctx.db)),
 
   resume: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.campaign.update({ where: { id: input.id }, data: { status: "active" } }),
-        ctx.db,
-      );
-    }),
+    .mutation(({ ctx, input }) => resumeCampaign(ctx.accountId, input.id, ctx.db)),
 
   // ── NEXT DISPATCHES (estimate) ──────────────────────────────────────────────
   // Pure projection of the next `count` rounds from the GCRA gate state
@@ -375,50 +193,25 @@ export const campaignsRouter = router({
   nextDispatches: publicProcedure
     .input(z.object({ id: z.string().uuid(), count: z.number().int().min(1).max(50) }))
     .query(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        async (tx) => {
-          const c = await tx.campaign.findUnique({
-            where: { id: input.id },
-            select: {
-              window: true,
-              daysOfWeek: true,
-              intervalMs: true,
-              nextAllowedAt: true,
-              account: { select: { timezone: true } },
-            },
-          });
-          if (!c) return [];
-          const tz = c.account?.timezone ?? "America/Sao_Paulo";
-          const dispatches = estimateDelivery(
-            input.count,
-            new Date(),
-            c.nextAllowedAt ?? null,
-            c.window as unknown as ScheduleWindow,
-            c.daysOfWeek,
-            c.intervalMs,
-            tz,
-          );
-          return dispatches ?? [];
-        },
-        ctx.db,
+      const c = await campaignForEstimate(ctx.accountId, input.id, ctx.db);
+      if (!c) return [];
+      const tz = c.account?.timezone ?? "America/Sao_Paulo";
+      const dispatches = estimateDelivery(
+        input.count,
+        new Date(),
+        c.nextAllowedAt ?? null,
+        c.window as unknown as ScheduleWindow,
+        c.daysOfWeek,
+        c.intervalMs,
+        tz,
       );
+      return dispatches ?? [];
     }),
 
   // ── DELETE = ARCHIVE (soft) ─────────────────────────────────────────────────
   archive: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.campaign.update({
-            where: { id: input.id },
-            data: { state: "archived", status: "archived", archivedAt: new Date() },
-          }),
-        ctx.db,
-      );
-    }),
+    .mutation(({ ctx, input }) => archiveCampaign(ctx.accountId, input.id, ctx.db)),
 
   // ── LIVE PREVIEW (pure / read-only — for the create form) ───────────────────
   // Renders a sample post on the fly against a FIXED sample product (there is no
@@ -767,35 +560,3 @@ export const campaignsRouter = router({
       };
     }),
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// RE-QUEUE on cadence change — helper.
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Re-anchors the campaign's GCRA gate after a cadence (window/interval/days)
- * change. Under the per-round gate there is no per-job schedule to re-stamp: the
- * pending jobs stay queued and the gate evaluates the NEW window/interval at claim
- * time. We simply clear the gate state so the next claim re-anchors to the next
- * valid window open under the new policy.
- *
- *  - `next_allowed_at = NULL` → the next round opens as soon as the (new) window is
- *    open (the GREATEST(now, COALESCE(tat, now)) in PASSO 1 anchors at now).
- *  - `current_round_key = NULL` → PASSO 1 opens a fresh round under the new cadence.
- *
- * Forced jobs are NOT affected (they are their own atomic units, born pending +
- * claimable with no round_key — the gate doesn't gate them by round). Editing the
- * window to one already CLOSED today → jobs wait until the next valid open (correct,
- * a deliberate behavior change).
- */
-async function requeuePending(
-  tx: Prisma.TransactionClient,
-  _accountId: string,
-  campaignId: string,
-  _cadence: { window: ScheduleWindow; daysOfWeek: number[]; intervalMs: number },
-): Promise<void> {
-  await tx.campaign.update({
-    where: { id: campaignId },
-    data: { nextAllowedAt: null, currentRoundKey: null },
-  });
-}

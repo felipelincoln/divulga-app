@@ -27,6 +27,10 @@ export * from "./producers/index.js";
 // backfill. Thumb composed via @divulga/shopee, persisted to object storage.
 export * from "./inventory/index.js";
 
+// CAMPAIGNS module — the single owner of campaign + campaign_group + campaign_coupon_v2
+// (record lifecycle + read). The tRPC router is a thin caller; producers read through it.
+export * from "./campaigns/index.js";
+
 // COUPONS module — the single owner of coupon_v2 (the NEW per-account coupon library):
 // CRUD + soft-delete; pure rules (apply math + pickBestCoupon) in @divulga/contracts.
 // FOUNDATION — not wired to template/campaign/assembly yet (connected in the template
