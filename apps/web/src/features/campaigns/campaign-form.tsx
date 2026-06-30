@@ -4,7 +4,14 @@ import { AlertCircle, CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC, useTRPCClient } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
+import { WhatsAppText } from '@/components/whatsapp-text'
 import {
   Combobox,
   ComboboxAnchor,
@@ -249,9 +256,17 @@ function LivePreview({
                   ) : null}
                 </div>
               ) : null}
-              <p className='whitespace-pre-wrap text-sm'>
-                {post?.text ?? post?.media?.caption ?? ''}
-              </p>
+              <WhatsAppText
+                className='text-sm leading-snug [&_p]:min-h-[1em]'
+                text={post?.text ?? post?.media?.caption ?? ''}
+              />
+              {/* WhatsApp shows the message time bottom-right of the bubble. */}
+              <div className='mt-0.5 text-end text-[10px] text-muted-foreground'>
+                {new Date().toLocaleTimeString('pt-BR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </div>
             </div>
           </div>
         )}
@@ -445,8 +460,13 @@ export function CampaignFormFields({
 
   return (
     <div className='grid gap-6 lg:grid-cols-2'>
-      {/* ── LEFT: editable fields ── */}
-      <div className='space-y-4'>
+      {/* ── LEFT: settings grouped into collapsible accordions ── */}
+      <Accordion type='multiple' defaultValue={['mensagem']} className='space-y-2'>
+        <AccordionItem value='mensagem' className='rounded-md border px-3'>
+          <AccordionTrigger className='py-3 text-sm font-medium'>
+            Mensagem &amp; variáveis
+          </AccordionTrigger>
+          <AccordionContent className='space-y-4 pb-4'>
         {/* Name */}
         <div className='space-y-2'>
           <Label htmlFor='campanha-nome'>Nome</Label>
@@ -463,7 +483,14 @@ export function CampaignFormFields({
           value={values.templateBody}
           onChange={(templateBody) => patch({ templateBody })}
         />
+          </AccordionContent>
+        </AccordionItem>
 
+        <AccordionItem value='publico' className='rounded-md border px-3'>
+          <AccordionTrigger className='py-3 text-sm font-medium'>
+            Público
+          </AccordionTrigger>
+          <AccordionContent className='space-y-4 pb-4'>
         {/* Entry group */}
         <div className='space-y-2'>
           <Label>Grupo de entrada</Label>
@@ -494,6 +521,61 @@ export function CampaignFormFields({
           </p>
         </div>
 
+        {/* Target output groups (multi, searchable) — the exit groups */}
+        <div className='space-y-2'>
+          <Label>Grupos de saída</Label>
+          {groupsQuery.isError ? (
+            <p className='text-xs text-destructive'>
+              Não foi possível carregar os grupos.
+            </p>
+          ) : (
+            <Combobox
+              multiple
+              value={values.targetGroupIds}
+              onValueChange={(ids) => patch({ targetGroupIds: ids })}
+            >
+              <ComboboxAnchor className='h-auto min-h-9 flex-wrap py-1.5'>
+                <ComboboxBadgeList>
+                  {values.targetGroupIds.map((id) => {
+                    const g = groups.find((x) => x.id === id)
+                    return (
+                      <ComboboxBadgeItem key={id} value={id}>
+                        {g?.subject ?? g?.jid ?? id}
+                      </ComboboxBadgeItem>
+                    )
+                  })}
+                </ComboboxBadgeList>
+                <ComboboxInput
+                  placeholder={
+                    groupsQuery.isLoading ? 'Carregando…' : 'Buscar grupo…'
+                  }
+                />
+                <ComboboxTrigger />
+              </ComboboxAnchor>
+              <ComboboxContent>
+                <ComboboxEmpty>Nenhum grupo encontrado.</ComboboxEmpty>
+                {groups.map((g) => (
+                  <ComboboxItem key={g.id} value={g.id} label={g.subject ?? g.jid}>
+                    {g.subject ?? g.jid}
+                  </ComboboxItem>
+                ))}
+              </ComboboxContent>
+            </Combobox>
+          )}
+          {values.targetGroupIds.length > 0 ? (
+            <p className='text-xs text-muted-foreground'>
+              {values.targetGroupIds.length} grupo(s) de saída selecionado(s).
+            </p>
+          ) : null}
+        </div>
+          </AccordionContent>
+        </AccordionItem>
+
+        <AccordionItem value='cupons' className='rounded-md border px-3'>
+          <AccordionTrigger className='py-3 text-sm font-medium'>
+            Cupons
+          </AccordionTrigger>
+          <AccordionContent className='space-y-4 pb-4'>
         {/* Coupons (CouponV2, multi) */}
         <div className='space-y-2'>
           <Label>Cupons</Label>
@@ -530,7 +612,14 @@ export function CampaignFormFields({
             </ComboboxContent>
           </Combobox>
         </div>
+          </AccordionContent>
+        </AccordionItem>
 
+        <AccordionItem value='agenda' className='rounded-md border px-3'>
+          <AccordionTrigger className='py-3 text-sm font-medium'>
+            Agenda
+          </AccordionTrigger>
+          <AccordionContent className='space-y-4 pb-4'>
         {/* Cadence: window + interval + days */}
         <div className='space-y-3 rounded-md border p-3'>
           <Label>Cadência</Label>
@@ -634,54 +723,14 @@ export function CampaignFormFields({
           </div>
         </div>
 
-        {/* Target output groups (multi, searchable) */}
-        <div className='space-y-2'>
-          <Label>Grupos-alvo</Label>
-          {groupsQuery.isError ? (
-            <p className='text-xs text-destructive'>
-              Não foi possível carregar os grupos.
-            </p>
-          ) : (
-            <Combobox
-              multiple
-              value={values.targetGroupIds}
-              onValueChange={(ids) => patch({ targetGroupIds: ids })}
-            >
-              <ComboboxAnchor className='h-auto min-h-9 flex-wrap py-1.5'>
-                <ComboboxBadgeList>
-                  {values.targetGroupIds.map((id) => {
-                    const g = groups.find((x) => x.id === id)
-                    return (
-                      <ComboboxBadgeItem key={id} value={id}>
-                        {g?.subject ?? g?.jid ?? id}
-                      </ComboboxBadgeItem>
-                    )
-                  })}
-                </ComboboxBadgeList>
-                <ComboboxInput
-                  placeholder={
-                    groupsQuery.isLoading ? 'Carregando…' : 'Buscar grupo…'
-                  }
-                />
-                <ComboboxTrigger />
-              </ComboboxAnchor>
-              <ComboboxContent>
-                <ComboboxEmpty>Nenhum grupo encontrado.</ComboboxEmpty>
-                {groups.map((g) => (
-                  <ComboboxItem key={g.id} value={g.id} label={g.subject ?? g.jid}>
-                    {g.subject ?? g.jid}
-                  </ComboboxItem>
-                ))}
-              </ComboboxContent>
-            </Combobox>
-          )}
-          {values.targetGroupIds.length > 0 ? (
-            <p className='text-xs text-muted-foreground'>
-              {values.targetGroupIds.length} grupo(s) selecionado(s).
-            </p>
-          ) : null}
-        </div>
+          </AccordionContent>
+        </AccordionItem>
 
+        <AccordionItem value='avancado' className='rounded-md border px-3'>
+          <AccordionTrigger className='py-3 text-sm font-medium'>
+            Avançado
+          </AccordionTrigger>
+          <AccordionContent className='space-y-4 pb-4'>
         {/* Convert affiliate (gated on Shopee active) */}
         <div className='flex items-center justify-between rounded-md border p-3'>
           <div className='space-y-0.5'>
@@ -807,7 +856,9 @@ export function CampaignFormFields({
             </RadioGroup>
           </div>
         </div>
-      </div>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
 
       {/* ── RIGHT: live preview (sticky on wide screens) ── */}
       <div className='lg:sticky lg:top-2 lg:self-start'>
@@ -967,7 +1018,7 @@ export function NewCampaignDialog({ trigger }: { trigger: React.ReactNode }) {
       }}
     >
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-3xl'>
+      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-4xl'>
         <DialogHeader>
           <DialogTitle>Nova campanha</DialogTitle>
           <DialogDescription>
@@ -1096,7 +1147,7 @@ export function EditCampaignDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-3xl'>
+      <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-4xl'>
         <DialogHeader>
           <DialogTitle>Editar campanha</DialogTitle>
           <DialogDescription>
