@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  User,
   UserMinus,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -81,10 +82,12 @@ export function ChipStatusAvatar({
   className?: string
 }) {
   return (
-    <Avatar size='lg' className={cn('size-10', className)}>
+    <Avatar size='lg' className={cn('size-10 rounded-full', className)}>
       {avatarUrl ? <AvatarImage src={avatarUrl} alt={label} /> : null}
-      <AvatarFallback className={cn('text-xs font-semibold', tintFor(label))}>
-        {initials(label)}
+      {/* Default = a single-person icon (a number is one person), unlike the
+          two-people group icon. The photo overlays it once/if a URL resolves. */}
+      <AvatarFallback className='rounded-full'>
+        <User className='size-1/2 text-muted-foreground' aria-label={label} />
       </AvatarFallback>
       <AvatarBadge
         className={cn(

@@ -25,7 +25,6 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
   const queryClient = useQueryClient()
 
   const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [groupIds, setGroupIds] = useState<string[]>([])
   const [landingMode, setLandingMode] = useState(false)
@@ -37,7 +36,6 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
           queryKey: trpc.invites.list.queryKey(),
         })
         setOpen(false)
-        setName('')
         setSlug('')
         setGroupIds([])
         setLandingMode(false)
@@ -62,11 +60,7 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
     slugValid && debouncedSlug === slug && slugCheck.data?.available === false
 
   const canSave =
-    name.trim().length > 0 &&
-    slug.length > 0 &&
-    slugValid &&
-    !slugTaken &&
-    !create.isPending
+    slug.length > 0 && slugValid && !slugTaken && !create.isPending
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -88,16 +82,6 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
         </DialogHeader>
 
         <div className='space-y-4 py-2'>
-          <div className='space-y-2'>
-            <Label htmlFor='convite-nome'>Nome</Label>
-            <Input
-              id='convite-nome'
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder='Ex.: Instagram bio'
-            />
-          </div>
-
           <div className='space-y-2'>
             <Label htmlFor='convite-slug'>Link</Label>
             <div className='flex h-9 items-center overflow-hidden rounded-md border border-input ps-3 text-sm focus-within:ring-1 focus-within:ring-ring'>
@@ -164,7 +148,7 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
             disabled={!canSave}
             onClick={() =>
               create.mutate({
-                name: name.trim(),
+                name: slug,
                 slug,
                 landingMode,
                 ...(groupIds.length > 0 ? { groupIds } : {}),
