@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Loader2, Plus, X } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { GroupMultiselect } from './group-multiselect'
+import { LandingPreviewCard } from './landing-preview-card'
 
 // Display-only prefix for the slug input (matches the API's publicUrl base).
 const PUBLIC_BASE = 'https://r.divulga.app/c/'
@@ -28,6 +30,15 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
   const [slug, setSlug] = useState('')
   const [groupIds, setGroupIds] = useState<string[]>([])
   const [landingMode, setLandingMode] = useState(false)
+
+  // Resolve the first selected group (in list order) to feed the landing preview.
+  const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
+  const groups = (groupsQuery.data?.items ?? []) as Array<{
+    id: string
+    subject: string
+    membersCount: number | null
+  }>
+  const previewGroup = groups.find((g) => groupIds.includes(g.id)) ?? null
 
   const create = useMutation(
     trpc.invites.create.mutationOptions({
@@ -72,7 +83,7 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className={cn(landingMode && 'sm:max-w-3xl')}>
         <DialogHeader>
           <DialogTitle>Novo link de convite</DialogTitle>
           <DialogDescription>
@@ -81,6 +92,7 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
           </DialogDescription>
         </DialogHeader>
 
+        <div className={cn(landingMode && 'grid gap-6 md:grid-cols-2')}>
         <div className='space-y-4 py-2'>
           <div className='space-y-2'>
             <Label htmlFor='convite-slug'>Link</Label>
@@ -143,6 +155,15 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
                 : 'Não foi possível criar o link.'}
             </p>
           ) : null}
+        </div>
+
+        {landingMode ? (
+          <LandingPreviewCard
+            groupId={previewGroup?.id ?? null}
+            name={previewGroup?.subject ?? null}
+            members={previewGroup?.membersCount ?? null}
+          />
+        ) : null}
         </div>
 
         <DialogFooter>
