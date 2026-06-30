@@ -63,7 +63,6 @@ import {
 import { type InviteRow } from '../data/types'
 import { StateBadge, CopyUrlButton } from './atoms'
 import { EditLinkDialog } from './edit-link-dialog'
-import { LandingPreviewDialog } from './landing-preview-dialog'
 import { NewLinkDialog } from './new-link-dialog'
 
 const STATE_OPTIONS = [
@@ -75,11 +74,9 @@ const STATE_OPTIONS = [
 function RowActions({
   row,
   onEdit,
-  onPreview,
 }: {
   row: InviteRow
   onEdit: (id: string) => void
-  onPreview: (id: string) => void
 }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -125,10 +122,6 @@ function RowActions({
           <DropdownMenuItem onClick={() => onEdit(row.id)}>
             <Pencil className='size-3.5 text-muted-foreground' />
             Editar
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onPreview(row.id)}>
-            <Eye className='size-3.5 text-muted-foreground' />
-            Pré-visualizar
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={pending}
@@ -182,7 +175,6 @@ export function InvitesTable() {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [sorting, setSorting] = useState<SortingState>([])
   const [editId, setEditId] = useState<string | null>(null)
-  const [previewId, setPreviewId] = useState<string | null>(null)
 
   const { data, isLoading, isError, error } = useQuery(
     trpc.invites.list.queryOptions({})
@@ -258,9 +250,7 @@ export function InvitesTable() {
     },
     {
       id: 'actions',
-      cell: ({ row }) => (
-        <RowActions row={row.original} onEdit={setEditId} onPreview={setPreviewId} />
-      ),
+      cell: ({ row }) => <RowActions row={row.original} onEdit={setEditId} />,
       enableSorting: false,
       enableHiding: false,
       meta: { className: 'text-end' },
@@ -383,15 +373,6 @@ export function InvitesTable() {
         open={editId !== null}
         onOpenChange={(open) => {
           if (!open) setEditId(null)
-        }}
-      />
-
-      <LandingPreviewDialog
-        key={previewId ?? 'preview-closed'}
-        id={previewId}
-        open={previewId !== null}
-        onOpenChange={(open) => {
-          if (!open) setPreviewId(null)
         }}
       />
     </div>

@@ -14,7 +14,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { InviteLinkStore, InviteLinkError, renderInviteLanding } from "@divulga/domain";
+import { InviteLinkStore, InviteLinkError } from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -195,25 +195,5 @@ export const invitesRouter = router({
       const detail = await store.get(ctx.accountId, input.id);
       if (!detail || detail.state === "archived") throw notFound();
       return { url: publicUrl(detail.id) };
-    }),
-
-  // ── LANDING PREVIEW (in-app) ────────────────────────────────────────────────
-  // Returns the exact HTML the public landing page will render (preview mode: the
-  // "continue" button is inert), so the web can show it in an iframe. Same render
-  // (@divulga/domain renderInviteLanding) the redirector serves — single source.
-  previewLanding: publicProcedure
-    .input(z.object({ id: z.string().min(1) }))
-    .query(async ({ ctx, input }) => {
-      const store = new InviteLinkStore({ db: ctx.db });
-      const detail = await store.get(ctx.accountId, input.id);
-      if (!detail) throw notFound();
-      const info = await store.peekLandingGroup(ctx.accountId, input.id);
-      const html = renderInviteLanding({
-        groupName: info?.groupName ?? null,
-        members: info?.members ?? null,
-        continueUrl: "#",
-        preview: true,
-      });
-      return { html };
     }),
 });

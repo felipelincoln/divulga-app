@@ -16,9 +16,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { BrowserFrame } from '@/components/ui/browser-frame'
 import { GroupMultiselect } from './group-multiselect'
-import { LandingPreviewCard } from './landing-preview-card'
+import { LandingPreviewPanel } from './landing-preview-card'
 
 // Display-only prefix for the slug input (matches the API's publicUrl base).
 const PUBLIC_BASE = 'https://r.divulga.app/c/'
@@ -31,15 +30,6 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
   const [slug, setSlug] = useState('')
   const [groupIds, setGroupIds] = useState<string[]>([])
   const [landingMode, setLandingMode] = useState(false)
-
-  // Resolve the first selected group (in list order) to feed the landing preview.
-  const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
-  const groups = (groupsQuery.data?.items ?? []) as Array<{
-    id: string
-    subject: string
-    membersCount: number | null
-  }>
-  const previewGroup = groups.find((g) => groupIds.includes(g.id)) ?? null
 
   const create = useMutation(
     trpc.invites.create.mutationOptions({
@@ -84,7 +74,7 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className={cn(landingMode && 'sm:max-w-3xl')}>
+      <DialogContent className={cn(landingMode && 'sm:max-w-4xl')}>
         <DialogHeader>
           <DialogTitle>Novo link de convite</DialogTitle>
           <DialogDescription>
@@ -159,13 +149,7 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
         </div>
 
         {landingMode ? (
-          <BrowserFrame url={`r.divulga.app/c/${slug || 'seu-link'}`}>
-            <LandingPreviewCard
-              groupId={previewGroup?.id ?? null}
-              name={previewGroup?.subject ?? null}
-              members={previewGroup?.membersCount ?? null}
-            />
-          </BrowserFrame>
+          <LandingPreviewPanel slug={slug} groupIds={groupIds} />
         ) : null}
         </div>
 
