@@ -63,6 +63,25 @@ enum RampState {
   warmed
 }
 
+/// Tipos de evento de chip (a tela Registros). Sessão (por que caiu), membership,
+/// envios, aquecimento, lifecycle.
+enum ChipEventType {
+  session_open
+  session_qr
+  session_reconnect
+  session_drop
+  session_logged_out
+  session_parked
+  membership_sync
+  group_left
+  send
+  warmup_step
+  limit_reached
+  config_change
+  enabled
+  disabled
+}
+
 /// Ciclo de MEMBERSHIP do group (dirigido pelo discovery/transport — ortogonal
 /// ao ciclo de curadoria/operação que vive em `state: LifecycleState`). 06-ciclo §2.2.
 enum GroupMembership {
@@ -325,9 +344,10 @@ model Chip {
   auth             ChipAuth?
   durableOutbounds ChipOutboundDurable[]
   chipGroups       ChipGroup[]
-  preferredGroups  Group[]               @relation("GroupPreferredChip")
+  primaryGroups    Group[]               @relation("GroupPrimaryChip")
   dispatches       Dispatch[]
   dailyBalances    DailyBalance[]
+  events           ChipEvent[]
 
   @@index([accountId, state])
   @@index([accountId, sessionState])
@@ -391,8 +411,8 @@ model Group {
   membersCount       Int?      @map("members_count")
   membersCountReadAt DateTime? @map("members_count_read_at")
 
-  preferredChipId String? @map("preferred_chip_id")
-  preferredChip   Chip?   @relation("GroupPreferredChip", fields: [preferredChipId], references: [id])
+  primaryChipId String? @map("primary_chip_id")
+  primaryChip   Chip?   @relation("GroupPrimaryChip", fields: [primaryChipId], references: [id])
 
   avgDailyVolume Decimal @default(0) @map("avg_daily_volume") @db.Decimal(12, 2)
 
@@ -421,7 +441,7 @@ model Group {
   @@unique([accountId, jid])
   @@index([accountId, state])
   @@index([accountId, membership])
-  @@index([accountId, preferredChipId])
+  @@index([accountId, primaryChipId])
   @@map("group")
 }
 
@@ -448,15 +468,20 @@ model ChipGroup {
   @@map("chip_group")
 }
 
-/// Estado de atribuição (preferência + fallback), recalculado com debounce.
-/// DECISAO: tabela própria (1:1 com group) p/ carregar recalculado_em e fallback.
+/// Estado de atribuição: o chip PRIMÁRIO do group, recalculado com debounce.
+/// DECISAO: tabela própria (1:1 com group) p/ carregar recalculado_em. O fallback
+/// não é mais um chip designado — qualquer chip elegível do group cobre quando o
+/// primário cai (failover computado em runtime no Assigner.chipLanes).
 model GroupAssignment {
   groupId String @id @map("group_id")
   group   Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
-  preferredChipId String?  @map("preferred_chip_id")
-  fallbackChipId  String?  @map("fallback_chip_id")
-  recalculatedAt  DateTime @default(now()) @map("recalculated_at")
+  primaryChipId  String?  @map("primary_chip_id")
+  // HARD PIN: a manually-chosen primary the assigner RESPECTS (forces it as primary
+  // when the chip is an eligible candidate, skipping the greedy least-loaded pick).
+  // null = auto (greedy). The failover pool still covers if the pinned chip drops.
+  pinnedChipId   String?  @map("pinned_chip_id")
+  recalculatedAt DateTime @default(now()) @map("recalculated_at")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -1242,6 +1267,27 @@ model MemberEvent {
   @@index([accountId, groupId, ts])
   @@index([accountId, ts]) // GC de 30d
   @@map("member_event")
+}
+
+/// Per-chip ACTIVITY log (the Registros screen): every meaningful event a chip
+/// produces — session transitions (so the user knows WHY a chip dropped), membership
+/// sync, sends, warmup steps, lifecycle. `detail` carries the human-readable reason
+/// (e.g. "conflito de sessão (440)", "dia 4/7 — teto 120"). GC'd at 30d.
+model ChipEvent {
+  id        String @id @default(uuid(7))
+  accountId String @map("account_id")
+  chipId    String @map("chip_id")
+  chip      Chip   @relation(fields: [chipId], references: [id], onDelete: Cascade)
+
+  type    ChipEventType
+  detail  String? // human-readable context (drop code, warmup day, group name…)
+  groupId String? @map("group_id") // set for group-scoped events
+
+  ts DateTime @default(now())
+
+  @@index([accountId, chipId, ts])
+  @@index([accountId, ts]) // GC de 30d
+  @@map("chip_event")
 }
 
 // ════════════════════════════════════════════════════════════════════════════

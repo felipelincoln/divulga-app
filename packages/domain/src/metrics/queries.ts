@@ -18,6 +18,8 @@
 import type { PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
 
+import { messageIdsForBatch } from "../chips/dispatch.js";
+
 import type {
   Funnel,
   Window,
@@ -417,11 +419,7 @@ export async function readers(
       // messageIds and filter the receipts by them.
       let messageIds: string[] | undefined;
       if (args.campaignId) {
-        const dispatches = await tx.dispatch.findMany({
-          where: { accountId, batchId: args.campaignId },
-          select: { messageId: true },
-        });
-        messageIds = dispatches.map((d) => d.messageId);
+        messageIds = await messageIdsForBatch(tx, accountId, args.campaignId);
         if (messageIds.length === 0) {
           return {
             window: j,

@@ -28,10 +28,12 @@ import {
   campaignJobId,
   buildPost,
   estimateDelivery,
+  dispatchesByJobIds,
   PREVIEW_DEFAULT,
   InvalidProductError,
   MalformedTemplateError,
   type ScheduleWindow,
+  type DispatchByJob,
   type Coupon as CouponAssembly,
   type PreviewConfig,
   type CanonicalProduct,
@@ -667,11 +669,8 @@ export const campaignsRouter = router({
                 })
               : Promise.resolve([] as { jobId: string; state: string }[]),
             jobIds.length
-              ? tx.dispatch.findMany({
-                  where: { accountId: ctx.accountId, jobId: { in: jobIds } },
-                  select: { jobId: true, messageId: true, chipId: true },
-                })
-              : Promise.resolve([] as { jobId: string; messageId: string; chipId: string }[]),
+              ? dispatchesByJobIds(tx, ctx.accountId, jobIds)
+              : Promise.resolve([] as DispatchByJob[]),
             groupIds.length
               ? tx.group.findMany({
                   where: { id: { in: groupIds } },

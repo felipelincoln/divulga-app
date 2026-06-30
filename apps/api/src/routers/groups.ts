@@ -27,6 +27,10 @@ import {
   campaignJobId,
   makeGroupLifecycle,
   estimateDelivery,
+  getChip,
+  listChipGroups,
+  setChipGroupEligibility,
+  dispatchesByJobIds,
   type ScheduleWindow,
 } from "@divulga/domain";
 import { isGroupActive } from "@divulga/contracts";
@@ -57,7 +61,7 @@ const membership = z.enum([
 const editGroupInput = z.object({
   id: z.string().uuid(),
   enabled: z.boolean().optional(),
-  preferredChipId: z.string().uuid().nullable().optional(),
+  primaryChipId: z.string().uuid().nullable().optional(),
 });
 
 const curateChipInput = z.object({
@@ -136,8 +140,8 @@ export const groupsRouter = router({
           tx.group.findUnique({
             where: { id: input.id },
             include: {
-              preferredChip: true,
-              assignment: true, // preferred/fallback chip (read-only, from orchestration)
+              primaryChip: true,
+              assignment: true, // the primary chip (read-only, from orchestration)
               chipGroups: true, // per-chip curation (canSend/isAdmin/participates)
             },
           }),
@@ -238,14 +242,7 @@ export const groupsRouter = router({
               where: { accountId: ctx.accountId, jobId: { in: jobIds } },
               select: { jobId: true, state: true },
             }),
-            tx.dispatch.findMany({
-              where: { accountId: ctx.accountId, jobId: { in: jobIds } },
-              select: {
-                jobId: true,
-                dispatchedAt: true,
-                chip: { select: { label: true } },
-              },
-            }),
+            dispatchesByJobIds(tx, ctx.accountId, jobIds),
             tx.campaign.findMany({
               where: { accountId: ctx.accountId, id: { in: campaignIds } },
               select: {
@@ -352,8 +349,8 @@ export const groupsRouter = router({
             where: { id: input.id },
             data: {
               ...(input.enabled !== undefined && { enabled: input.enabled }),
-              ...(input.preferredChipId !== undefined && {
-                preferredChipId: input.preferredChipId,
+              ...(input.primaryChipId !== undefined && {
+                primaryChipId: input.primaryChipId,
               }),
             },
           }),
@@ -393,26 +390,8 @@ export const groupsRouter = router({
   chipGroups: publicProcedure
     .input(z.object({ id: z.string().uuid() })) // chipId
     .query(async ({ ctx, input }) => {
-      const rows = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.chipGroup.findMany({
-            where: { accountId: ctx.accountId, chipId: input.id },
-            include: { group: { select: { jid: true, subject: true } } },
-            orderBy: { createdAt: "desc" },
-          }),
-        ctx.db,
-      );
-      return {
-        items: rows.map((r) => ({
-          groupId: r.groupId,
-          jid: r.group.jid,
-          subject: r.group.subject,
-          canSend: r.canSend,
-          isAdmin: r.isAdmin,
-          participates: r.participates,
-        })),
-      };
+      const items = await listChipGroups(ctx.accountId, input.id, ctx.db);
+      return { items };
     }),
 
   // ── PER-CHIP CURATION — PUT (replaces the canSend set) ──────────────────────
@@ -422,27 +401,7 @@ export const groupsRouter = router({
   curateChip: publicProcedure
     .input(curateChipInput)
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        async (tx) => {
-          for (const item of input.groups) {
-            await tx.chipGroup.updateMany({
-              where: {
-                accountId: ctx.accountId,
-                chipId: input.id,
-                groupId: item.groupId,
-              },
-              data: { canSend: item.canSend },
-            });
-          }
-          const updated = await tx.chipGroup.findMany({
-            where: { accountId: ctx.accountId, chipId: input.id },
-            select: { groupId: true, canSend: true },
-          });
-          return { items: updated };
-        },
-        ctx.db,
-      );
+      return setChipGroupEligibility(ctx.accountId, input.id, input.groups, ctx.db);
     }),
 
   // ── REDISCOVER (re-reads groupFetchAllParticipating on the next open) ───────
@@ -452,12 +411,9 @@ export const groupsRouter = router({
   rediscover: publicProcedure
     .input(z.object({ id: z.string().uuid() })) // chipId
     .mutation(async ({ ctx, input }) => {
-      // ensure the chip exists in this account before signaling.
-      const chip = await withAccount(
-        ctx.accountId,
-        (tx) => tx.chip.findUnique({ where: { id: input.id }, select: { id: true } }),
-        ctx.db,
-      );
+      // ensure the chip exists in this account before signaling (via the store —
+      // no raw chip read in the API).
+      const chip = await getChip(ctx.accountId, input.id, ctx.db);
       if (!chip) throw new TRPCError({ code: "NOT_FOUND", message: "chip não encontrado" });
       // WIRE-RUNTIME: enqueue groupFetchAllParticipating on the chip transport's
       // next open and reconcile Group/ChipGroup from the snapshot.

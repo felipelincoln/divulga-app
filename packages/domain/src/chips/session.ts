@@ -71,6 +71,15 @@ export interface ChipSessionDeps {
   chipId?: string;
   /** Wakes the consumption loop when the session opens. */
   wakeConsumption: () => void;
+  /**
+   * Appends a chip ACTIVITY event (the Registros log) — separate from notifications.
+   * Session transitions: first open vs reconnect are distinguished, and every drop
+   * carries its reason ("por que o chip caiu"). Best-effort (the impl never throws).
+   */
+  recordEvent?: (
+    type: "session_open" | "session_reconnect" | "session_drop",
+    detail?: string
+  ) => void;
   now?: () => Date;
   /** Reconnection scheduler (injectable for tests). */
   schedule?: (ms: number, fn: () => void) => void;
@@ -154,11 +163,18 @@ export class ChipSession {
   }
 
   private async onOpen(e: OpenEvent): Promise<void> {
+    // A non-zero reconnect counter at open time means this is a RECONNECT (came back
+    // after a drop), not a fresh pairing — log them distinctly.
+    const wasReconnect = this.consecutiveReconnects > 0;
     this.consecutiveReconnects = 0;
     this.openSinceMs = this.now().getTime();
     await this.setState("open", e.phone);
     // AUTO-RESOLVE: opened again → the `chip_caiu` alarm (transient drop) clears.
     this.resolveDrop();
+    this.deps.recordEvent?.(
+      wasReconnect ? "session_reconnect" : "session_open",
+      wasReconnect ? "Reconectou" : "Conectado"
+    );
     this.deps.wakeConsumption();
   }
 
@@ -201,12 +217,14 @@ export class ChipSession {
         }
         // Number dropped but will try to come back → `chip_caiu` alarm (auto-resolves on open).
         this.notifyChip("chip_dropped");
+        this.deps.recordEvent?.("session_drop", "Conflito de sessão (440)");
         this.consecutiveReconnects += 1;
         await this.reconnect(0);
         return;
 
       case "restart":
         this.notifyChip("chip_dropped"); // 515: dropped, reconnects now (auto-resolves on open).
+        this.deps.recordEvent?.("session_drop", "Stream reiniciado (515)");
         await this.reconnect(0);
         return;
 
@@ -219,6 +237,10 @@ export class ChipSession {
         }
         // Transient drop: a blinking alarm → coalesces into "1 (×N)"; resolves on open.
         this.notifyChip("chip_dropped");
+        this.deps.recordEvent?.(
+          "session_drop",
+          `Queda transitória (tentativa ${this.consecutiveReconnects})`
+        );
         await this.reconnect(this.backoffMs());
         return;
       }

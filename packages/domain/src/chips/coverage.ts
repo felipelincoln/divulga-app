@@ -10,7 +10,7 @@
 //     that group).
 //
 // This tick (sibling of the Reaper, same wall-clock loop) detects the claimable
-// campaign job in a group WITHOUT coverage (no group_assignment with a preferred
+// campaign job in a group WITHOUT coverage (no group_assignment with a primary
 // chip) and:
 //   1. CLOSES it terminally `state='not_delivered', terminal_reason='no_coverage'`
 //      (unblocks the group_discovered gate — it can never be claimed without a chip);
@@ -62,7 +62,7 @@ export async function sweepCoverage(
     accountId,
     async (tx) => {
       // (1) CLOSE no_coverage the claimable campaign jobs in groups WITHOUT a
-      //     preferred chip (no coverage). LEFT JOIN to the reservation to recover
+      //     primary chip (no coverage). LEFT JOIN to the reservation to recover
       //     product+cycle (immutable) and close the link-status accounting.
       const marked = await tx.$queryRaw<MarkedRow[]>`
         UPDATE job p
@@ -77,7 +77,7 @@ export async function sweepCoverage(
           AND NOT EXISTS (
             SELECT 1 FROM group_assignment a
             WHERE a.group_id = p.group_id
-              AND a.preferred_chip_id IS NOT NULL
+              AND a.primary_chip_id IS NOT NULL
           )
         RETURNING p.job_id, p.group_id, p.batch_id AS campaign_id,
                   rc.canonical_product_id, rc.cooldown_cycle

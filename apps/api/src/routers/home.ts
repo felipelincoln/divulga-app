@@ -8,7 +8,7 @@
 // The membersCount is the discovery snapshot (reconcileMembership).
 
 import { withAccount, Prisma } from "@divulga/db";
-import { dayInTz } from "@divulga/domain";
+import { dayInTz, countDispatchesSince } from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -56,12 +56,7 @@ export const homeRouter = router({
             }),
             // Sends today = delivered dispatches stamped today (in tz). Same
             // source as the chart, so card-total == chart-total.
-            tx.dispatch.count({
-              where: {
-                accountId: ctx.accountId,
-                dispatchedAt: { gte: startOfToday },
-              },
-            }),
+            countDispatchesSince(tx, ctx.accountId, startOfToday),
           ]);
 
         const activeCoveredGroups = groupsAgg._count._all;

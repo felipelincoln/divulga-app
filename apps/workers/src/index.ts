@@ -86,6 +86,8 @@ import {
   daysElapsed,
   onInbound,
   cancelGroupJobs,
+  dropChipParticipation,
+  recordChipEvent,
   loadCampaignsByEntryGroup,
   createWrapperPort,
   revokeOnConfirm,
@@ -264,10 +266,11 @@ export interface RunnerHandle {
   /**
    * FAILOVER hook (cheap): replaces the runner's live `lanes` set in place —
    * called by the supervisor each poll tick with the current `assigner.chipLanes`
-   * (which now reflects chip health from the DB `session_state`). When a preferred
-   * chip goes down, the fallback chip's lanes gain its groups within one tick (it
-   * claims); when the preferred recovers, they drop again. Does NOT re-fetch
-   * WhatsApp membership (that's `resyncMembership`) — just sets the array.
+   * (which now reflects chip health from the DB `session_state`). When a primary
+   * chip goes down, ANY eligible participant's lanes gain its groups within one
+   * tick (they race to claim; SKIP LOCKED keeps it ≤1); when the primary recovers,
+   * they drop again. Does NOT re-fetch WhatsApp membership (that's
+   * `resyncMembership`) — just sets the array.
    */
   setLanes: (lanes: GroupId[]) => void;
   /**
@@ -601,22 +604,17 @@ async function reconcileMembershipDb(
           select: { groupId: true },
         });
         for (const cg of absent) {
-          await tx.chipGroup.update({
-            where: { chipId_groupId: { chipId, groupId: cg.groupId } },
-            data: { participates: false },
-          });
-          const stillCovered = await tx.chipGroup.count({
-            where: { groupId: cg.groupId, participates: true },
-          });
-          if (stillCovered === 0) {
-            await tx.group.update({
-              where: { id: cg.groupId },
-              data: { membership: "left" },
-            });
-            // PARITY with leaveGroup: a group no chip covers any more is no longer
-            // an eligible target — cancel its pending jobs in-tx so they never
-            // linger. The claim-gate already blocks them; this also stops PASSO 1's
-            // round-completion guard from stalling on a job that can never be claimed.
+          const { leftUncovered } = await dropChipParticipation(
+            tx,
+            accountId,
+            chipId,
+            cg.groupId,
+          );
+          if (leftUncovered) {
+            // a group no chip covers any more is no longer an eligible target —
+            // cancel its pending jobs in-tx so they never linger. The claim-gate
+            // already blocks them; this also stops PASSO 1's round-completion guard
+            // from stalling on a job that can never be claimed.
             await cancelGroupJobs(tx, accountId, cg.groupId, "reaper left");
           }
           reaped += 1;
@@ -991,23 +989,14 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
             select: { id: true, state: true },
           });
           if (!group || !isGroupActive(group.state)) return;
-          await tx.chipGroup.updateMany({
-            where: { accountId, chipId, groupId: group.id },
-            data: { participates: false },
-          });
-          const others = await tx.chipGroup.count({
-            where: { accountId, groupId: group.id, participates: true },
-          });
-          if (others === 0) {
-            await tx.group.update({
-              where: { id: group.id },
-              data: { membership: "left" },
-            });
-          }
+          const dropped = await dropChipParticipation(tx, accountId, chipId, group.id);
           // The chip left → cancel this group's pending+unlocked jobs in the SAME
           // tx, so no stale link fires if it later rejoins. Complements the queue
           // gate's eligibility guard (membership='left' is now ineligible there).
+          // UNCONDITIONAL by this hook's own policy (not gated on leftUncovered).
           await cancelGroupJobs(tx, accountId, group.id, "group left");
+          if (dropped.changed)
+            void recordChipEvent(accountId, { chipId, type: "group_left", detail: "Saiu do grupo", groupId: group.id });
         },
         prisma,
       );
@@ -1076,13 +1065,23 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       );
     },
     // Callbacks → publisher (was just console.log). The state machine doesn't change.
+    // Meaningful session transitions are ALSO appended to the chip event log (Registros)
+    // so the operator can see WHY a chip dropped. The QR is intentionally NOT logged (it
+    // regenerates every ~30s while pairing — pure noise; it's already live in Conexão).
+    // The open/reconnect/drop events are emitted by ChipSession (recordEvent dep) because
+    // only it distinguishes a fresh pairing from a reconnect-after-drop. recordChipEvent
+    // is best-effort (never throws).
     publishQr: (qr) => pub.session(chipId, "qr", { qr }),
     discardCredential: async () => {
       await prisma.chipAuth.deleteMany({ where: { chipId } });
       pub.session(chipId, "logged_out", {});
+      void recordChipEvent(accountId, { chipId, type: "session_logged_out", detail: "Sessão encerrada no aparelho" });
     },
     notify: (type) => {
-      if (type === "chip_parked") pub.session(chipId, "parked", {});
+      if (type === "chip_parked") {
+        pub.session(chipId, "parked", {});
+        void recordChipEvent(accountId, { chipId, type: "session_parked", detail: "Estacionado após falhas de conexão" });
+      }
     },
     wakeConsumption: () => {
       // onOpen → session open: the consumption loop respects sessionOpen(). Publishes
@@ -1091,6 +1090,10 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       pub.session(chipId, "open", {});
       void publishCurrentBalance();
     },
+    // The chip event log seam: session.ts emits session_open / session_reconnect (it
+    // knows which) and session_drop (with the disconnect reason).
+    recordEvent: (type, detail) =>
+      void recordChipEvent(accountId, { chipId, type, detail }),
   });
 
   // JID per group — filled by discovery (reconcileMembership); fallback below.
@@ -1153,8 +1156,12 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
     remainingBalance: () => remainingBalance({ db: prisma }, accountId, chipId, day()),
     day,
     leaseTtlMs: LEASE_TTL_MS,
-    // Post-ack: publishes live balance to the edge (best-effort).
-    onSendOk: () => void publishCurrentBalance(),
+    // Post-ack: publishes live balance to the edge + logs the send to the chip event
+    // log (Registros). Both best-effort.
+    onSendOk: (_chipId, groupId) => {
+      void publishCurrentBalance();
+      void recordChipEvent(accountId, { chipId, type: "send", detail: "Envio realizado", groupId: groupId as string });
+    },
     // Post-ack: fires revoke-on-confirm (C12). Best-effort/idempotent.
     onAckConfirmed: (jobId) =>
       void revokeOnConfirm(revertDeps, accountId, jobId as string).catch((e) =>
@@ -1166,19 +1173,20 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       void withAccount(
         accountId,
         async (tx) => {
-          await tx.chipGroup.updateMany({
-            where: { chipId, groupId: groupId as string },
-            data: { participates: false },
-          });
-          const stillCovered = await tx.chipGroup.count({
-            where: { groupId: groupId as string, participates: true },
-          });
-          if (stillCovered === 0) {
-            await tx.group.update({
-              where: { id: groupId as string },
-              data: { membership: "left" },
-            });
+          const { leftUncovered, changed } = await dropChipParticipation(
+            tx,
+            accountId,
+            chipId,
+            groupId as string,
+          );
+          if (leftUncovered) {
+            // group lost its last cover → cancel its pending+unlocked jobs in-tx so
+            // none lingers unclaimable (parity with the reaper; this seam used to
+            // skip the cancel and stall PASSO 1's round-completion guard).
+            await cancelGroupJobs(tx, accountId, groupId as string, "not-participant left");
           }
+          if (changed)
+            void recordChipEvent(accountId, { chipId, type: "group_left", detail: "Não é mais participante (detectado no envio)", groupId: groupId as string });
         },
         prisma,
       ).catch((e) => console.error(`[${APP_NAME}] not-participant ${groupId}`, e)),
@@ -1224,6 +1232,11 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       for (const g of upserted) jidCache.set(g.id, g.jid as unknown as Jid);
       await assigner.recalculate(accountId);
       lanes = await assigner.chipLanes(accountId, chipId);
+      void recordChipEvent(accountId, {
+        chipId,
+        type: "membership_sync",
+        detail: `Sincronizou ${upserted.length} grupos${reaped ? ` (${reaped} saíram)` : ""}`,
+      });
       return { groups: upserted.length, reaped };
     },
     stop: async () => {
@@ -1711,6 +1724,14 @@ export function startWarmupRamp(opts: {
       );
       // Reflects in the day balance (preserves consumed — only updates the effective limit).
       await ensureDayBalance({ db: prisma }, opts.accountId, chip.id as ChipId, day, newLimit);
+      // Registros: the warmup advanced the chip's daily ceiling.
+      void recordChipEvent(opts.accountId, {
+        chipId: chip.id,
+        type: "warmup_step",
+        detail: warmed
+          ? `Aquecimento concluído — teto ${newLimit}/dia`
+          : `Aquecimento dia ${Math.min(days + 1, 7)}/7 — teto ${newLimit}/dia`,
+      });
       // A7 — recomputes the live chip's cadence (the floor depends on the day limit).
       opts.chipsRegistry
         .handle(chip.id)
@@ -1912,8 +1933,8 @@ export function startChipsSupervisor(opts: {
 }): { stop: () => Promise<void>; registry: ChipsRegistry } {
   const active = new Map<string, RunnerHandle>();
 
-  // FAILOVER — recomputes each running chip's health-aware lanes per tick (a
-  // fallback chip claims a downed preferred's groups; the preferred resumes on
+  // FAILOVER — recomputes each running chip's health-aware lanes per tick (any
+  // eligible participant claims a downed primary's groups; the primary resumes on
   // recovery). One `chipLanes` query per running chip per tick (cheap).
   const assigner = new Assigner({ db: prisma });
 
@@ -2009,10 +2030,11 @@ export function startChipsSupervisor(opts: {
       }
 
       // FAILOVER — refresh each running chip's lanes from the health-aware
-      // `chipLanes` (reads the DB `session_state`/`state`). When a preferred chip
-      // goes down its groups appear in the fallback chip's lanes within this tick
-      // (the fallback then claims); when the preferred recovers they drop again.
-      // Best-effort: a failed lanes read for one chip never aborts the tick.
+      // `chipLanes` (reads the DB `session_state`/`state`). When a primary chip
+      // goes down its groups appear in EVERY eligible participant's lanes within
+      // this tick (they race to claim; SKIP LOCKED keeps it ≤1); when the primary
+      // recovers they drop again. Best-effort: a failed lanes read for one chip
+      // never aborts the tick.
       for (const [id, h] of active) {
         try {
           h.setLanes(await assigner.chipLanes(opts.accountId, id as ChipId));
@@ -2058,6 +2080,9 @@ export function startGcScheduler(opts: {
           where: { accountId: opts.accountId, createdAt: { lt: cutoff } },
         });
         await tx.memberEvent.deleteMany({
+          where: { accountId: opts.accountId, ts: { lt: cutoff } },
+        });
+        await tx.chipEvent.deleteMany({
           where: { accountId: opts.accountId, ts: { lt: cutoff } },
         });
       },

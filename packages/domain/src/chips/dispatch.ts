@@ -145,3 +145,61 @@ export class DispatchStore {
     );
   }
 }
+
+// ── READ surface (tx-scoped) ──────────────────────────────────────────────────
+// The dispatch table's reads. tx-SCOPED (take the caller's TransactionClient) so they
+// compose into the caller's existing withAccount/Promise.all batch instead of opening a
+// separate tx — the dispatch table stays owned here (no raw tx.dispatch outside this
+// module), without losing the batched single-tx reads the API routers rely on.
+
+/** A dispatch row joined to its chip label — the union of what the campaign/group send
+ *  threads read (each projects a subset). Keyed by jobId. */
+export interface DispatchByJob {
+  jobId: string;
+  messageId: string;
+  chipId: string;
+  dispatchedAt: Date;
+  chip: { label: string };
+}
+
+/** Dispatches for a set of job ids (the send-thread / campaign-dispatch resolvers). */
+export function dispatchesByJobIds(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  jobIds: string[],
+): Promise<DispatchByJob[]> {
+  return tx.dispatch.findMany({
+    where: { accountId, jobId: { in: jobIds } },
+    select: {
+      jobId: true,
+      messageId: true,
+      chipId: true,
+      dispatchedAt: true,
+      chip: { select: { label: true } },
+    },
+  });
+}
+
+/** The messageIds dispatched for a campaign batch (metrics filters receipts by them). */
+export async function messageIdsForBatch(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  batchId: string,
+): Promise<string[]> {
+  const rows = await tx.dispatch.findMany({
+    where: { accountId, batchId },
+    select: { messageId: true },
+  });
+  return rows.map((d) => d.messageId);
+}
+
+/** Count of dispatches stamped at/after `since` (the "sends today" card). */
+export function countDispatchesSince(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  since: Date,
+): Promise<number> {
+  return tx.dispatch.count({
+    where: { accountId, dispatchedAt: { gte: since } },
+  });
+}

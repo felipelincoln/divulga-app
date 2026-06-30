@@ -71,7 +71,7 @@ export interface ChipRunnerDeps {
    * pure domain and knows nothing of SSE/`bus`; the wiring (apps/workers) ties
    * this to `pub.balance(chipId, ...)`. Best-effort: does NOT alter the send path.
    */
-  onSendOk?: (chipId: ChipId) => void;
+  onSendOk?: (chipId: ChipId, groupId: GroupId) => void;
   /**
    * OPTIONAL hook after a confirmed ack (additive side effect). When the job's
    * ack finally arrives, controls/revert may have marked a "revoke-on-confirm"
@@ -248,8 +248,9 @@ export class ChipRunner {
     // the claim — the gate advanced next_allowed_at when this round opened, so the
     // runner no longer anchors any campaign interval here).
     this.d.cadence.registerSend(this.d.chip.id, this.now());
-    // Additive post-ack hook (publishes live balance at the edge; no-op if unwired).
-    this.d.onSendOk?.(this.d.chip.id);
+    // Additive post-ack hook (publishes live balance at the edge + logs the send;
+    // no-op if unwired). Carries the group so the chip event log can name it.
+    this.d.onSendOk?.(this.d.chip.id, reservation.group_id);
     // Additive post-ack hook: fires revoke-on-confirm for this job (controls may
     // have marked it "in flight"). No-op if unwired / no pending mark.
     this.d.onAckConfirmed?.(jobId);

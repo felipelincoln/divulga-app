@@ -5,14 +5,29 @@
 // socket (only creates the slot); the QR comes later via connect → stream
 // /stream/chips/:id/session.
 //
-// connect/logout depend on the live TRANSPORT (createTransport + authStore +
-// leaseGuard) which is orchestration runtime: marked // WIRE-RUNTIME. The rest
-// (CRUD/enable/disable/health) is direct Prisma under withAccount.
+// THIN CALLER: every record write/read is delegated to the chips STORE
+// (@divulga/domain), the single owner of the chip + chip_auth tables — no Prisma
+// here. connect/logout additionally drive the live TRANSPORT (socket bring-up /
+// teardown) which is orchestration runtime: marked // WIRE-RUNTIME.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
-import { withAccount } from "@divulga/db";
+import {
+  listChips,
+  getChip,
+  createChip,
+  updateChip,
+  enableChip,
+  disableChip,
+  archiveChip,
+  markConnecting,
+  discardSessionCred,
+  listGroupCoverage,
+  setPrimaryPin,
+  listChipEvents,
+  chipHealthRows,
+} from "@divulga/domain";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -49,236 +64,112 @@ const editChipInput = z.object({
 export const chipsRouter = router({
   // ── LIST ─────────────────────────────────────────────────────────────────
   list: publicProcedure.query(async ({ ctx }) => {
-    const rows = await withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.chip.findMany({
-          where: { accountId: ctx.accountId, state: { not: "archived" } },
-          orderBy: { createdAt: "desc" },
-        }),
-      ctx.db,
-    );
-    return { items: rows };
+    const items = await listChips(ctx.accountId, ctx.db);
+    return { items };
   }),
 
   // ── DETAIL ───────────────────────────────────────────────────────────────────
   get: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const c = await withAccount(
-        ctx.accountId,
-        (tx) => tx.chip.findUnique({ where: { id: input.id } }),
-        ctx.db,
-      );
+      const c = await getChip(ctx.accountId, input.id, ctx.db);
       if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "chip não encontrado" });
       return c;
     }),
 
   // ── CREATE SLOT (no QR yet) ──────────────────────────────────────────────────
   create: publicProcedure.input(createChipInput).mutation(async ({ ctx, input }) => {
-    return withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.chip.create({
-          data: {
-            accountId: ctx.accountId,
-            label: input.label,
-            ...(input.dailyLimit !== undefined && {
-              dailyLimit: input.dailyLimit,
-              effectiveLimitToday: input.dailyLimit,
-            }),
-            ...(input.jitter && {
-              jitterMinMs: input.jitter.minMs,
-              jitterMaxMs: input.jitter.maxMs,
-            }),
-            ...(input.warmupOn !== undefined && {
-              warmupOn: input.warmupOn,
-              rampState: input.warmupOn ? "warming" : "warmed",
-            }),
-          },
-        }),
-      ctx.db,
-    );
+    return createChip(ctx.accountId, input, ctx.db);
   }),
 
   // ── EDIT CONFIG ──────────────────────────────────────────────────────────────
   update: publicProcedure.input(editChipInput).mutation(async ({ ctx, input }) => {
-    return withAccount(
-      ctx.accountId,
-      (tx) =>
-        tx.chip.update({
-          where: { id: input.id },
-          data: {
-            ...(input.label !== undefined && { label: input.label }),
-            ...(input.dailyLimit !== undefined && { dailyLimit: input.dailyLimit }),
-            ...(input.jitter && {
-              jitterMinMs: input.jitter.minMs,
-              jitterMaxMs: input.jitter.maxMs,
-            }),
-            // turning off warmup marks the chip as warmed (orquestracao-chips).
-            ...(input.warmupOn !== undefined && {
-              warmupOn: input.warmupOn,
-              ...(input.warmupOn ? {} : { rampState: "warmed" as const }),
-            }),
-          },
-        }),
-      ctx.db,
-    );
+    return updateChip(ctx.accountId, input, ctx.db);
   }),
 
   // ── ENABLE / DISABLE (lifecycle) ────────────────────────────────────────────
   enable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.chip.update({
-            where: { id: input.id },
-            data: { state: "active", disabledAt: null },
-          }),
-        ctx.db,
-      );
+      return enableChip(ctx.accountId, input.id, ctx.db);
     }),
 
   disable: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        (tx) =>
-          tx.chip.update({
-            where: { id: input.id },
-            data: { state: "disabled", disabledAt: new Date() },
-          }),
-        ctx.db,
-      );
+      return disableChip(ctx.accountId, input.id, ctx.db);
     }),
 
   // ── DELETE (discards encrypted cred) = archive ──────────────────────────────
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        async (tx) => {
-          // discards the encrypted credential (chip_auth) and archives the slot.
-          await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
-          return tx.chip.update({
-            where: { id: input.id },
-            data: { state: "archived", archivedAt: new Date(), sessionState: "logged_out" },
-          });
-        },
-        ctx.db,
-      );
+      return archiveChip(ctx.accountId, input.id, ctx.db);
     }),
 
   // ── CONNECT (starts pairing; QR comes out via the stream) ───────────────────
-  // WIRE-RUNTIME: brings up the socket via createTransport({kind, authStore,
-  // leaseGuard, chip_id, echoGuard}) and wires onQr/onOpen/onLoggedOut →
-  // sseBus.publish(Topics.chipSession(id), ...). The orchestration's
-  // transport/session layer that owns the socket does the wiring; here we only
-  // mark the slot as pairing.
+  // WIRE-RUNTIME: the supervisor brings up the socket via createTransport({kind,
+  // authStore, leaseGuard, chip_id, echoGuard}) and wires onQr/onOpen/onLoggedOut →
+  // sseBus.publish(Topics.chipSession(id), ...). Here we only mark the slot pairing
+  // (markConnecting is idempotent: it does NOT restart an already-open session).
   connect: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      return withAccount(
-        ctx.accountId,
-        async (tx) => {
-          // Idempotent: does NOT restart an already-open session. connect only
-          // SIGNALS the supervisor to pair a disconnected chip; clobbering
-          // qr_pending over a live socket just desyncs the DB (the socket doesn't
-          // restart).
-          const current = await tx.chip.findUniqueOrThrow({
-            where: { id: input.id },
-            select: { sessionState: true },
-          });
-          if (current.sessionState === "open") {
-            return { started: false, alreadyConnected: true, chipId: input.id };
-          }
-          await tx.chip.update({
-            where: { id: input.id },
-            data: { sessionState: "qr_pending" },
-          });
-          // WIRE-RUNTIME: the supervisor brings up the socket and fires onQr on pairing.
-          return { started: true, alreadyConnected: false, chipId: input.id };
-        },
-        ctx.db,
-      );
+      return markConnecting(ctx.accountId, input.id, ctx.db);
     }),
 
   // ── LOGOUT (discards cred) ───────────────────────────────────────────────────
   logout: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      await withAccount(
-        ctx.accountId,
-        async (tx) => {
-          await tx.chipAuth.deleteMany({ where: { chipId: input.id } });
-          await tx.chip.update({
-            where: { id: input.id },
-            data: { sessionState: "logged_out", phone: null },
-          });
-        },
-        ctx.db,
-      );
+      await discardSessionCred(ctx.accountId, input.id, ctx.db);
       // WIRE-RUNTIME: transport.logout() — closes the socket and discards the live cred.
       return { logged_out: true, chipId: input.id };
     }),
 
   // ── HEALTH (operator console) ───────────────────────────────────────────────
-  // per_chip (balance/limit/warmup/session) + queue + account_quota. Balance and
-  // queue depth come from orchestration: part is WIRE-RUNTIME (head-of-line age);
-  // what's in a table is already read.
+  // per_chip (balance/limit/warmup/session) + queue + account_quota. Balance keyed
+  // by the day in the account tz (chipHealthRows) so it matches the writer.
   health: publicProcedure.query(async ({ ctx }) => {
-    const today = new Date();
-    return withAccount(
-      ctx.accountId,
-      async (tx) => {
-        const chips = await tx.chip.findMany({
-          where: { accountId: ctx.accountId, state: { not: "archived" } },
-          include: {
-            dailyBalances: {
-              where: { day: new Date(today.toISOString().slice(0, 10)) },
-              take: 1,
-            },
-          },
-        });
-        const account = await tx.account.findUnique({ where: { id: ctx.accountId } });
-        const depth = await tx.job.count({
-          where: { accountId: ctx.accountId, state: "pending" },
-        });
-
-        const perChip = chips.map((c) => {
-          const balance = c.dailyBalances[0];
-          const effectiveLimit = balance?.effectiveLimit ?? c.effectiveLimitToday;
-          const consumed = balance?.consumed ?? 0;
-          return {
-            id: c.id,
-            label: c.label,
-            balance: Math.max(effectiveLimit - consumed, 0),
-            effectiveLimit,
-            warmupState: c.rampState,
-            sessionStatus: c.sessionState,
-            // WIRE-RUNTIME: reconnection counter (a socket runtime metric).
-            reconnections: 0,
-          };
-        });
-
-        return {
-          perChip,
-          queue: {
-            depth,
-            // WIRE-RUNTIME: head-of-line age (comes from the reaper/orchestration).
-            headOfLineAgeSec: null as number | null,
-          },
-          accountQuota: {
-            used: perChip.reduce((s, c) => s + (c.effectiveLimit - c.balance), 0),
-            cap: account?.accountCap ?? null,
-          },
-        };
-      },
-      ctx.db,
-    );
+    return chipHealthRows(ctx.accountId, ctx.db);
   }),
+
+  // ── COVERAGE (the Cobertura screen) ─────────────────────────────────────────
+  // Per dispatch-eligible group: its PRIMARY chip + the member pool (any of whom
+  // covers when the primary is down) + a live status. Read-only; the assignment is
+  // owned by the Assigner.
+  coverage: publicProcedure.query(async ({ ctx }) => {
+    const items = await listGroupCoverage(ctx.accountId, ctx.db);
+    return { items };
+  }),
+
+  // ── SET PRIMARY (manual hard pin) ───────────────────────────────────────────
+  // Pins a group's primary chip (chipId=null clears it → back to auto). The Assigner
+  // forces the pinned chip when eligible; the member pool still covers if it drops.
+  setPrimary: publicProcedure
+    .input(
+      z.object({
+        groupId: z.string().uuid(),
+        chipId: z.string().uuid().nullable(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      await setPrimaryPin(ctx.accountId, input.groupId, input.chipId, ctx.db);
+      return { groupId: input.groupId, pinnedChipId: input.chipId };
+    }),
+
+  // ── REGISTROS (per-chip activity log) ───────────────────────────────────────
+  // Newest-first, keyset-paginated. Optional chipId filter. type carries the event
+  // (session_drop, send, warmup_step…); detail the human reason.
+  events: publicProcedure
+    .input(
+      z.object({
+        chipId: z.string().uuid().optional(),
+        cursor: z.string().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      return listChipEvents(ctx.accountId, input, ctx.db);
+    }),
 });
