@@ -163,10 +163,20 @@ function ChipCard({
                 </DropdownMenuItem>
               </>
             ) : (
-              <DropdownMenuItem onClick={onConfigure}>
-                <QrCode className='size-3.5 text-muted-foreground' />
-                Conectar
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuItem onClick={onConfigure}>
+                  <QrCode className='size-3.5 text-muted-foreground' />
+                  Conectar
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant='destructive'
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className='size-3.5' />
+                  Excluir
+                </DropdownMenuItem>
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
