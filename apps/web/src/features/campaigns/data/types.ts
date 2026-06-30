@@ -19,7 +19,8 @@ export interface CampaignRow {
   /** the single entry group (@g.us) the campaign listens to; null = none yet. */
   entryGroupJid: string | null
   createdAt: string
-  _count: { groups: number; couponV2s: number }
+  /** sizes of the exit-group + eligible-coupon sets (absent on optimistic rows). */
+  _count?: { groups: number; couponV2s: number }
 }
 
 /** Production-status badge meta (label + status dot). */
@@ -38,16 +39,18 @@ export function formatInterval(intervalMs: number, unit: 'seconds' | 'minutes'):
   return `a cada ${Math.round(intervalMs / 60_000)} min`
 }
 
-/** "24/7" when no window; else "08:00–22:00" with the days suffix when restricted. */
+/** "24/7" when no window; else "08:00–22:00" with the days suffix when restricted.
+ *  An empty OR all-7 day set means "every day" — no redundant suffix. */
 export function formatWindow(
   window: { start: string; end: string } | null,
   daysOfWeek: number[]
 ): string {
+  const everyDay = daysOfWeek.length === 0 || daysOfWeek.length === 7
   if (!window) {
-    return daysOfWeek.length === 0 ? '24/7' : `Todo dia · ${formatDays(daysOfWeek)}`
+    return everyDay ? '24/7' : `Todo dia · ${formatDays(daysOfWeek)}`
   }
   const span = `${window.start}–${window.end}`
-  return daysOfWeek.length === 0 ? span : `${span} · ${formatDays(daysOfWeek)}`
+  return everyDay ? span : `${span} · ${formatDays(daysOfWeek)}`
 }
 
 /** "Seg–Sex" when contiguous, else "Seg, Qua, Sex". Empty = "todos". */

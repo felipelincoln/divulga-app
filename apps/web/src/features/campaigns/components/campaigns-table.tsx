@@ -240,7 +240,7 @@ export function CampaignsTable() {
     },
     {
       id: 'groups',
-      accessorFn: (row) => row._count.groups,
+      accessorFn: (row) => row._count?.groups ?? 0,
       header: ({ column }) => (
         <DataTableColumnHeader
           column={column}
@@ -251,14 +251,14 @@ export function CampaignsTable() {
       cell: ({ row }) => (
         <span className='flex items-center justify-end gap-1 tabular-nums text-muted-foreground'>
           <Users className='size-3.5' />
-          {row.original._count.groups}
+          {row.original._count?.groups ?? 0}
         </span>
       ),
       meta: { className: 'text-end' },
     },
     {
       id: 'coupons',
-      accessorFn: (row) => row._count.couponV2s,
+      accessorFn: (row) => row._count?.couponV2s ?? 0,
       header: ({ column }) => (
         <DataTableColumnHeader
           column={column}
@@ -269,7 +269,7 @@ export function CampaignsTable() {
       cell: ({ row }) => (
         <span className='flex items-center justify-end gap-1 tabular-nums text-muted-foreground'>
           <Tag className='size-3.5' />
-          {row.original._count.couponV2s}
+          {row.original._count?.couponV2s ?? 0}
         </span>
       ),
       meta: { className: 'text-end' },
