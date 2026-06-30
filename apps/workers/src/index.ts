@@ -90,7 +90,14 @@ import {
   setChipGroupAdmin,
   onInbound,
   cancelGroupJobs,
-  dropChipParticipation,
+  ensureChipParticipates,
+  clearChipParticipation,
+  upsertGroupFromSnapshot,
+  reconcileGroupMembers,
+  applyMemberDelta,
+  setGroupMembersCount,
+  markGroupLeft,
+  pruneMemberEvents,
   recordChipEvent,
   loadCampaignsByEntryGroup,
   createWrapperPort,
@@ -445,6 +452,24 @@ function deltaUnseen(key: string, now: number): boolean {
   return true;
 }
 
+// A chip is no longer in a group — the membership engine's shared "drop" op, composing
+// the two owner seams: clear the chip's participation (chips/participation.ts) and, when
+// the group just lost its LAST cover, flip it to `membership='left'` (groups/record.ts).
+// All three seams (the reaper's bulk reap, the realtime leaveGroup hook, the on-send
+// NotParticipant proof) call this so the flip can't diverge. The CALLER decides whether to
+// also cancelGroupJobs (an uncovered group should — reaper/NotParticipant gate on
+// leftUncovered; leaveGroup cancels unconditionally by its own policy).
+async function dropChipParticipation(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  chipId: string,
+  groupId: string,
+): Promise<{ leftUncovered: boolean; changed: boolean }> {
+  const { changed, leftUncovered } = await clearChipParticipation(tx, accountId, chipId, groupId);
+  if (leftUncovered) await markGroupLeft(tx, groupId);
+  return { leftUncovered, changed };
+}
+
 // PER-GROUP upsert + member set-diff for ONE snapshot group, inside a tx. The
 // SHARED unit reused by reconcileMembershipDb (full snapshot + reaper) and
 // reconcileOneGroup (single group, NO reaper). FREEZE: a DISABLED group is INERT
@@ -471,92 +496,26 @@ async function reconcileGroupTx(
     present.add(g.jid);
     return;
   }
-  const group = await tx.group.upsert({
-    where: { accountId_jid: { accountId, jid: g.jid } },
-    // UPDATE does NOT touch membership: preserves an already-set
-    // full/ineligible (the left/discovered→active promotion is
-    // conditional below). CREATE starts 'active'. (audit #1: don't
-    // downgrade the discovered membership.)
-    update: {
-      subject: g.subject,
-      ...(g.members != null && g.members > 0
-        ? { membersCount: g.members, membersCountReadAt: now }
-        : {}),
-    },
-    create: {
-      accountId,
-      jid: g.jid,
-      subject: g.subject,
-      membership: "active",
-      ...(g.members != null && g.members > 0
-        ? { membersCount: g.members, membersCountReadAt: now }
-        : {}),
-    },
-  });
-  // Re-joined the group (or just discovered) → promotes to 'active'; NEVER
-  // downgrades full/ineligible.
-  if (group.membership === "discovered" || group.membership === "left") {
-    await tx.group.update({
-      where: { id: group.id },
-      data: { membership: "active" },
-    });
-  }
-  await tx.chipGroup.upsert({
-    where: { chipId_groupId: { chipId, groupId: group.id } },
-    update: { participates: true },
-    create: { chipId, groupId: group.id, accountId, participates: true },
-  });
+  // Discovery upsert + discovered/left→active promotion (groups module owns `group`).
+  const group = await upsertGroupFromSnapshot(
+    tx,
+    accountId,
+    { jid: g.jid, subject: g.subject, members: g.members ?? null },
+    now,
+  );
+  // Discovery participation (chips module owns `chip_group`).
+  await ensureChipParticipates(tx, accountId, chipId, group.id);
   present.add(g.jid);
   out.push({ id: group.id, jid: g.jid });
 
   // ── MEMBER DIFF (join/left by set difference) ──
-  // Only with a REAL participant list (a fetch without a list does NOT
-  // zero the set). current = snapshot hashes; existing = groupMember.
-  // Cold-start (existing empty) = baseline: seeds WITHOUT generating joins.
+  // Only with a REAL participant list (a fetch without a list does NOT zero the set).
+  // The worker owns the salt + pseudonym hashing (account-privacy); the groups seam owns
+  // the DB diff + count anchoring. Cold-start (no rows yet) seeds WITHOUT joins.
   const list = g.participants;
   if (salt && Array.isArray(list) && list.length > 0) {
     const current = new Set(list.map((p) => hashPseudonym(salt, p)));
-    const rows = await tx.groupMember.findMany({
-      where: { groupId: group.id },
-      select: { userHash: true },
-    });
-    const existingMembers = new Set(rows.map((r) => r.userHash));
-    const coldStart = existingMembers.size === 0;
-    const joined = [...current].filter((h) => !existingMembers.has(h));
-    const left = [...existingMembers].filter((h) => !current.has(h));
-    if (!coldStart && joined.length > 0) {
-      await tx.memberEvent.createMany({
-        data: joined.map((h) => ({
-          accountId, groupId: group.id, userHash: h, action: "joined" as const, ts: now,
-        })),
-      });
-    }
-    if (!coldStart && left.length > 0) {
-      await tx.memberEvent.createMany({
-        data: left.map((h) => ({
-          accountId, groupId: group.id, userHash: h, action: "left" as const, ts: now,
-        })),
-      });
-    }
-    if (joined.length > 0) {
-      await tx.groupMember.createMany({
-        data: joined.map((h) => ({ accountId, groupId: group.id, userHash: h })),
-        skipDuplicates: true,
-      });
-    }
-    if (left.length > 0) {
-      await tx.groupMember.deleteMany({
-        where: { groupId: group.id, userHash: { in: left } },
-      });
-    }
-    // membersCount = COUNT(groupMember) — SINGLE source (the real UNION
-    // across chips, not a single chip's view via current.size). Same source
-    // as the push → the two writers converge (audit #1/#2).
-    const total = await tx.groupMember.count({ where: { groupId: group.id } });
-    await tx.group.update({
-      where: { id: group.id },
-      data: { membersCount: total, membersCountReadAt: now },
-    });
+    await reconcileGroupMembers(tx, accountId, group.id, current, now);
   }
 }
 
@@ -1028,39 +987,12 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       const hashes = e.participants.map((p) => hashPseudonym(salt, p));
       const action = e.delta > 0 ? ("joined" as const) : ("left" as const);
       const ts = new Date();
+      // INCREMENTAL member delta (groups seam): events + materialized set + membersCount
+      // moved by the REAL row-change (not the payload size; never an absolute COUNT, which
+      // would zero an unseeded set — the reconcile re-anchors it).
       await withAccount(
         accountId,
-        async (tx) => {
-          await tx.memberEvent.createMany({
-            data: hashes.map((h) => ({ accountId, groupId, userHash: h, action, ts })),
-          });
-          // change = the REAL number of rows changed in groupMember (not the
-          // payload size: createMany skipDuplicates may insert fewer; deleteMany
-          // may find 0). It's the true set delta.
-          let change: number;
-          if (action === "joined") {
-            const r = await tx.groupMember.createMany({
-              data: hashes.map((h) => ({ accountId, groupId, userHash: h })),
-              skipDuplicates: true,
-            });
-            change = r.count;
-          } else {
-            const r = await tx.groupMember.deleteMany({
-              where: { groupId, userHash: { in: hashes } },
-            });
-            change = -r.count;
-          }
-          // INCREMENTAL membersCount by the real change — NOT an absolute COUNT:
-          // if groupMember hasn't been seeded by a reconcile yet, COUNT would
-          // zero the real value (audit #5/#14). Anchored to COUNT by the reconcile,
-          // both converge. Since change ≤ existing rows, it never goes negative.
-          if (change !== 0) {
-            await tx.group.update({
-              where: { id: groupId },
-              data: { membersCount: { increment: change } },
-            });
-          }
-        },
+        (tx) => applyMemberDelta(tx, accountId, groupId, hashes, action, ts),
         prisma,
       );
     },
@@ -1615,15 +1547,11 @@ export function startInviteCacheScheduler(opts: {
 
         // Cache the fresh code via the convites module (owner of group_invite_cache).
         await router.refreshInviteCode(opts.accountId, g.id, code);
-        // Membership snapshot (the system-owned membership engine writes group).
+        // Membership snapshot — absolute count + freshness stamp via the groups seam.
         const ts = new Date();
         await withAccount(
           opts.accountId,
-          (tx) =>
-            tx.group.update({
-              where: { id: g.id },
-              data: { membersCount: md.members, membersCountReadAt: ts },
-            }),
+          (tx) => setGroupMembersCount(tx, g.id, md.members, ts),
           prisma,
         );
 
@@ -2045,9 +1973,8 @@ export function startGcScheduler(opts: {
         await tx.readReceipt.deleteMany({
           where: { accountId: opts.accountId, createdAt: { lt: cutoff } },
         });
-        await tx.memberEvent.deleteMany({
-          where: { accountId: opts.accountId, ts: { lt: cutoff } },
-        });
+        // member_event GC via the groups seam (the table's single writer).
+        await pruneMemberEvents(tx, opts.accountId, cutoff);
         await tx.chipEvent.deleteMany({
           where: { accountId: opts.accountId, ts: { lt: cutoff } },
         });

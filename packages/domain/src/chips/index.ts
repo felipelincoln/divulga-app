@@ -43,6 +43,8 @@ export { ChipSession } from "./session.js";
 export type { ChipSessionDeps } from "./session.js";
 export { ChipRunner } from "./runner.js";
 export type { ChipRunnerDeps, ChipSnapshot } from "./runner.js";
+// PARTICIPATION — the chip↔group membership transitions on chip_group (discovery + drop).
+export { ensureChipParticipates, clearChipParticipation } from "./participation.js";
 // STORE — the single owner of the chip + chip_auth tables (record lifecycle + read).
 export {
   listChips,

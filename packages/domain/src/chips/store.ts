@@ -23,6 +23,9 @@ import { dayInTz } from "./balance.js";
 import { warmupCurve, daysElapsed, RAMP_DAYS } from "./ramp.js";
 import { Assigner } from "./assigner.js";
 import { recordChipEvent } from "./events.js";
+// deleteChip cascades the group.primary_chip_id mirror; the `group` table is owned by the
+// groups module, so the clear goes through its seam (chips → groups).
+import { clearGroupPrimaryChipForChip } from "../groups/record.js";
 
 const DEFAULT_TZ = "America/Sao_Paulo";
 
@@ -251,10 +254,7 @@ export async function deleteChip(
         where: { pinnedChipId: id },
         data: { pinnedChipId: null },
       });
-      await tx.group.updateMany({
-        where: { primaryChipId: id },
-        data: { primaryChipId: null },
-      });
+      await clearGroupPrimaryChipForChip(tx, id);
       // Dispatch FK is RESTRICT (chip_id required, no cascade) → must go first.
       await tx.dispatch.deleteMany({ where: { chipId: id } });
       // chip_auth / chip_group / daily_balance / chip_event / durable outbox CASCADE.

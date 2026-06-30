@@ -25,6 +25,10 @@ import { withAccount, Prisma } from "@divulga/db";
 import { GROUP_ELIGIBLE, sqlGroupEligible } from "@divulga/contracts";
 import type { ChipId, GroupId } from "@divulga/queue";
 
+// group.primary_chip_id is a denormalized mirror of the assignment; the `group` table is
+// owned by the groups module, so the mirror write goes through its seam (chips → groups).
+import { setGroupPrimaryChip } from "../groups/record.js";
+
 export interface AssignerDeps {
   db: PrismaClient;
   /** Sessions operable NOW (chips with an open socket). Default: all active. */
@@ -87,10 +91,7 @@ export class Assigner {
               primaryChipId: r.primary,
             },
           });
-          await tx.group.update({
-            where: { id: r.groupId },
-            data: { primaryChipId: r.primary },
-          });
+          await setGroupPrimaryChip(tx, r.groupId, r.primary ?? null);
         }
       },
       this.db,
