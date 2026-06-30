@@ -70,6 +70,7 @@ function ChipCard({
 }) {
   const trpc = useTRPC()
   const connected = isConnected(chip.sessionState)
+  const paired = chip.phone !== null // a brand-new number has never paired
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   // Real WhatsApp avatar (on-demand via the live socket; only meaningful when connected).
@@ -103,7 +104,7 @@ function ChipCard({
   const usedPct = Math.min(100, Math.round((sentToday / Math.max(effectiveLimit, 1)) * 100))
 
   return (
-    <div className='flex flex-col gap-4 rounded-lg border p-4'>
+    <div className='flex h-full min-h-[8rem] flex-col gap-4 rounded-lg border p-4'>
       <div className='flex items-start justify-between gap-2'>
         <div className='flex min-w-0 items-center gap-3'>
           <ChipStatusAvatar
@@ -132,32 +133,41 @@ function ChipCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end' className='w-44'>
-            <DropdownMenuItem onClick={onConfigure}>
-              <Settings2 className='size-3.5 text-muted-foreground' />
-              Configurar
-            </DropdownMenuItem>
-            {connected ? (
-              <DropdownMenuItem
-                disabled={logout.isPending}
-                onClick={() => logout.mutate({ id: chip.id })}
-              >
-                <Unplug className='size-3.5 text-muted-foreground' />
-                Desconectar
-              </DropdownMenuItem>
+            {paired ? (
+              <>
+                <DropdownMenuItem onClick={onConfigure}>
+                  <Settings2 className='size-3.5 text-muted-foreground' />
+                  Configurar
+                </DropdownMenuItem>
+                {connected ? (
+                  <DropdownMenuItem
+                    disabled={logout.isPending}
+                    onClick={() => logout.mutate({ id: chip.id })}
+                  >
+                    <Unplug className='size-3.5 text-muted-foreground' />
+                    Desconectar
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onClick={onConfigure}>
+                    <QrCode className='size-3.5 text-muted-foreground' />
+                    Conectar
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant='destructive'
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className='size-3.5' />
+                  Excluir
+                </DropdownMenuItem>
+              </>
             ) : (
               <DropdownMenuItem onClick={onConfigure}>
                 <QrCode className='size-3.5 text-muted-foreground' />
                 Conectar
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant='destructive'
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2 className='size-3.5' />
-              Excluir
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -208,7 +218,7 @@ function AddChipCard({ onAdd, pending }: { onAdd: () => void; pending: boolean }
       onClick={onAdd}
       disabled={pending}
       className={cn(
-        'flex h-full min-h-[140px] w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-muted-foreground transition-colors',
+        'flex h-full min-h-[8rem] w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed text-muted-foreground transition-colors',
         'hover:border-foreground/30 hover:bg-accent/40 disabled:opacity-60'
       )}
     >

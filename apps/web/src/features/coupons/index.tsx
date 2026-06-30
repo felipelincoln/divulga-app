@@ -118,6 +118,11 @@ const TYPE_OPTIONS = [
   { value: 'percentage', label: 'Percentual' },
 ]
 
+const STORE_OPTIONS = [
+  { value: 'official', label: 'Loja oficial' },
+  { value: 'regular', label: 'Geral' },
+]
+
 // ── Create / edit dialog (coupon=null → create) ───────────────────────────────
 function CouponDialog({
   coupon,
@@ -441,6 +446,12 @@ export function Coupons() {
       enableSorting: false,
     },
     {
+      // Hidden column — drives the "Loja" faceted filter only.
+      id: 'official',
+      accessorFn: (row) => (row.onlyOfficialStore ? 'official' : 'regular'),
+      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
+    },
+    {
       id: 'actions',
       cell: ({ row }) => <RowActions coupon={row.original} onEdit={openEdit} />,
       enableSorting: false,
@@ -462,7 +473,10 @@ export function Coupons() {
     getPaginationRowModel: getPaginationRowModel(),
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
-    initialState: { pagination: { pageSize: 20 } },
+    initialState: {
+      pagination: { pageSize: 20 },
+      columnVisibility: { official: false }, // filter-only column
+    },
   })
 
   return (
@@ -499,7 +513,10 @@ export function Coupons() {
               table={table}
               searchKey='name'
               searchPlaceholder='Buscar cupom…'
-              filters={[{ columnId: 'type', title: 'Tipo', options: TYPE_OPTIONS }]}
+              filters={[
+                { columnId: 'type', title: 'Tipo', options: TYPE_OPTIONS },
+                { columnId: 'official', title: 'Loja', options: STORE_OPTIONS },
+              ]}
             />
 
             <div className='overflow-hidden rounded-md border'>
@@ -528,7 +545,7 @@ export function Coupons() {
                   {isLoading ? (
                     Array.from({ length: 4 }).map((_, i) => (
                       <TableRow key={i}>
-                        <TableCell colSpan={columns.length}>
+                        <TableCell colSpan={table.getVisibleLeafColumns().length}>
                           <Skeleton className='h-6 w-full' />
                         </TableCell>
                       </TableRow>
@@ -548,7 +565,7 @@ export function Coupons() {
                     ))
                   ) : (
                     <TableRow>
-                      <TableCell colSpan={columns.length} className='py-16'>
+                      <TableCell colSpan={table.getVisibleLeafColumns().length} className='py-16'>
                         <div className='flex flex-col items-center justify-center gap-3 text-center'>
                           <Ticket className='size-8 text-muted-foreground' />
                           <div>
