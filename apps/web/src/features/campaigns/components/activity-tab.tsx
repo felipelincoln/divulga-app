@@ -42,7 +42,6 @@ const STATE_META: Record<string, { label: string; dot: string }> = {
   cooldown: { label: 'Cooldown', dot: 'bg-sky-500' },
   not_delivered: { label: 'Não entregue', dot: 'bg-muted-foreground' },
   cancelled: { label: 'Cancelado', dot: 'bg-muted-foreground' },
-  revoked: { label: 'Revogado', dot: 'bg-red-500' },
 }
 const STATE_OPTIONS = Object.entries(STATE_META).map(([value, m]) => ({
   value,
@@ -101,7 +100,6 @@ export function ActivityTab() {
                 | 'pending'
                 | 'cooldown'
                 | 'cancelled'
-                | 'revoked'
                 | 'not_delivered'
               )[],
             }

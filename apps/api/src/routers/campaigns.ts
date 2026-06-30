@@ -520,10 +520,11 @@ export const campaignsRouter = router({
     .input(
       cursorInput.extend({
         campaignIds: z.array(z.string().uuid()).optional(),
+        // the derivable states only: a real dispatch (delivered), the job state
+        // (pending/cancelled/not_delivered), or no-job (cooldown). Reverts live in
+        // revert_batch (not job.state), so 'revoked' is intentionally not a filter here.
         states: z
-          .array(
-            z.enum(["delivered", "pending", "cooldown", "cancelled", "revoked", "not_delivered"]),
-          )
+          .array(z.enum(["delivered", "pending", "cooldown", "cancelled", "not_delivered"]))
           .optional(),
       }),
     )
