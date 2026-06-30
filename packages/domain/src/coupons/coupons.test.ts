@@ -60,11 +60,16 @@ describe("validateCouponConfig", () => {
 });
 
 describe("apply math", () => {
-  it("fixed subtracts the value, never below 0", () => {
+  it("fixed subtracts the value; a coupon that would zero/exceed the price degrades", () => {
     expect(couponDiscount(fixed({ value: 10 }), ctx())).toBe(10);
     expect(priceWithCoupon(fixed({ value: 10 }), ctx())).toBe(90);
-    expect(couponDiscount(fixed({ value: 250 }), ctx({ price: 100 }))).toBe(100);
-    expect(priceWithCoupon(fixed({ value: 250 }), ctx({ price: 100 }))).toBe(0);
+    // value >= price → NOT applicable (no misleading "R$ 0,00"); degrades to full price.
+    expect(isApplicable(fixed({ value: 250 }), ctx({ price: 100 }))).toBe(false);
+    expect(couponDiscount(fixed({ value: 250 }), ctx({ price: 100 }))).toBe(0);
+    expect(priceWithCoupon(fixed({ value: 250 }), ctx({ price: 100 }))).toBe(100);
+    // exactly value === price also degrades; just under it applies (positive price).
+    expect(isApplicable(fixed({ value: 100 }), ctx({ price: 100 }))).toBe(false);
+    expect(priceWithCoupon(fixed({ value: 99 }), ctx({ price: 100 }))).toBe(1);
   });
   it("percentage is capped in reais by maxDiscount", () => {
     expect(couponDiscount(pct({ value: 20, maxDiscount: 15 }), ctx({ price: 100 }))).toBe(15);
@@ -100,6 +105,12 @@ describe("pickBestCoupon", () => {
     const z = fixed({ name: "Z", value: 10 });
     const a = fixed({ name: "A", value: 10 });
     expect(pickBestCoupon([z, a], ctx())?.name).toBe("A");
+  });
+  it("skips a coupon that would zero the price → falls back to the next positive one", () => {
+    const free = fixed({ name: "FREE", value: 100 }); // would zero a R$100 product
+    const real = fixed({ name: "REAL", value: 20 });
+    expect(pickBestCoupon([free, real], ctx({ price: 100 }))?.name).toBe("REAL");
+    expect(pickBestCoupon([free], ctx({ price: 100 }))).toBeNull();
   });
 });
 

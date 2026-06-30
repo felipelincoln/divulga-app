@@ -66,7 +66,11 @@ export function isApplicable(c: CouponConfig, ctx: CouponContext): boolean {
   if (c.validUntil != null && ctx.now.getTime() > c.validUntil.getTime()) return false;
   if (c.minPurchase != null && ctx.price < c.minPurchase) return false;
   if (c.onlyOfficialStore && !ctx.isOfficial) return false;
-  return rawDiscount(c, ctx.price) > 0;
+  // The coupon must leave a POSITIVE price: a discount that zeroes (or exceeds) the
+  // price degrades — no misleading "Por: R$ 0,00" post. Mirrors the legacy engine's
+  // `discount >= price` reject. pickBestCoupon then falls back to the next-best one.
+  const d = rawDiscount(c, ctx.price);
+  return d > 0 && d < ctx.price;
 }
 
 /** The discount in reais this coupon gives (0 if it does not apply). */

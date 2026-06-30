@@ -63,7 +63,9 @@ async function buildSnapshot(
     .filter((cv) => cv.archivedAt === null)
     .map(couponRowToConfig);
 
-  // `window`/`intervalMs` are now required (non-null) on the campaign.
+  // `window` is OPTIONAL on the campaign now (null = 24/7). The runtime GATE reads the
+  // campaign column directly (queue.ts), NOT this snapshot copy, so a 24/7 campaign's
+  // null window here is inert — the cast keeps the policy shape unchanged.
   const window = c.window as { start: string; end: string };
 
   return {

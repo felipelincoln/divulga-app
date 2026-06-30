@@ -159,7 +159,12 @@ export function getCampaign(
         include: {
           groups: true,
           coupon: true,
-          couponV2s: { select: { couponV2Id: true } },
+          // only the still-ACTIVE eligible coupons (so the edit form doesn't silently
+          // re-attach an archived coupon on save).
+          couponV2s: {
+            where: { couponV2: { archivedAt: null } },
+            select: { couponV2Id: true },
+          },
         },
       }),
     client,
