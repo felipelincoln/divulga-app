@@ -1,16 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   MoreHorizontal,
+  Pencil,
   Plus,
   Ticket,
+  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC } from '@/lib/trpc'
-import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +20,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -46,6 +47,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import {
   Table,
   TableBody,
@@ -58,242 +60,222 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 
-// ── backend types (Prisma Cupom serialized via tRPC) ─────────────────────────
-// type: "fixed_reais" | "percentage"; status: "active" | "inactive".
-// value/discountCap/minPurchase are Decimal → string on the wire; shopIdRestriction
-// is BigInt → string. valid* are ISO-string | null.
-type CouponType = 'fixed_reais' | 'percentage'
-
-type CouponRow = {
+type CouponType = 'fixed' | 'percentage'
+type Coupon = {
   id: string
-  code: string
+  name: string
   type: CouponType
-  value: string | number
-  discountCap: string | number | null
-  shopIdRestriction: string | number | null
-  minPurchase: string | number | null
-  validFrom: string | null
-  validUntil: string | null
-  status: string
-  state: string
+  value: number
+  maxDiscount: number | null
+  minPurchase: number | null
+  validUntil: string | Date | null
+  onlyOfficialStore: boolean
 }
 
-const statusInfo: Record<string, { label: string; dot: string }> = {
-  active: { label: 'Ativo', dot: 'bg-green-500' },
-  inactive: { label: 'Inativo', dot: 'bg-muted-foreground' },
+const brl = (n: number) =>
+  n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+function discountLabel(c: Coupon): string {
+  if (c.type === 'percentage')
+    return c.maxDiscount ? `${c.value}% (máx ${brl(c.maxDiscount)})` : `${c.value}%`
+  return brl(c.value)
+}
+function dateLabel(d: string | Date | null): string {
+  if (!d) return 'Sem validade'
+  return new Date(d).toLocaleDateString('pt-BR')
+}
+function toDateInput(d: string | Date | null): string {
+  if (!d) return ''
+  return new Date(d).toISOString().slice(0, 10)
+}
+const numOrNull = (s: string): number | null => {
+  const n = Number(s)
+  return s.trim() && Number.isFinite(n) && n > 0 ? n : null
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const info = statusInfo[status] ?? { label: status, dot: 'bg-muted-foreground' }
-  return (
-    <Badge variant='secondary'>
-      <span className={cn('me-1 size-2 rounded-full', info.dot)} />
-      {info.label}
-    </Badge>
-  )
-}
-
-function formatValue(c: Pick<CouponRow, 'type' | 'value'>): string {
-  const n = Number(c.value)
-  if (Number.isNaN(n)) return '—'
-  return c.type === 'percentage'
-    ? `${n}%`
-    : `R$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
-}
-
-function formatValidity(c: Pick<CouponRow, 'validUntil'>): string {
-  if (!c.validUntil) return 'Sem validade'
-  const d = new Date(c.validUntil)
-  if (Number.isNaN(d.getTime())) return '—'
-  return `até ${d.toLocaleDateString('pt-BR')}`
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Form (create/edit). datetime-local <-> ISO. Percentage REQUIRES discountCap
-// (domain rule mirrored in the router: a percentage coupon requires teto_desconto).
-// ─────────────────────────────────────────────────────────────────────────────
-type FormState = {
-  code: string
-  type: CouponType
-  value: string
-  discountCap: string
-  shopIdRestriction: string
-  validUntil: string // datetime-local
-}
-
-function emptyForm(): FormState {
-  return {
-    code: '',
-    type: 'fixed_reais',
-    value: '',
-    discountCap: '',
-    shopIdRestriction: '',
-    validUntil: '',
-  }
-}
-
-function rowToForm(c: CouponRow): FormState {
-  return {
-    code: c.code,
-    type: c.type,
-    value: String(c.value ?? ''),
-    discountCap: c.discountCap != null ? String(c.discountCap) : '',
-    shopIdRestriction:
-      c.shopIdRestriction != null ? String(c.shopIdRestriction) : '',
-    // ISO -> value of <input type=datetime-local> (YYYY-MM-DDTHH:mm)
-    validUntil: c.validUntil
-      ? new Date(c.validUntil).toISOString().slice(0, 16)
-      : '',
-  }
-}
-
+// ── Create / edit dialog (coupon=null → create) ───────────────────────────────
 function CouponDialog({
+  coupon,
   open,
   onOpenChange,
-  initial,
-  onSubmit,
-  saving,
-  mode,
 }: {
+  coupon: Coupon | null
   open: boolean
-  onOpenChange: (v: boolean) => void
-  initial: FormState
-  onSubmit: (f: FormState) => void
-  saving: boolean
-  mode: 'create' | 'edit'
+  onOpenChange: (o: boolean) => void
 }) {
-  const [form, setForm] = useState<FormState>(initial)
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const editing = coupon !== null
 
-  // re-seeds the form whenever it reopens / the target changes
-  function handleOpenChange(v: boolean) {
-    if (v) setForm(initial)
-    onOpenChange(v)
+  const [name, setName] = useState(coupon?.name ?? '')
+  const [type, setType] = useState<CouponType>(coupon?.type ?? 'fixed')
+  const [value, setValue] = useState(coupon ? String(coupon.value) : '')
+  const [maxDiscount, setMaxDiscount] = useState(
+    coupon?.maxDiscount != null ? String(coupon.maxDiscount) : ''
+  )
+  const [minPurchase, setMinPurchase] = useState(
+    coupon?.minPurchase != null ? String(coupon.minPurchase) : ''
+  )
+  const [validUntil, setValidUntil] = useState(toDateInput(coupon?.validUntil ?? null))
+  const [onlyOfficial, setOnlyOfficial] = useState(coupon?.onlyOfficialStore ?? false)
+
+  // Re-seed when a different coupon is opened (the dialog is keyed by id in the parent).
+  useEffect(() => {
+    setName(coupon?.name ?? '')
+    setType(coupon?.type ?? 'fixed')
+    setValue(coupon ? String(coupon.value) : '')
+    setMaxDiscount(coupon?.maxDiscount != null ? String(coupon.maxDiscount) : '')
+    setMinPurchase(coupon?.minPurchase != null ? String(coupon.minPurchase) : '')
+    setValidUntil(toDateInput(coupon?.validUntil ?? null))
+    setOnlyOfficial(coupon?.onlyOfficialStore ?? false)
+  }, [coupon])
+
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: trpc.coupons.list.queryKey() })
+
+  const create = useMutation(
+    trpc.coupons.create.mutationOptions({
+      onSuccess: () => {
+        invalidate()
+        onOpenChange(false)
+      },
+      onError: (e) => toast.error(e.message),
+    })
+  )
+  const update = useMutation(
+    trpc.coupons.update.mutationOptions({
+      onSuccess: () => {
+        invalidate()
+        onOpenChange(false)
+      },
+      onError: (e) => toast.error(e.message),
+    })
+  )
+  const pending = create.isPending || update.isPending
+
+  const valueNum = Number(value)
+  const valid =
+    name.trim().length > 0 &&
+    Number.isFinite(valueNum) &&
+    valueNum > 0 &&
+    (type !== 'percentage' || valueNum <= 100)
+
+  const submit = () => {
+    const payload = {
+      name: name.trim(),
+      type,
+      value: valueNum,
+      maxDiscount: numOrNull(maxDiscount),
+      minPurchase: numOrNull(minPurchase),
+      validUntil: validUntil ? new Date(validUntil) : null,
+      onlyOfficialStore: onlyOfficial,
+    }
+    if (editing) update.mutate({ id: coupon.id, ...payload })
+    else create.mutate(payload)
   }
 
-  const percentageWithoutCap =
-    form.type === 'percentage' && form.discountCap.trim() === ''
-  const canSave =
-    form.code.trim() !== '' &&
-    form.value.trim() !== '' &&
-    !percentageWithoutCap &&
-    !saving
-
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className='sm:max-w-md'>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className='max-h-[90vh] overflow-y-auto'>
         <DialogHeader>
-          <DialogTitle>
-            {mode === 'create' ? 'Novo cupom' : 'Editar cupom'}
-          </DialogTitle>
+          <DialogTitle>{editing ? 'Editar cupom' : 'Novo cupom'}</DialogTitle>
           <DialogDescription>
-            Cupons disponíveis para suas campanhas e disparos.
+            Cupom da sua biblioteca. Os templates de campanha vão poder escolher o
+            melhor cupom por produto.
           </DialogDescription>
         </DialogHeader>
 
-        <div className='grid gap-4 py-2'>
-          <div className='grid gap-2'>
-            <Label htmlFor='codigo'>Código</Label>
+        <div className='space-y-4 py-2'>
+          <div className='space-y-2'>
+            <Label htmlFor='cupom-nome'>Nome</Label>
             <Input
-              id='codigo'
-              value={form.code}
-              onChange={(e) => setForm({ ...form, code: e.target.value })}
-              placeholder='ACHADINHO10'
-              autoFocus
+              id='cupom-nome'
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder='Ex.: FRETE10'
             />
           </div>
 
-          <div className='grid grid-cols-2 gap-4'>
-            <div className='grid gap-2'>
-              <Label htmlFor='tipo'>Tipo</Label>
-              <Select
-                value={form.type}
-                onValueChange={(v) =>
-                  setForm({ ...form, type: v as CouponType })
-                }
-              >
-                <SelectTrigger id='tipo'>
+          <div className='grid grid-cols-2 gap-3'>
+            <div className='space-y-2'>
+              <Label>Tipo</Label>
+              <Select value={type} onValueChange={(v) => setType(v as CouponType)}>
+                <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value='fixed_reais'>Fixo (R$)</SelectItem>
+                  <SelectItem value='fixed'>Valor fixo (R$)</SelectItem>
                   <SelectItem value='percentage'>Percentual (%)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
-            <div className='grid gap-2'>
-              <Label htmlFor='valor'>
-                Valor {form.type === 'percentage' ? '(%)' : '(R$)'}
+            <div className='space-y-2'>
+              <Label htmlFor='cupom-valor'>
+                {type === 'percentage' ? 'Percentual' : 'Valor'}
               </Label>
               <Input
-                id='valor'
+                id='cupom-valor'
                 type='number'
-                min='0'
-                step='0.01'
-                value={form.value}
-                onChange={(e) => setForm({ ...form, value: e.target.value })}
-                placeholder={form.type === 'percentage' ? '10' : '10.00'}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder={type === 'percentage' ? '10' : '10,00'}
               />
             </div>
           </div>
 
-          {form.type === 'percentage' && (
-            <div className='grid gap-2'>
-              <Label htmlFor='teto'>Teto de desconto (R$)</Label>
+          {type === 'percentage' ? (
+            <div className='space-y-2'>
+              <Label htmlFor='cupom-max'>Desconto máximo (opcional)</Label>
               <Input
-                id='teto'
+                id='cupom-max'
                 type='number'
-                min='0'
-                step='0.01'
-                value={form.discountCap}
-                onChange={(e) =>
-                  setForm({ ...form, discountCap: e.target.value })
-                }
-                placeholder='50.00'
+                value={maxDiscount}
+                onChange={(e) => setMaxDiscount(e.target.value)}
+                placeholder='Teto em R$'
               />
+            </div>
+          ) : null}
+
+          <div className='grid grid-cols-2 gap-3'>
+            <div className='space-y-2'>
+              <Label htmlFor='cupom-min'>Compra mínima (opcional)</Label>
+              <Input
+                id='cupom-min'
+                type='number'
+                value={minPurchase}
+                onChange={(e) => setMinPurchase(e.target.value)}
+                placeholder='R$'
+              />
+            </div>
+            <div className='space-y-2'>
+              <Label htmlFor='cupom-validade'>Validade (opcional)</Label>
+              <Input
+                id='cupom-validade'
+                type='date'
+                value={validUntil}
+                onChange={(e) => setValidUntil(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className='flex items-center justify-between gap-4 rounded-md border p-3'>
+            <div className='space-y-0.5'>
+              <Label htmlFor='cupom-oficial'>Só loja oficial</Label>
               <p className='text-xs text-muted-foreground'>
-                Cupom percentual exige um teto de desconto.
+                Aplica só em produtos da Loja Oficial (Shopee Mall).
               </p>
             </div>
-          )}
-
-          <div className='grid gap-2'>
-            {/* WIRE: the backend has no "store" — the closest field is
-                shopIdRestriction (restricts the coupon to one Shopee store by shop_id).
-                We keep it as an optional numeric input. */}
-            <Label htmlFor='loja'>Loja (shop_id) — opcional</Label>
-            <Input
-              id='loja'
-              value={form.shopIdRestriction}
-              onChange={(e) =>
-                setForm({ ...form, shopIdRestriction: e.target.value })
-              }
-              placeholder='Todas as lojas'
-            />
-          </div>
-
-          <div className='grid gap-2'>
-            <Label htmlFor='validade'>Validade (fim) — opcional</Label>
-            <Input
-              id='validade'
-              type='datetime-local'
-              value={form.validUntil}
-              onChange={(e) =>
-                setForm({ ...form, validUntil: e.target.value })
-              }
+            <Switch
+              id='cupom-oficial'
+              checked={onlyOfficial}
+              onCheckedChange={setOnlyOfficial}
             />
           </div>
         </div>
 
         <DialogFooter>
-          <Button
-            variant='outline'
-            onClick={() => onOpenChange(false)}
-            disabled={saving}
-          >
-            Cancelar
-          </Button>
-          <Button onClick={() => onSubmit(form)} disabled={!canSave}>
-            {saving ? 'Salvando…' : 'Salvar'}
+          <Button disabled={!valid || pending} onClick={submit}>
+            {pending ? 'Salvando…' : editing ? 'Salvar' : 'Criar cupom'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -301,93 +283,87 @@ function CouponDialog({
   )
 }
 
-export function Coupons() {
-  // ── tRPC + TanStack Query (v5). list → { items, nextCursor } ───────────────
+// ── Row actions ───────────────────────────────────────────────────────────────
+function RowActions({
+  coupon,
+  onEdit,
+}: {
+  coupon: Coupon
+  onEdit: (c: Coupon) => void
+}) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
+  const [confirm, setConfirm] = useState(false)
+  const remove = useMutation(
+    trpc.coupons.remove.mutationOptions({
+      onSuccess: () => {
+        void queryClient.invalidateQueries({ queryKey: trpc.coupons.list.queryKey() })
+        toast.success('Cupom arquivado.')
+      },
+      onError: (e) => toast.error(e.message),
+    })
+  )
 
-  const couponsList = trpc.library.coupons.list
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant='ghost' size='icon' className='size-8 text-muted-foreground'>
+            <MoreHorizontal className='size-4' />
+            <span className='sr-only'>Ações</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end' className='w-40'>
+          <DropdownMenuItem onClick={() => onEdit(coupon)}>
+            <Pencil className='size-3.5 text-muted-foreground' />
+            Editar
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant='destructive' onClick={() => setConfirm(true)}>
+            <Trash2 className='size-3.5' />
+            Arquivar
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Arquivar “{coupon.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O cupom sai da biblioteca. Os dados são preservados (arquivamento, não
+              exclusão).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => remove.mutate({ id: coupon.id })}>
+              Arquivar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+export function Coupons() {
+  const trpc = useTRPC()
   const { data, isLoading, isError, error } = useQuery(
-    couponsList.queryOptions({})
+    trpc.coupons.list.queryOptions({})
   )
-  const items = (data?.items ?? []) as CouponRow[]
+  const coupons = (data?.items ?? []) as Coupon[]
 
-  function invalidate() {
-    queryClient.invalidateQueries({ queryKey: couponsList.queryKey() })
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [editing, setEditing] = useState<Coupon | null>(null)
+
+  const openCreate = () => {
+    setEditing(null)
+    setDialogOpen(true)
   }
-
-  // ── mutations ──────────────────────────────────────────────────────────────
-  const create = useMutation(
-    trpc.library.coupons.create.mutationOptions({
-      onSuccess: () => {
-        toast.success('Cupom criado')
-        setCreateOpen(false)
-        invalidate()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-  const update = useMutation(
-    trpc.library.coupons.update.mutationOptions({
-      onSuccess: () => {
-        toast.success('Cupom atualizado')
-        setEditing(null)
-        invalidate()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-  const archive = useMutation(
-    trpc.library.coupons.remove.mutationOptions({
-      onSuccess: () => {
-        toast.success('Cupom arquivado')
-        setDeleting(null)
-        invalidate()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-  const enable = useMutation(
-    trpc.library.coupons.enable.mutationOptions({
-      onSuccess: () => {
-        toast.success('Cupom ativado')
-        invalidate()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-  const disable = useMutation(
-    trpc.library.coupons.disable.mutationOptions({
-      onSuccess: () => {
-        toast.success('Cupom desativado')
-        invalidate()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-
-  // ── UI state ───────────────────────────────────────────────────────────────
-  const [createOpen, setCreateOpen] = useState(false)
-  const [editing, setEditing] = useState<CouponRow | null>(null)
-  const [deleting, setDeleting] = useState<CouponRow | null>(null)
-
-  // Converts the form into the router's input (empty string → null/omitted).
-  function formToInput(f: FormState) {
-    return {
-      code: f.code.trim(),
-      type: f.type,
-      value: Number(f.value),
-      discountCap:
-        f.discountCap.trim() === '' ? null : Number(f.discountCap),
-      shopIdRestriction:
-        f.shopIdRestriction.trim() === ''
-          ? null
-          : f.shopIdRestriction.trim(),
-      validUntil:
-        f.validUntil.trim() === ''
-          ? null
-          : new Date(f.validUntil).toISOString(),
-    }
+  const openEdit = (c: Coupon) => {
+    setEditing(c)
+    setDialogOpen(true)
   }
 
   return (
@@ -397,9 +373,14 @@ export function Coupons() {
       </Header>
 
       <Main>
-        <div className='mb-4 flex items-center justify-between space-y-2'>
-          <h1 className='text-2xl font-bold tracking-tight'>Cupons</h1>
-          <Button onClick={() => setCreateOpen(true)}>
+        <div className='mb-4 flex flex-wrap items-center justify-between gap-2'>
+          <div className='space-y-1'>
+            <h1 className='text-2xl font-bold tracking-tight'>Cupons</h1>
+            <p className='text-sm text-muted-foreground'>
+              Sua biblioteca de cupons de desconto.
+            </p>
+          </div>
+          <Button onClick={openCreate}>
             <Plus />
             Novo cupom
           </Button>
@@ -408,55 +389,44 @@ export function Coupons() {
         {isError ? (
           <div className='flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-center'>
             <AlertCircle className='size-8 text-destructive' />
-            <p className='text-sm font-medium'>
-              Não foi possível carregar os cupons
-            </p>
+            <p className='text-sm font-medium'>Não foi possível carregar os cupons</p>
             <p className='max-w-sm text-xs text-muted-foreground'>
               {error instanceof Error ? error.message : 'Tente novamente.'}
             </p>
           </div>
         ) : (
-          <div className='rounded-md border'>
+          <div className='overflow-hidden rounded-md border'>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Código</TableHead>
-                  <TableHead>Tipo</TableHead>
-                  <TableHead>Valor</TableHead>
+                  <TableHead>Nome</TableHead>
+                  <TableHead>Desconto</TableHead>
+                  <TableHead>Compra mínima</TableHead>
                   <TableHead>Validade</TableHead>
-                  <TableHead>Loja</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className='w-[1%]' />
+                  <TableHead className='w-12' />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
+                  Array.from({ length: 4 }).map((_, i) => (
                     <TableRow key={i}>
-                      {Array.from({ length: 6 }).map((__, j) => (
-                        <TableCell key={j}>
-                          <Skeleton className='h-4 w-20' />
-                        </TableCell>
-                      ))}
-                      <TableCell>
-                        <Skeleton className='size-8 rounded-md' />
+                      <TableCell colSpan={5}>
+                        <Skeleton className='h-6 w-full' />
                       </TableCell>
                     </TableRow>
                   ))
-                ) : items.length === 0 ? (
+                ) : coupons.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className='py-16'>
+                    <TableCell colSpan={5} className='py-16'>
                       <div className='flex flex-col items-center justify-center gap-3 text-center'>
                         <Ticket className='size-8 text-muted-foreground' />
                         <div>
-                          <p className='text-sm font-medium'>
-                            Nenhum cupom ainda
-                          </p>
+                          <p className='text-sm font-medium'>Nenhum cupom ainda</p>
                           <p className='text-xs text-muted-foreground'>
-                            Cadastre um cupom para usar nas suas campanhas.
+                            Crie um cupom para usar nas suas campanhas.
                           </p>
                         </div>
-                        <Button onClick={() => setCreateOpen(true)}>
+                        <Button onClick={openCreate}>
                           <Plus />
                           Novo cupom
                         </Button>
@@ -464,58 +434,27 @@ export function Coupons() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((c) => (
+                  coupons.map((c) => (
                     <TableRow key={c.id}>
-                      <TableCell className='font-mono'>{c.code}</TableCell>
-                      <TableCell>
-                        {c.type === 'percentage' ? 'Percentual' : 'Fixo'}
+                      <TableCell className='font-medium'>
+                        <div className='flex items-center gap-2'>
+                          {c.name}
+                          {c.onlyOfficialStore ? (
+                            <Badge variant='secondary' className='font-normal'>
+                              Loja oficial
+                            </Badge>
+                          ) : null}
+                        </div>
                       </TableCell>
-                      <TableCell>{formatValue(c)}</TableCell>
+                      <TableCell className='tabular-nums'>{discountLabel(c)}</TableCell>
+                      <TableCell className='tabular-nums text-muted-foreground'>
+                        {c.minPurchase != null ? brl(c.minPurchase) : '—'}
+                      </TableCell>
                       <TableCell className='text-muted-foreground'>
-                        {formatValidity(c)}
-                      </TableCell>
-                      <TableCell className='text-muted-foreground'>
-                        {c.shopIdRestriction != null
-                          ? String(c.shopIdRestriction)
-                          : 'Todas'}
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={c.status} />
+                        {dateLabel(c.validUntil)}
                       </TableCell>
                       <TableCell className='text-end'>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant='ghost' size='icon'>
-                              <MoreHorizontal className='size-4' />
-                              <span className='sr-only'>Ações</span>
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align='end'>
-                            <DropdownMenuItem onClick={() => setEditing(c)}>
-                              Editar
-                            </DropdownMenuItem>
-                            {c.status === 'active' ? (
-                              <DropdownMenuItem
-                                onClick={() => disable.mutate({ id: c.id })}
-                              >
-                                Desativar
-                              </DropdownMenuItem>
-                            ) : (
-                              <DropdownMenuItem
-                                onClick={() => enable.mutate({ id: c.id })}
-                              >
-                                Ativar
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant='destructive'
-                              onClick={() => setDeleting(c)}
-                            >
-                              Arquivar
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <RowActions coupon={c} onEdit={openEdit} />
                       </TableCell>
                     </TableRow>
                   ))
@@ -524,65 +463,17 @@ export function Coupons() {
             </Table>
           </div>
         )}
-      </Main>
 
-      {/* ── Create ─────────────────────────────────────────────────────────── */}
-      <CouponDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        initial={emptyForm()}
-        mode='create'
-        saving={create.isPending}
-        onSubmit={(f) => create.mutate(formToInput(f))}
-      />
-
-      {/* ── Edit ───────────────────────────────────────────────────────────── */}
-      {editing && (
         <CouponDialog
-          open={!!editing}
-          onOpenChange={(v) => !v && setEditing(null)}
-          initial={rowToForm(editing)}
-          mode='edit'
-          saving={update.isPending}
-          onSubmit={(f) =>
-            update.mutate({ id: editing.id, ...formToInput(f) })
-          }
+          key={editing?.id ?? 'new'}
+          coupon={editing}
+          open={dialogOpen}
+          onOpenChange={(o) => {
+            setDialogOpen(o)
+            if (!o) setEditing(null)
+          }}
         />
-      )}
-
-      {/* ── Archive (confirm) ──────────────────────────────────────────────── */}
-      <AlertDialog
-        open={!!deleting}
-        onOpenChange={(v) => !v && setDeleting(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Arquivar cupom?</AlertDialogTitle>
-            <AlertDialogDescription>
-              O cupom{' '}
-              <span className='font-mono font-medium'>
-                {deleting?.code}
-              </span>{' '}
-              será arquivado e deixará de aparecer na lista. Esta ação não pode
-              ser desfeita por aqui.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={archive.isPending}>
-              Cancelar
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault()
-                if (deleting) archive.mutate({ id: deleting.id })
-              }}
-              disabled={archive.isPending}
-            >
-              {archive.isPending ? 'Arquivando…' : 'Arquivar'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      </Main>
     </>
   )
 }

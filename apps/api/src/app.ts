@@ -14,6 +14,7 @@ import { libraryRouter } from "./routers/library.js";
 import { metricsRouter } from "./routers/metrics.js";
 import { notificationsRouter } from "./routers/notifications.js";
 import { invitesRouter } from "./routers/invites.js";
+import { couponsRouter } from "./routers/coupons.js";
 import { configRouter } from "./routers/config.js";
 import { homeRouter } from "./routers/home.js";
 import { productsRouter } from "./routers/products.js";
@@ -30,6 +31,7 @@ export const appRouter = router({
   metrics: metricsRouter,
   notifications: notificationsRouter,
   invites: invitesRouter,
+  coupons: couponsRouter,
   config: configRouter,
   products: productsRouter,
 });
