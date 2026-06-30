@@ -24,7 +24,7 @@ export function LandingPreviewCard({
       : '500 membros'
 
   return (
-    <div className='flex h-full items-center justify-center rounded-lg bg-[#f0f2f5] p-6'>
+    <div className='flex h-full items-center justify-center bg-[#f0f2f5] p-6'>
       <div className='w-full max-w-[300px] rounded-2xl bg-white px-7 py-9 text-center shadow-[0_8px_30px_rgba(0,0,0,0.08)]'>
         <div className='mb-5 flex justify-center'>
           {groupId ? (

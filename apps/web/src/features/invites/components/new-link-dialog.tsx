@@ -16,6 +16,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { BrowserFrame } from '@/components/ui/browser-frame'
 import { GroupMultiselect } from './group-multiselect'
 import { LandingPreviewCard } from './landing-preview-card'
 
@@ -158,11 +159,13 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
         </div>
 
         {landingMode ? (
-          <LandingPreviewCard
-            groupId={previewGroup?.id ?? null}
-            name={previewGroup?.subject ?? null}
-            members={previewGroup?.membersCount ?? null}
-          />
+          <BrowserFrame url={`r.divulga.app/c/${slug || 'seu-link'}`}>
+            <LandingPreviewCard
+              groupId={previewGroup?.id ?? null}
+              name={previewGroup?.subject ?? null}
+              members={previewGroup?.membersCount ?? null}
+            />
+          </BrowserFrame>
         ) : null}
         </div>
 
