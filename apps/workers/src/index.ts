@@ -766,6 +766,28 @@ export async function fetchGroupPhotoUrl(
   return transport.profilePictureUrl(groupJid).catch(() => null);
 }
 
+// LAZY chip photo: the connected number's OWN WhatsApp profile picture, fetched via
+// its own live socket. NEVER persisted (the web react-query-caches it). null when the
+// orchestration isn't in THIS process, the chip isn't connected, or it has no
+// picture / privacy.
+export async function fetchChipPhotoUrl(
+  accountId: string,
+  chipId: string,
+): Promise<string | null> {
+  const rt = controlsRuntimeForAccount(accountId);
+  if (!rt) return null; // split deploy / orchestration not here
+  const transport = rt.transportByChip?.(chipId);
+  if (!transport) return null; // not connected in this process
+  const chip = await withAccount(
+    accountId,
+    (tx) => tx.chip.findUnique({ where: { id: chipId }, select: { phone: true } }),
+    prisma,
+  );
+  if (!chip?.phone) return null; // not paired yet → no own jid
+  const ownJid = `${chip.phone}@s.whatsapp.net`;
+  return transport.profilePictureUrl(ownJid).catch(() => null);
+}
+
 /**
  * ELIGIBLE CAMPAIGNS for a chip's current lanes — the active campaigns whose
  * target groups intersect `lanes`, each with the account tz (the GCRA gate

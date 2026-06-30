@@ -72,6 +72,17 @@ const STATUS_META: Record<CoverageStatus, { label: string; cls: string }> = {
   },
 }
 
+// Group avatar: the real WhatsApp group picture (on-demand via groups.photo), else
+// deterministic initials.
+function GroupAvatar({ groupId, name }: { groupId: string; name: string }) {
+  const trpc = useTRPC()
+  const { data } = useQuery({
+    ...trpc.groups.photo.queryOptions({ groupId }),
+    staleTime: 5 * 60 * 1000,
+  })
+  return <InitialsAvatar name={name} avatarUrl={data?.url} className='size-8' />
+}
+
 export function CoverageTab() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -126,7 +137,10 @@ export function CoverageTab() {
       ),
       cell: ({ row }) => (
         <div className='flex items-center gap-3'>
-          <InitialsAvatar name={row.original.groupName ?? '?'} className='size-8' />
+          <GroupAvatar
+            groupId={row.original.groupId}
+            name={row.original.groupName ?? '?'}
+          />
           <span className='font-medium'>{row.original.groupName ?? '—'}</span>
         </div>
       ),

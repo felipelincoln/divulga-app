@@ -322,10 +322,6 @@ model Chip {
   label String
   phone String? // preenchido no onOpen(phone); null antes de parear
 
-  // WhatsApp profile picture URL (best-effort; the WA CDN URL expires, so it is
-  // refreshed and may be null — the UI falls back to initials).
-  avatarUrl String? @map("avatar_url")
-
   /// CRUD lifecycle: state de vida {active,disabled,archived}.
   state      LifecycleState @default(active)
   disabledAt DateTime?      @map("disabled_at")
@@ -405,10 +401,6 @@ model Group {
 
   jid     String // @g.us — UNIQUE (account_id, jid)
   subject String // snapshot do discovery
-
-  // WhatsApp group picture URL (best-effort; the WA CDN URL expires → may be null,
-  // the UI falls back to initials).
-  avatarUrl String? @map("avatar_url")
 
   /// Ciclo de MEMBERSHIP (dirigido pelo discovery).
   membership GroupMembership @default(discovered)

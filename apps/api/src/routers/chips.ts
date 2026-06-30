@@ -29,6 +29,7 @@ import {
   listChipEvents,
   chipHealthRows,
 } from "@divulga/domain";
+import { fetchChipPhotoUrl } from "@divulga/workers";
 
 import { router, publicProcedure } from "../trpc.js";
 
@@ -198,5 +199,14 @@ export const chipsRouter = router({
     )
     .query(async ({ ctx, input }) => {
       return listChipEvents(ctx.accountId, input, ctx.db);
+    }),
+
+  // ── PHOTO (the number's own WhatsApp avatar; on-demand via the live socket) ──
+  // null when not connected in this process / no picture — the web shows initials.
+  photo: publicProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const url = await fetchChipPhotoUrl(ctx.accountId, input.id);
+      return { url };
     }),
 });

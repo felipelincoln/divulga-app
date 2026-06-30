@@ -25,7 +25,14 @@ function ChipCard({
   health: Health | undefined
   onConfigure: () => void
 }) {
+  const trpc = useTRPC()
   const connected = isConnected(chip.sessionState)
+  // Real WhatsApp avatar (on-demand via the live socket; only meaningful when connected).
+  const { data: photo } = useQuery({
+    ...trpc.chips.photo.queryOptions({ id: chip.id }),
+    enabled: connected,
+    staleTime: 5 * 60 * 1000,
+  })
   const effectiveLimit = health?.effectiveLimit ?? chip.effectiveLimitToday
   const sentToday = health ? Math.max(effectiveLimit - health.balance, 0) : 0
   const usedPct = Math.min(100, Math.round((sentToday / Math.max(effectiveLimit, 1)) * 100))
@@ -36,7 +43,7 @@ function ChipCard({
         <div className='flex min-w-0 items-center gap-3'>
           <ChipStatusAvatar
             label={chip.label}
-            avatarUrl={chip.avatarUrl}
+            avatarUrl={photo?.url}
             status={connected ? 'connected' : 'disconnected'}
             className='size-10'
           />

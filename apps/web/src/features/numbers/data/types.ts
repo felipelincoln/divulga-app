@@ -9,7 +9,6 @@ export type ChipRecord = {
   id: string
   label: string
   phone: string | null
-  avatarUrl: string | null
   sessionState: string
   dailyLimit: number
   effectiveLimitToday: number
