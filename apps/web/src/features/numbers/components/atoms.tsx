@@ -24,52 +24,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import type { ChipStatus, ChipEventType } from '../data/types'
 
-// Deterministic pastel-ish tint per name so mock avatars are stable + distinct.
-const TINTS = [
-  'bg-rose-500/15 text-rose-600 dark:text-rose-400',
-  'bg-sky-500/15 text-sky-600 dark:text-sky-400',
-  'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-  'bg-amber-500/15 text-amber-600 dark:text-amber-400',
-  'bg-violet-500/15 text-violet-600 dark:text-violet-400',
-  'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400',
-  'bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400',
-]
-
-export function tintFor(name: string): string {
-  let h = 0
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
-  return TINTS[h % TINTS.length]!
-}
-
-export function initials(name: string): string {
-  const clean = name.replace(/[^\p{L}\p{N} ]/gu, '').trim()
-  const parts = clean.split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '#'
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase()
-  return (parts[0]![0]! + parts[1]![0]!).toUpperCase()
-}
-
-/** Round avatar: the real WhatsApp picture when available, else deterministic initials. */
-export function InitialsAvatar({
-  name,
-  avatarUrl,
-  className,
-}: {
-  name: string
-  avatarUrl?: string | null
-  className?: string
-}) {
-  return (
-    <Avatar className={cn('size-9', className)}>
-      {avatarUrl ? <AvatarImage src={avatarUrl} alt={name} /> : null}
-      <AvatarFallback className={cn('text-xs font-semibold', tintFor(name))}>
-        {initials(name)}
-      </AvatarFallback>
-    </Avatar>
-  )
-}
-
-/** Chip avatar (real WA picture or initials) with a connected/disconnected dot badge. */
+/** Chip avatar (real WA picture or a single-person icon) with a connected/disconnected dot badge. */
 export function ChipStatusAvatar({
   label,
   status,

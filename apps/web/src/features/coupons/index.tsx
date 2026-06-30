@@ -12,7 +12,6 @@ import {
   getSortedRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
@@ -102,7 +101,10 @@ function discountLabel(c: Coupon): string {
 }
 function dateLabel(d: string | Date | null): string {
   if (!d) return 'Sem validade'
-  return new Date(d).toLocaleDateString('pt-BR')
+  // The validity is a calendar date stored as UTC midnight (submit + toDateInput
+  // both treat it as UTC); render in UTC too so it shows the picked day for every
+  // timezone (BRT/UTC-3 would otherwise show one day earlier).
+  return new Date(d).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
 }
 function toDateInput(d: string | Date | null): string {
   if (!d) return ''
@@ -148,16 +150,9 @@ function CouponDialog({
   )
   const [validUntil, setValidUntil] = useState(toDateInput(coupon?.validUntil ?? null))
   const [onlyOfficial, setOnlyOfficial] = useState(coupon?.onlyOfficialStore ?? false)
-
-  useEffect(() => {
-    setName(coupon?.name ?? '')
-    setType(coupon?.type ?? 'fixed')
-    setValue(coupon ? String(coupon.value) : '')
-    setMaxDiscount(coupon?.maxDiscount != null ? String(coupon.maxDiscount) : '')
-    setMinPurchase(coupon?.minPurchase != null ? String(coupon.minPurchase) : '')
-    setValidUntil(toDateInput(coupon?.validUntil ?? null))
-    setOnlyOfficial(coupon?.onlyOfficialStore ?? false)
-  }, [coupon])
+  // NOTE: no prefill effect — the parent remounts this dialog per open
+  // (key=`${id ?? 'new'}-${openSeq}`), so the useState initializers above re-seed
+  // every field on each open.
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: trpc.coupons.list.queryKey() })
