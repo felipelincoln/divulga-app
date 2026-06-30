@@ -1,39 +1,29 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
-import { Loader2, QrCode, Trash2, Unplug } from 'lucide-react'
+import { Loader2, QrCode } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC } from '@/lib/trpc'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { type ChipRecord } from '../data/types'
 import { useChipSession } from '../use-chip-session'
 
 const isConnected = (s: string) => s === 'open'
 
 /**
- * Configure a number: pairing (QR) when disconnected, settings (label, daily limit,
- * cadence), disconnect, and HARD delete. Controlled + remounted per chip (key) so it
- * re-seeds from props.
+ * Configure a number: pairing (QR) when disconnected + settings (label, daily limit,
+ * cadence). Disconnect and delete live in the card's "…" menu, not here. Controlled +
+ * remounted per chip (key) so it re-seeds from props.
  */
 export function ChipConfigModal({
   chip,
@@ -47,7 +37,6 @@ export function ChipConfigModal({
   onChanged: () => void
 }) {
   const trpc = useTRPC()
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const connected = chip ? isConnected(chip.sessionState) : false
 
   const [label, setLabel] = useState(chip?.label ?? '')
@@ -73,25 +62,6 @@ export function ChipConfigModal({
       onError: (e) => toast.error(e.message),
     })
   )
-  const logout = useMutation(
-    trpc.chips.logout.mutationOptions({
-      onSuccess: () => {
-        toast.success('Número desconectado')
-        onChanged()
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
-  const del = useMutation(
-    trpc.chips.delete.mutationOptions({
-      onSuccess: () => {
-        toast.success('Número excluído')
-        onChanged()
-        onOpenChange(false)
-      },
-      onError: (e) => toast.error(e.message),
-    })
-  )
 
   if (!chip) return null
 
@@ -114,19 +84,8 @@ export function ChipConfigModal({
           <DialogDescription>{chip.phone ?? 'Não pareado'}</DialogDescription>
         </DialogHeader>
 
-        <div className='flex justify-end'>
-          {connected ? (
-            <Button
-              variant='outline'
-              size='sm'
-              className='text-destructive hover:text-destructive'
-              disabled={logout.isPending}
-              onClick={() => logout.mutate({ id: chip.id })}
-            >
-              <Unplug />
-              Desconectar
-            </Button>
-          ) : (
+        {!connected ? (
+          <div className='flex justify-end'>
             <Button
               size='sm'
               disabled={connect.isPending}
@@ -135,8 +94,8 @@ export function ChipConfigModal({
               <QrCode />
               Conectar
             </Button>
-          )}
-        </div>
+          </div>
+        ) : null}
 
         {!connected && (session.status === 'qr' || connect.isPending) ? (
           <div className='flex flex-col items-center gap-3 rounded-md border bg-muted/30 p-6'>
@@ -207,45 +166,13 @@ export function ChipConfigModal({
           </p>
         </div>
 
-        <Separator />
-
-        <div className='flex items-center justify-between'>
-          <Button
-            variant='ghost'
-            size='sm'
-            className='text-destructive hover:text-destructive'
-            onClick={() => setConfirmDelete(true)}
-          >
-            <Trash2 />
-            Excluir número
-          </Button>
+        <DialogFooter>
           <Button onClick={save} disabled={update.isPending}>
             {update.isPending ? <Loader2 className='animate-spin' /> : null}
             Salvar
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
-
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Excluir “{chip.label}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              O número e seus registros (envios, cobertura, histórico) são removidos
-              permanentemente. Esta ação não pode ser desfeita.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => del.mutate({ id: chip.id })}
-              className='bg-destructive text-white hover:bg-destructive/90'
-            >
-              Excluir
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Dialog>
   )
 }

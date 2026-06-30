@@ -79,7 +79,12 @@ export interface ChipEventRow {
  */
 export async function listChipEvents(
   accountId: string,
-  opts: { chipId?: string; type?: ChipEventType; cursor?: string; limit?: number } = {},
+  opts: {
+    chipIds?: string[];
+    types?: ChipEventType[];
+    cursor?: string;
+    limit?: number;
+  } = {},
   client: PrismaClient = prismaSingleton,
 ): Promise<{ items: ChipEventRow[]; nextCursor?: string }> {
   const limit = Math.min(opts.limit ?? 50, 200);
@@ -89,8 +94,8 @@ export async function listChipEvents(
       const rows = await tx.chipEvent.findMany({
         where: {
           accountId,
-          ...(opts.chipId && { chipId: opts.chipId }),
-          ...(opts.type && { type: opts.type }),
+          ...(opts.chipIds?.length ? { chipId: { in: opts.chipIds } } : {}),
+          ...(opts.types?.length ? { type: { in: opts.types } } : {}),
         },
         orderBy: { id: "desc" },
         take: limit + 1,

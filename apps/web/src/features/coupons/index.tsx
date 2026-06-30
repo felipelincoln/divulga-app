@@ -1,4 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import {
+  type ColumnDef,
+  type ColumnFiltersState,
+  type SortingState,
+  flexRender,
+  getCoreRowModel,
+  getFacetedRowModel,
+  getFacetedUniqueValues,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from '@tanstack/react-table'
+import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
@@ -10,6 +24,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC } from '@/lib/trpc'
+import { cn } from '@/lib/utils'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -56,6 +71,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  DataTableColumnHeader,
+  DataTablePagination,
+  DataTableToolbar,
+} from '@/components/data-table'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
@@ -93,6 +113,11 @@ const numOrNull = (s: string): number | null => {
   return s.trim() && Number.isFinite(n) && n > 0 ? n : null
 }
 
+const TYPE_OPTIONS = [
+  { value: 'fixed', label: 'Valor fixo' },
+  { value: 'percentage', label: 'Percentual' },
+]
+
 // ── Create / edit dialog (coupon=null → create) ───────────────────────────────
 function CouponDialog({
   coupon,
@@ -119,7 +144,6 @@ function CouponDialog({
   const [validUntil, setValidUntil] = useState(toDateInput(coupon?.validUntil ?? null))
   const [onlyOfficial, setOnlyOfficial] = useState(coupon?.onlyOfficialStore ?? false)
 
-  // Re-seed when a different coupon is opened (the dialog is keyed by id in the parent).
   useEffect(() => {
     setName(coupon?.name ?? '')
     setType(coupon?.type ?? 'fixed')
@@ -354,10 +378,11 @@ export function Coupons() {
   )
   const coupons = (data?.items ?? []) as Coupon[]
 
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
+  const [sorting, setSorting] = useState<SortingState>([])
+
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Coupon | null>(null)
-  // Bumped on every open so the dialog REMOUNTS (re-seeds) each time — otherwise
-  // create→create keeps the same `new` key and reopens with the previous draft.
   const [openSeq, setOpenSeq] = useState(0)
 
   const openCreate = () => {
@@ -370,6 +395,75 @@ export function Coupons() {
     setOpenSeq((s) => s + 1)
     setDialogOpen(true)
   }
+
+  const columns: ColumnDef<Coupon>[] = [
+    {
+      id: 'name',
+      accessorFn: (row) => row.name,
+      header: ({ column }) => <DataTableColumnHeader column={column} title='Nome' />,
+      cell: ({ row }) => (
+        <div className='flex items-center gap-2'>
+          <span className='font-medium'>{row.original.name}</span>
+          {row.original.onlyOfficialStore ? (
+            <Badge variant='secondary' className='font-normal'>
+              Loja oficial
+            </Badge>
+          ) : null}
+        </div>
+      ),
+      enableHiding: false,
+    },
+    {
+      id: 'type',
+      accessorKey: 'type',
+      header: 'Desconto',
+      cell: ({ row }) => (
+        <span className='tabular-nums'>{discountLabel(row.original)}</span>
+      ),
+      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
+    },
+    {
+      id: 'minPurchase',
+      accessorFn: (row) => row.minPurchase ?? 0,
+      header: 'Compra mínima',
+      cell: ({ row }) => (
+        <span className='tabular-nums text-muted-foreground'>
+          {row.original.minPurchase != null ? brl(row.original.minPurchase) : '—'}
+        </span>
+      ),
+    },
+    {
+      id: 'validity',
+      header: 'Validade',
+      cell: ({ row }) => (
+        <span className='text-muted-foreground'>{dateLabel(row.original.validUntil)}</span>
+      ),
+      enableSorting: false,
+    },
+    {
+      id: 'actions',
+      cell: ({ row }) => <RowActions coupon={row.original} onEdit={openEdit} />,
+      enableSorting: false,
+      enableHiding: false,
+      meta: { className: 'text-end' },
+    },
+  ]
+
+  const table = useReactTable({
+    data: coupons,
+    columns,
+    state: { sorting, columnFilters },
+    getRowId: (row) => row.id,
+    onSortingChange: setSorting,
+    onColumnFiltersChange: setColumnFilters,
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    getFacetedRowModel: getFacetedRowModel(),
+    getFacetedUniqueValues: getFacetedUniqueValues(),
+    initialState: { pagination: { pageSize: 20 } },
+  })
 
   return (
     <>
@@ -400,72 +494,82 @@ export function Coupons() {
             </p>
           </div>
         ) : (
-          <div className='overflow-hidden rounded-md border'>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Nome</TableHead>
-                  <TableHead>Desconto</TableHead>
-                  <TableHead>Compra mínima</TableHead>
-                  <TableHead>Validade</TableHead>
-                  <TableHead className='w-12' />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isLoading ? (
-                  Array.from({ length: 4 }).map((_, i) => (
-                    <TableRow key={i}>
-                      <TableCell colSpan={5}>
-                        <Skeleton className='h-6 w-full' />
+          <div className='flex flex-1 flex-col gap-4'>
+            <DataTableToolbar
+              table={table}
+              searchKey='name'
+              searchPlaceholder='Buscar cupom…'
+              filters={[{ columnId: 'type', title: 'Tipo', options: TYPE_OPTIONS }]}
+            />
+
+            <div className='overflow-hidden rounded-md border'>
+              <Table>
+                <TableHeader>
+                  {table.getHeaderGroups().map((hg) => (
+                    <TableRow key={hg.id}>
+                      {hg.headers.map((header) => (
+                        <TableHead
+                          key={header.id}
+                          colSpan={header.colSpan}
+                          className={cn(header.column.columnDef.meta?.className)}
+                        >
+                          {header.isPlaceholder
+                            ? null
+                            : flexRender(
+                                header.column.columnDef.header,
+                                header.getContext()
+                              )}
+                        </TableHead>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableHeader>
+                <TableBody>
+                  {isLoading ? (
+                    Array.from({ length: 4 }).map((_, i) => (
+                      <TableRow key={i}>
+                        <TableCell colSpan={columns.length}>
+                          <Skeleton className='h-6 w-full' />
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : table.getRowModel().rows.length ? (
+                    table.getRowModel().rows.map((row) => (
+                      <TableRow key={row.id}>
+                        {row.getVisibleCells().map((cell) => (
+                          <TableCell
+                            key={cell.id}
+                            className={cn(cell.column.columnDef.meta?.className)}
+                          >
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={columns.length} className='py-16'>
+                        <div className='flex flex-col items-center justify-center gap-3 text-center'>
+                          <Ticket className='size-8 text-muted-foreground' />
+                          <div>
+                            <p className='text-sm font-medium'>Nenhum cupom ainda</p>
+                            <p className='text-xs text-muted-foreground'>
+                              Crie um cupom para usar nas suas campanhas.
+                            </p>
+                          </div>
+                          <Button onClick={openCreate}>
+                            <Plus />
+                            Novo cupom
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
-                  ))
-                ) : coupons.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className='py-16'>
-                      <div className='flex flex-col items-center justify-center gap-3 text-center'>
-                        <Ticket className='size-8 text-muted-foreground' />
-                        <div>
-                          <p className='text-sm font-medium'>Nenhum cupom ainda</p>
-                          <p className='text-xs text-muted-foreground'>
-                            Crie um cupom para usar nas suas campanhas.
-                          </p>
-                        </div>
-                        <Button onClick={openCreate}>
-                          <Plus />
-                          Novo cupom
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  coupons.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell className='font-medium'>
-                        <div className='flex items-center gap-2'>
-                          {c.name}
-                          {c.onlyOfficialStore ? (
-                            <Badge variant='secondary' className='font-normal'>
-                              Loja oficial
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className='tabular-nums'>{discountLabel(c)}</TableCell>
-                      <TableCell className='tabular-nums text-muted-foreground'>
-                        {c.minPurchase != null ? brl(c.minPurchase) : '—'}
-                      </TableCell>
-                      <TableCell className='text-muted-foreground'>
-                        {dateLabel(c.validUntil)}
-                      </TableCell>
-                      <TableCell className='text-end'>
-                        <RowActions coupon={c} onEdit={openEdit} />
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            {table.getPageCount() > 1 ? <DataTablePagination table={table} /> : null}
           </div>
         )}
 

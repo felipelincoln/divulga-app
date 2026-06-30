@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Loader2, Plus } from 'lucide-react'
+import { Check, Loader2, Plus, X } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { Button } from '@/components/ui/button'
 import {
@@ -100,6 +100,8 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
                   <Loader2 className='me-2 size-4 shrink-0 animate-spin text-muted-foreground' />
                 ) : slugCheck.data?.available === true ? (
                   <Check className='me-2 size-4 shrink-0 text-emerald-500' />
+                ) : slugCheck.data?.available === false ? (
+                  <X className='me-2 size-4 shrink-0 text-destructive' />
                 ) : null
               ) : null}
             </div>
