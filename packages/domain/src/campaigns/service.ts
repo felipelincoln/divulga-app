@@ -134,6 +134,8 @@ export async function listCampaigns(
           state: { not: "archived" },
           ...(opts.status ? { status: opts.status } : {}),
         },
+        // the list view shows the size of the exit-group + eligible-coupon sets.
+        include: { _count: { select: { groups: true, couponV2s: true } } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
         ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
