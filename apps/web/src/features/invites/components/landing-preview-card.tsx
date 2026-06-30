@@ -27,7 +27,10 @@ export function LandingPreviewPanel({
   const previewGroup = groups.find((g) => groupIds.includes(g.id)) ?? null
 
   return (
-    <BrowserFrame url={`r.divulga.app/c/${slug || 'seu-link'}`}>
+    <BrowserFrame
+      url={`r.divulga.app/c/${slug || 'seu-link'}`}
+      className='min-h-[460px]'
+    >
       <LandingPreviewCard
         groupId={previewGroup?.id ?? null}
         name={previewGroup?.subject ?? null}
@@ -38,8 +41,10 @@ export function LandingPreviewPanel({
 }
 
 /**
- * The landing card itself (mirrors renderInviteLanding's interstitial). Generic
- * placeholder (users icon · "Nome do grupo" · "500 membros") when no group given.
+ * The landing card itself (mirrors renderInviteLanding's interstitial). Kept small +
+ * centered in the browser canvas so it reads like a real page — not a full-bleed
+ * card. Generic placeholder (users icon · "Nome do grupo" · "500 membros") when no
+ * group is given.
  */
 export function LandingPreviewCard({
   groupId,
@@ -58,22 +63,22 @@ export function LandingPreviewCard({
 
   return (
     <div className='flex h-full items-center justify-center bg-[#f0f2f5] p-6'>
-      <div className='w-full max-w-[340px] rounded-2xl bg-white px-8 py-10 text-center shadow-[0_8px_30px_rgba(0,0,0,0.08)]'>
-        <div className='mb-6 flex justify-center'>
+      <div className='w-full max-w-[230px] rounded-2xl bg-white px-6 py-7 text-center shadow-[0_8px_30px_rgba(0,0,0,0.08)]'>
+        <div className='mb-3.5 flex justify-center'>
           {groupId ? (
-            <GroupAvatar groupId={groupId} name={displayName} className='size-28' />
+            <GroupAvatar groupId={groupId} name={displayName} className='size-16' />
           ) : (
-            <span className='inline-flex size-28 items-center justify-center rounded-full bg-muted'>
-              <Users className='size-14 text-muted-foreground' />
+            <span className='inline-flex size-16 items-center justify-center rounded-full bg-muted'>
+              <Users className='size-8 text-muted-foreground' />
             </span>
           )}
         </div>
-        <h3 className='text-2xl font-bold text-[#111b21]'>{displayName}</h3>
-        <p className='mt-2 text-sm text-[#667781]'>{membersLine}</p>
-        <div className='mt-8 rounded-[10px] bg-[#25D366] px-5 py-4 text-base font-semibold text-white opacity-65'>
+        <h3 className='text-base font-bold text-[#111b21]'>{displayName}</h3>
+        <p className='mt-1 text-xs text-[#667781]'>{membersLine}</p>
+        <div className='mt-5 rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-semibold text-white opacity-65'>
           Entrar no grupo
         </div>
-        <p className='mt-4 text-xs text-[#8696a0]'>
+        <p className='mt-3 text-[11px] text-[#8696a0]'>
           Você será redirecionado para o WhatsApp.
         </p>
       </div>
