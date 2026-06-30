@@ -24,12 +24,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
-import { type ChipRecord, type Health } from '../data/types'
+import { type ChipRecord } from '../data/types'
 import { useChipSession } from '../use-chip-session'
 
-const num = (n: number) => n.toLocaleString('pt-BR')
 const isConnected = (s: string) => s === 'open'
 
 /**
@@ -39,13 +37,11 @@ const isConnected = (s: string) => s === 'open'
  */
 export function ChipConfigModal({
   chip,
-  health,
   open,
   onOpenChange,
   onChanged,
 }: {
   chip: ChipRecord | null
-  health: Health | undefined
   open: boolean
   onOpenChange: (open: boolean) => void
   onChanged: () => void
@@ -98,10 +94,6 @@ export function ChipConfigModal({
   )
 
   if (!chip) return null
-
-  const effectiveLimit = health?.effectiveLimit ?? chip.effectiveLimitToday
-  const sentToday = health ? Math.max(effectiveLimit - health.balance, 0) : 0
-  const usedPct = Math.min(100, Math.round((sentToday / Math.max(effectiveLimit, 1)) * 100))
 
   const save = () =>
     update.mutate({
@@ -171,16 +163,6 @@ export function ChipConfigModal({
             )}
           </div>
         ) : null}
-
-        <div className='space-y-2'>
-          <div className='flex justify-between text-sm'>
-            <span>Envios hoje</span>
-            <span className='text-muted-foreground'>
-              {num(sentToday)} / {num(effectiveLimit)}
-            </span>
-          </div>
-          <Progress value={usedPct} aria-label='Envios hoje' />
-        </div>
 
         <div className='grid gap-2'>
           <Label htmlFor='chip-name'>Nome</Label>

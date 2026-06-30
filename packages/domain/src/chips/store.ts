@@ -70,7 +70,8 @@ export function listChips(accountId: string, client: PrismaClient = prismaSingle
     (tx) =>
       tx.chip.findMany({
         where: { accountId, state: { not: "archived" } },
-        orderBy: { createdAt: "desc" },
+        // ASC so newly added numbers land at the END of the list (before the add card).
+        orderBy: { createdAt: "asc" },
       }),
     client,
   );
