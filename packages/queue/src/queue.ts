@@ -315,8 +315,19 @@ class QueueImpl implements Queue {
               ),
               updated_at = now()
             WHERE c.id = ${campaignId} AND c.status = 'active'
-              AND (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
-              AND (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+              -- WINDOW gate: NULL window = 24/7 (always open); start < end = daytime
+              -- [start,end); start > end = OVERNIGHT (wraps midnight: >= start OR < end).
+              -- End is EXCLUSIVE. (zod rejects start == end at create/edit.)
+              AND (
+                c."window" IS NULL
+                OR CASE
+                     WHEN (c."window"->>'start')::time < (c."window"->>'end')::time
+                       THEN (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
+                        AND (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+                     ELSE (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
+                        OR (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+                   END
+              )
               -- week_days gate (empty = all days). dow = 0=Sun..6=Sat (matches
               -- estimate.ts/dayActive and the daysOfWeek int[] @map("week_days")).
               AND (cardinality(c.week_days) = 0 OR extract(dow FROM (now() AT TIME ZONE ${tz}))::int = ANY(c.week_days))
@@ -366,11 +377,19 @@ class QueueImpl implements Queue {
                 AND j.state = 'pending' AND j.locked_by IS NULL
                 AND j.round_key = c.current_round_key
                 AND j.group_id = ANY(${req.coveredGroups}::text[])
-                -- WINDOW re-check: no NEW claim after the window closes (the in-flight
-                -- ones finish ~2s; backlog of an open round resumes next window —
-                -- consistent with "backlog drains next window"). PASSO 1 may have
-                -- opened this round in-window; without this the whole round bleeds post-close.
-                AND (now() AT TIME ZONE ${tz})::time < (c."window"->>'end')::time
+                -- WINDOW re-check: no NEW claim once the window is closed (the in-flight
+                -- ones finish ~2s; backlog of an open round resumes next window). Same
+                -- NULL/daytime/overnight predicate as PASSO 1 (NULL = 24/7 always open).
+                AND (
+                  c."window" IS NULL
+                  OR CASE
+                       WHEN (c."window"->>'start')::time < (c."window"->>'end')::time
+                         THEN (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
+                          AND (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+                       ELSE (now() AT TIME ZONE ${tz})::time >= (c."window"->>'start')::time
+                          OR (now() AT TIME ZONE ${tz})::time <  (c."window"->>'end')::time
+                     END
+                )
                 -- INVARIANT A: ≤1 in-flight per group (self-releasing predicate).
                 AND NOT EXISTS (
                   SELECT 1 FROM job x WHERE x.group_id = j.group_id

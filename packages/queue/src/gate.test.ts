@@ -387,3 +387,46 @@ describe("round-grouping — one TAT advance per round, N group-jobs drain free"
     expect(tat!.toISOString()).toBe(sp("2026-06-25T10:00").toISOString());
   });
 });
+
+// ── WINDOW PREDICATE (NULL = 24/7 / daytime / OVERNIGHT) — mirrors the new SQL CASE ──
+// PASSO 1 + PASSO 2 gate the window with: NULL → always open; start < end → daytime
+// [start,end); start > end → OVERNIGHT (>= start OR < end). End is EXCLUSIVE.
+function windowOpen(
+  now: Date,
+  window: { start: string; end: string } | null,
+  tz: string,
+): boolean {
+  if (window === null) return true;
+  const t = localWall(now, tz).minutes;
+  const s = hhmmToMinutes(window.start);
+  const e = hhmmToMinutes(window.end);
+  return s < e ? t >= s && t < e : t >= s || t < e;
+}
+
+describe("window predicate — null (24/7) / daytime / overnight", () => {
+  const utc = "UTC";
+  const at = (hhmm: string) => new Date(`2026-06-25T${hhmm}:00Z`); // wall-time in UTC
+
+  it("NULL window = 24/7 (always open)", () => {
+    expect(windowOpen(at("03:00"), null, utc)).toBe(true);
+    expect(windowOpen(at("23:59"), null, utc)).toBe(true);
+  });
+
+  it("daytime [08:00,18:00): open inside, closed at end (exclusive) + before start", () => {
+    const w = { start: "08:00", end: "18:00" };
+    expect(windowOpen(at("08:00"), w, utc)).toBe(true);
+    expect(windowOpen(at("17:59"), w, utc)).toBe(true);
+    expect(windowOpen(at("18:00"), w, utc)).toBe(false);
+    expect(windowOpen(at("07:59"), w, utc)).toBe(false);
+  });
+
+  it("overnight [22:00,02:00): open before + after midnight, closed midday", () => {
+    const w = { start: "22:00", end: "02:00" };
+    expect(windowOpen(at("22:00"), w, utc)).toBe(true);
+    expect(windowOpen(at("23:30"), w, utc)).toBe(true);
+    expect(windowOpen(at("01:59"), w, utc)).toBe(true);
+    expect(windowOpen(at("02:00"), w, utc)).toBe(false);
+    expect(windowOpen(at("12:00"), w, utc)).toBe(false);
+    expect(windowOpen(at("21:59"), w, utc)).toBe(false);
+  });
+});

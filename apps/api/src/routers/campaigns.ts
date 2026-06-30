@@ -201,7 +201,7 @@ export const campaignsRouter = router({
         input.count,
         new Date(),
         c.nextAllowedAt ?? null,
-        c.window as unknown as ScheduleWindow,
+        c.window as unknown as ScheduleWindow | null,
         c.daysOfWeek,
         c.intervalMs,
         tz,

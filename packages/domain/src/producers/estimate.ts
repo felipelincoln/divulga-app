@@ -44,14 +44,38 @@ export function estimateDelivery(
   n: number,
   now: Date,
   nextAllowedAt: Date | null,
-  window: ScheduleWindow,
+  window: ScheduleWindow | null,
   weekDays: number[],
   intervalMs: number,
   tz: string,
 ): Date[] | null {
   if (n <= 0) return [];
+  if (intervalMs <= 0) return null;
 
-  // VALIDATE the schedule (reachability).
+  // NULL window = 24/7 (the queue runs anytime). Rounds at max(now, nextAllowedAt) +
+  // k×interval, rolling past inactive weekdays (to the next active day's 00:00 local).
+  if (window === null) {
+    let t = new Date(Math.max(now.getTime(), (nextAllowedAt ?? now).getTime()));
+    const out: Date[] = [];
+    for (let k = 0; k < n; k++) {
+      if (weekDays.length > 0) {
+        let guard = 0;
+        while (!dayActive(localParts(t, tz).weekday, weekDays)) {
+          if (guard++ >= 8) return null; // no active day in the lookahead.
+          const lp = localParts(t, tz);
+          const minsToMidnight = 24 * 60 - (lp.hour * 60 + lp.minute);
+          t = new Date(t.getTime() + minsToMidnight * 60_000);
+        }
+      }
+      out.push(t);
+      if (k < n - 1) t = new Date(t.getTime() + intervalMs);
+    }
+    return out;
+  }
+
+  // VALIDATE the schedule (reachability). OVERNIGHT (start > end) is not projected
+  // here (the windowed math assumes daytime) → returns null = "no estimate shown".
+  // The runtime GATE still honors overnight; this is only the UI projection.
   const startMin = hhmmToMinutes(window.start);
   const endMin = hhmmToMinutes(window.end);
   if (!(startMin < endMin)) return null; // empty / inverted window.
