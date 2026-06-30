@@ -114,6 +114,12 @@ enum CampaignStatus {
   archived
 }
 
+/// The user's chosen DISPLAY unit for the send interval (canonical value is intervalMs).
+enum IntervalUnit {
+  seconds
+  minutes
+}
+
 /// Status de divulgação por link de entrada (campaign_link_status).
 enum LinkStatus {
   received
@@ -284,6 +290,7 @@ model Account {
   variables              Variable[]
   coupons                Coupon[]
   couponsV2              CouponV2[]
+  campaignCouponV2s      CampaignCouponV2[]
   variablesV2            VariableV2[]
   jobs                   Job[]
   blasts                 Blast[]
@@ -518,12 +525,16 @@ model Campaign {
 
   convertAffiliate Boolean @default(false) @map("converter_afiliado")
 
-  /// Scheduling policy — CAMPAIGN-owned (travels on the job). Window + interval
-  /// are required. The anti-rebroadcast cooldown/dedup stays account-level.
+  /// Scheduling policy — CAMPAIGN-owned (travels on the job). interval is required;
+  /// window is OPTIONAL (null = 24/7, the queue runs anytime). A window may cross
+  /// midnight (start > end → overnight, e.g. 22:00–02:00). The anti-rebroadcast
+  /// cooldown/dedup stays account-level.
   /// window jsonb {start,end} (HH:MM wall-clock, account tz); interval = ms.
-  window     Json  @map("window")
-  daysOfWeek Int[] @map("week_days")
-  intervalMs Int   @map("interval_ms")
+  /// intervalUnit = the user's chosen display unit (canonical value is intervalMs).
+  window       Json?        @map("window")
+  daysOfWeek   Int[]        @map("week_days")
+  intervalMs   Int          @map("interval_ms")
+  intervalUnit IntervalUnit @default(minutes) @map("interval_unit")
 
   /// Cadence gate (GCRA). `nextAllowedAt` = the earliest instant the NEXT round
   /// may open (the GCRA TAT — advanced to now()+intervalMs each time a round
@@ -556,6 +567,7 @@ model Campaign {
 
   // Relações
   groups               CampaignGroup[]
+  couponV2s            CampaignCouponV2[]
   campaignLinkStatuses CampaignLinkStatus[]
   affiliateLinkCaches  AffiliateLinkCache[]
   subidCampaignMaps    SubidCampaignMap[]
@@ -579,6 +591,25 @@ model CampaignGroup {
   @@id([campaignId, groupId])
   @@index([groupId])
   @@map("campaign_group")
+}
+
+/// Join: the eligible CouponV2 coupons of a campaign (spec: a campaign may have N
+/// coupons; the best eligible one is applied per product at assembly). account_id +
+/// RLS like the other tenant tables.
+model CampaignCouponV2 {
+  campaignId String   @map("campaign_id")
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  couponV2Id String   @map("coupon_v2_id")
+  couponV2   CouponV2 @relation(fields: [couponV2Id], references: [id], onDelete: Cascade)
+  accountId  String   @map("account_id")
+  account    Account  @relation(fields: [accountId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([campaignId, couponV2Id])
+  @@index([couponV2Id])
+  @@index([accountId])
+  @@map("campaign_coupon_v2")
 }
 
 /// Status da divulgação por link de entrada (log + reação).
@@ -938,6 +969,8 @@ model CouponV2 {
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+
+  campaignCoupons CampaignCouponV2[]
 
   @@index([accountId, archivedAt])
   @@map("coupon_v2")
