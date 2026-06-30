@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Archive,
   Clock,
   MoreHorizontal,
   Pause,
+  Pencil,
   Play,
   Tag,
+  Trash2,
   Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -29,6 +30,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { EditCampaignDialogById } from '../campaign-form'
 import { type CampaignRow, formatInterval, formatWindow } from '../data/types'
 import { StatusBadge } from './atoms'
 
@@ -69,16 +71,11 @@ function NextDispatch({ id, active }: { id: string; active: boolean }) {
   )
 }
 
-export function CampaignCard({
-  campaign,
-  onOpen,
-}: {
-  campaign: CampaignRow
-  onOpen: (id: string) => void
-}) {
+export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   const active = campaign.status === 'active'
 
   const invalidate = () =>
@@ -107,80 +104,66 @@ export function CampaignCard({
   const archive = useMutation(
     trpc.campaigns.archive.mutationOptions({
       onSuccess: () => {
-        toast.success('Campanha arquivada')
+        toast.success('Campanha excluída')
         invalidate()
       },
       onError: (e) =>
-        toast.error(e instanceof Error ? e.message : 'Não foi possível arquivar'),
+        toast.error(e instanceof Error ? e.message : 'Não foi possível excluir'),
     })
   )
   const pending = pause.isPending || resume.isPending
 
   return (
     <>
-      {/* role=button (not a <button>) so the actions dropdown's own <button> isn't
-          nested inside a button — invalid HTML / hydration error. */}
-      <div
-        role='button'
-        tabIndex={0}
-        onClick={() => onOpen(campaign.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onOpen(campaign.id)
-          }
-        }}
-        className='flex cursor-pointer flex-col gap-2 rounded-lg border bg-card p-4 text-start transition-colors hover:border-border hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-      >
+      <div className='flex flex-col gap-2 rounded-lg border bg-card p-4'>
         {/* name + status + actions */}
         <div className='flex items-start justify-between gap-2'>
           <span className='line-clamp-1 font-medium'>{campaign.name}</span>
           <div className='flex shrink-0 items-center gap-1'>
             <StatusBadge status={campaign.status} />
-            <span onClick={(e) => e.stopPropagation()}>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant='ghost'
-                    size='icon'
-                    className='size-7 text-muted-foreground'
-                  >
-                    <MoreHorizontal className='size-4' />
-                    <span className='sr-only'>Ações</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align='end' className='w-44'>
-                  {active ? (
-                    <DropdownMenuItem
-                      disabled={pending}
-                      onClick={() => pause.mutate({ id: campaign.id })}
-                    >
-                      <Pause className='size-3.5 text-muted-foreground' />
-                      Pausar
-                    </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem
-                      disabled={pending || campaign.status === 'archived'}
-                      onClick={() => resume.mutate({ id: campaign.id })}
-                    >
-                      <Play className='size-3.5 text-emerald-500' />
-                      Retomar
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem onClick={() => onOpen(campaign.id)}>
-                    Ver detalhes
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-7 text-muted-foreground'
+                >
+                  <MoreHorizontal className='size-4' />
+                  <span className='sr-only'>Ações</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end' className='w-44'>
+                <DropdownMenuItem onClick={() => setEditOpen(true)}>
+                  <Pencil className='size-3.5 text-muted-foreground' />
+                  Editar
+                </DropdownMenuItem>
+                {active ? (
                   <DropdownMenuItem
-                    variant='destructive'
-                    onClick={() => setConfirmArchive(true)}
+                    disabled={pending}
+                    onClick={() => pause.mutate({ id: campaign.id })}
                   >
-                    <Archive className='size-3.5' />
-                    Arquivar
+                    <Pause className='size-3.5 text-muted-foreground' />
+                    Pausar
                   </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </span>
+                ) : (
+                  <DropdownMenuItem
+                    disabled={pending || campaign.status === 'archived'}
+                    onClick={() => resume.mutate({ id: campaign.id })}
+                  >
+                    <Play className='size-3.5 text-emerald-500' />
+                    Retomar
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant='destructive'
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className='size-3.5' />
+                  Excluir
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
@@ -213,19 +196,25 @@ export function CampaignCard({
         </div>
       </div>
 
-      <AlertDialog open={confirmArchive} onOpenChange={setConfirmArchive}>
+      <EditCampaignDialogById
+        id={editOpen ? campaign.id : null}
+        open={editOpen}
+        onOpenChange={setEditOpen}
+      />
+
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Arquivar “{campaign.name}”?</AlertDialogTitle>
+            <AlertDialogTitle>Excluir “{campaign.name}”?</AlertDialogTitle>
             <AlertDialogDescription>
               A campanha sai da lista e para de disparar. Os envios já feitos não
-              são afetados — o arquivamento não exclui os dados.
+              são afetados.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction onClick={() => archive.mutate({ id: campaign.id })}>
-              Arquivar
+              Excluir
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

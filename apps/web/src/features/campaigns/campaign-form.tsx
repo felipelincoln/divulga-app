@@ -1168,5 +1168,37 @@ export function EditCampaignDialog({
   )
 }
 
-// Re-export for the edit dialog (campaign-detail.tsx).
-export { NONE as CAMPAIGN_NONE }
+// ═════════════════════════════════════════════════════════════════════════════
+// EDIT dialog BY ID — fetches the full campaign (campaigns.get) then renders the
+// edit dialog. Lets a list/card open "Editar" without holding the full record.
+// ═════════════════════════════════════════════════════════════════════════════
+export function EditCampaignDialogById({
+  id,
+  open,
+  onOpenChange,
+}: {
+  id: string | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const trpc = useTRPC()
+  // identity select re-anchors the type (tRPC inference yields `() => never`).
+  const { data } = useQuery(
+    trpc.campaigns.get.queryOptions(
+      { id: id ?? '' },
+      {
+        enabled: open && !!id,
+        select: (d): EditableCampaign => d as unknown as EditableCampaign,
+      }
+    )
+  )
+  // Only mount the dialog once the record is loaded (the form seeds from it).
+  if (!open || !id || !data) return null
+  return (
+    <EditCampaignDialog
+      campaign={{ ...data, id }}
+      open={open}
+      onOpenChange={onOpenChange}
+    />
+  )
+}
