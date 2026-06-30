@@ -5,7 +5,17 @@ import { toast } from 'sonner'
 import { useTRPC, useTRPCClient } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Combobox,
+  ComboboxAnchor,
+  ComboboxBadgeItem,
+  ComboboxBadgeList,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxTrigger,
+} from '@/components/ui/combobox'
 import {
   Dialog,
   DialogContent,
@@ -17,6 +27,12 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Mention,
+  MentionContent,
+  MentionInput,
+  MentionItem,
+} from '@/components/ui/mention'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
@@ -25,9 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 import {
   COUPON_BLOCKS,
   SYSTEM_TAGS,
@@ -56,15 +70,20 @@ type RenderedPost = {
   preview?: { title?: string; description?: string; image?: string }
 }
 
+// Interval unit for the cadence between dispatches.
+export type IntervalUnit = 'minutes' | 'seconds'
+
 // Editable form state shared by create + edit.
 export type CampaignFormValues = {
   name: string
   templateBody: string
-  couponId: string // NONE sentinel allowed
+  couponV2Ids: string[] // CouponV2 library ids (multi)
   targetGroupIds: string[]
+  noWindow: boolean // true = 24/7 (window: null)
   windowStart: string // "HH:MM"
   windowEnd: string // "HH:MM"
-  intervalMin: string // minutes, as a string for the number input
+  interval: string // numeric value (in `intervalUnit`), as a string for the number input
+  intervalUnit: IntervalUnit
   daysOfWeek: number[]
   entryGroupJid: string
   convertAffiliate: boolean
@@ -79,11 +98,13 @@ export function emptyFormValues(): CampaignFormValues {
   return {
     name: '',
     templateBody: '',
-    couponId: NONE,
+    couponV2Ids: [],
     targetGroupIds: [],
+    noWindow: false,
     windowStart: '08:00',
     windowEnd: '23:00',
-    intervalMin: '10',
+    interval: '10',
+    intervalUnit: 'minutes',
     daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
     entryGroupJid: '',
     convertAffiliate: false,
@@ -95,21 +116,26 @@ export function emptyFormValues(): CampaignFormValues {
   }
 }
 
+// Converts a value+unit into milliseconds (the backend's canonical interval).
+function intervalToMs(value: number, unit: IntervalUnit): number {
+  return Math.round(unit === 'seconds' ? value * 1000 : value * 60_000)
+}
+
 // ═════════════════════════════════════════════════════════════════════════════
 // LIVE PREVIEW — faux-WhatsApp bubble, debounced + race-guarded.
 //
-// Debounces ~400ms over {templateBody, couponId, preview}, calls
+// Debounces ~400ms over {templateBody, couponV2Ids, preview}, calls
 // trpc.campaigns.preview imperatively, and guards against out-of-order responses
 // with a monotonic request-id ref: a slow stale response can't overwrite newer
 // text (we drop any response whose id is not the latest one fired).
 // ═════════════════════════════════════════════════════════════════════════════
 function LivePreview({
   templateBody,
-  couponId,
+  couponV2Ids,
   preview,
 }: {
   templateBody: string
-  couponId: string | undefined
+  couponV2Ids: string[]
   preview: {
     title: boolean
     description: boolean
@@ -126,7 +152,7 @@ function LivePreview({
   const reqIdRef = useRef(0)
 
   // Stable key over the inputs that affect the rendered post.
-  const depsKey = JSON.stringify({ templateBody, couponId, preview })
+  const depsKey = JSON.stringify({ templateBody, couponV2Ids, preview })
 
   useEffect(() => {
     if (!templateBody.trim()) {
@@ -141,7 +167,7 @@ function LivePreview({
       client.campaigns.preview
         .query({
           templateBody,
-          ...(couponId ? { couponId } : {}),
+          ...(couponV2Ids.length > 0 ? { couponV2Ids } : {}),
           preview: {
             title: preview.title,
             description: preview.description,
@@ -235,8 +261,14 @@ function LivePreview({
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Inline TEMPLATE editor — textarea + system-tag palette + $variables chips +
-// live {{ }} balance validation.
+// Inline TEMPLATE editor — diceUI Mention (`$`-trigger inserts a `$name` token at
+// the caret) over a multi-line textarea, + a system-tag palette + live {{ }}
+// balance validation. The body is bound to `value`/`onChange` (templateBody).
+//
+// Mention API used: <Mention trigger="$" inputValue onInputValueChange> drives the
+// text; selecting a <MentionItem value="name"> inserts `$name` (trigger+value) at
+// the caret. We DON'T track `value`/`onValueChange` (the list of inserted tokens)
+// since the template is free text — only the rendered string matters.
 // ═════════════════════════════════════════════════════════════════════════════
 function TemplateEditor({
   value,
@@ -248,13 +280,15 @@ function TemplateEditor({
   const trpc = useTRPC()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  // User's $variables (slug already prefixed with `$`).
-  const variablesQuery = useQuery(trpc.library.variables.list.queryOptions({}))
-  const userVariables = (variablesQuery.data?.items ?? []).map((v) => v.slug)
+  // User's $variables (VariableV2 library — `name` is the bare token, e.g. "cta").
+  const variablesQuery = useQuery(trpc.variables.list.queryOptions({}))
+  const userVariables = variablesQuery.data?.items ?? []
 
   const validation = useMemo(() => validateTemplateBody(value), [value])
 
-  // Inserts a token at the caret (falls back to append).
+  // Inserts a literal token (system tag / coupon block) at the caret of the
+  // Mention textarea (falls back to append). $variables go through the Mention
+  // `$`-trigger picker instead.
   function insert(token: string) {
     const el = textareaRef.current
     if (!el) {
@@ -273,31 +307,45 @@ function TemplateEditor({
     })
   }
 
-  const Chip = ({ token }: { token: string }) => (
-    <button
-      type='button'
-      onClick={() => insert(token)}
-      className='rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs hover:bg-muted'
-      title='Inserir no template'
-    >
-      {token}
-    </button>
-  )
-
   return (
     <div className='space-y-3'>
       <div className='space-y-2'>
         <Label htmlFor='campanha-template'>Template da mensagem</Label>
-        <Textarea
-          id='campanha-template'
-          ref={textareaRef}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={
-            '🔥 *$nome_produto*\n{{cupom}}De ~R$ $preco~ Por *R$ $preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}💰 R$ $preco{{/cupom}}\n🛒 $link_produto'
-          }
-          className='min-h-40 font-mono text-sm'
-        />
+        <Mention
+          trigger='$'
+          inputValue={value}
+          onInputValueChange={onChange}
+        >
+          <MentionInput
+            asChild
+            id='campanha-template'
+            placeholder={
+              '🔥 *$nome_produto*\n{{cupom}}De ~R$ $preco~ Por *R$ $preco_com_cupom* 🎟️ $cupom{{/cupom}}{{^cupom}}💰 R$ $preco{{/cupom}}\n🛒 $link_produto'
+            }
+          >
+            <textarea ref={textareaRef} className='min-h-40 font-mono text-sm' />
+          </MentionInput>
+          <MentionContent>
+            {variablesQuery.isLoading ? (
+              <div className='px-2 py-1.5 text-sm text-muted-foreground'>
+                Carregando…
+              </div>
+            ) : userVariables.length === 0 ? (
+              <div className='px-2 py-1.5 text-sm text-muted-foreground'>
+                Nenhuma variável cadastrada.
+              </div>
+            ) : (
+              userVariables.map((v) => (
+                <MentionItem key={v.id} value={v.name} label={v.name}>
+                  <span className='font-mono text-xs'>${v.name}</span>
+                </MentionItem>
+              ))
+            )}
+          </MentionContent>
+        </Mention>
+        <p className='text-xs text-muted-foreground'>
+          Digite <span className='font-mono'>$</span> para inserir uma variável.
+        </p>
       </div>
 
       {/* validation feedback */}
@@ -327,7 +375,15 @@ function TemplateEditor({
         <p className='text-xs font-medium text-muted-foreground'>Tags do sistema</p>
         <div className='flex flex-wrap gap-2'>
           {SYSTEM_TAGS.map((t) => (
-            <Chip key={t} token={t} />
+            <button
+              key={t}
+              type='button'
+              onClick={() => insert(t)}
+              className='rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs hover:bg-muted'
+              title='Inserir no template'
+            >
+              {t}
+            </button>
           ))}
           {COUPON_BLOCKS.map((b) => (
             <button
@@ -341,24 +397,6 @@ function TemplateEditor({
             </button>
           ))}
         </div>
-      </div>
-
-      {/* user $variables */}
-      <div className='space-y-2'>
-        <p className='text-xs font-medium text-muted-foreground'>Suas variáveis</p>
-        {variablesQuery.isLoading ? (
-          <Skeleton className='h-7 w-40' />
-        ) : userVariables.length === 0 ? (
-          <p className='text-xs text-muted-foreground'>
-            Nenhuma variável cadastrada.
-          </p>
-        ) : (
-          <div className='flex flex-wrap gap-2'>
-            {userVariables.map((t) => (
-              <Chip key={t} token={t} />
-            ))}
-          </div>
-        )}
       </div>
     </div>
   )
@@ -379,7 +417,8 @@ export function CampaignFormFields({
 
   const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
   const groups = groupsQuery.data?.items ?? []
-  const couponsQuery = useQuery(trpc.library.coupons.list.queryOptions({}))
+  // CouponV2 library — items are { id, name, ... }.
+  const couponsQuery = useQuery(trpc.coupons.list.queryOptions({}))
   const coupons = couponsQuery.data?.items ?? []
   const shopeeQuery = useQuery(
     trpc.config.shopee.get.queryOptions(undefined, {
@@ -402,15 +441,6 @@ export function CampaignFormFields({
 
   function patch(p: Partial<CampaignFormValues>) {
     setValues((v) => ({ ...v, ...p }))
-  }
-
-  function toggleGroup(id: string, checked: boolean) {
-    setValues((v) => ({
-      ...v,
-      targetGroupIds: checked
-        ? [...v.targetGroupIds, id]
-        : v.targetGroupIds.filter((g) => g !== id),
-    }))
   }
 
   function toggleDay(day: number) {
@@ -473,66 +503,118 @@ export function CampaignFormFields({
           </p>
         </div>
 
-        {/* Coupon */}
+        {/* Coupons (CouponV2, multi) */}
         <div className='space-y-2'>
-          <Label>Cupom</Label>
-          <Select
-            value={values.couponId}
-            onValueChange={(v) => patch({ couponId: v })}
+          <Label>Cupons</Label>
+          <Combobox
+            multiple
+            value={values.couponV2Ids}
+            onValueChange={(ids) => patch({ couponV2Ids: ids })}
           >
-            <SelectTrigger>
-              <SelectValue
+            <ComboboxAnchor className='h-auto min-h-9 flex-wrap py-1.5'>
+              <ComboboxBadgeList>
+                {values.couponV2Ids.map((id) => {
+                  const c = coupons.find((x) => x.id === id)
+                  return (
+                    <ComboboxBadgeItem key={id} value={id}>
+                      {c?.name ?? id}
+                    </ComboboxBadgeItem>
+                  )
+                })}
+              </ComboboxBadgeList>
+              <ComboboxInput
                 placeholder={
-                  couponsQuery.isLoading ? 'Carregando…' : 'Sem cupom'
+                  couponsQuery.isLoading ? 'Carregando…' : 'Buscar cupom…'
                 }
               />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NONE}>Sem cupom</SelectItem>
+              <ComboboxTrigger />
+            </ComboboxAnchor>
+            <ComboboxContent>
+              <ComboboxEmpty>Nenhum cupom encontrado.</ComboboxEmpty>
               {coupons.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.code}
-                </SelectItem>
+                <ComboboxItem key={c.id} value={c.id}>
+                  {c.name}
+                </ComboboxItem>
               ))}
-            </SelectContent>
-          </Select>
+            </ComboboxContent>
+          </Combobox>
         </div>
 
         {/* Cadence: window + interval + days */}
         <div className='space-y-3 rounded-md border p-3'>
           <Label>Cadência</Label>
           <div className='space-y-2'>
-            <Label className='font-normal text-muted-foreground'>Janela</Label>
-            <div className='flex items-center gap-2'>
-              <Input
-                aria-label='Início da janela'
-                type='time'
-                value={values.windowStart}
-                onChange={(e) => patch({ windowStart: e.target.value })}
-              />
-              <span className='text-muted-foreground'>até</span>
-              <Input
-                aria-label='Fim da janela'
-                type='time'
-                value={values.windowEnd}
-                onChange={(e) => patch({ windowEnd: e.target.value })}
-              />
+            <div className='flex items-center justify-between'>
+              <Label className='font-normal text-muted-foreground'>Janela</Label>
+              <label className='flex cursor-pointer items-center gap-2'>
+                <span className='text-xs text-muted-foreground'>
+                  Sem janela (24/7)
+                </span>
+                <Switch
+                  aria-label='Sem janela (24/7)'
+                  checked={values.noWindow}
+                  onCheckedChange={(checked) => patch({ noWindow: checked })}
+                />
+              </label>
             </div>
+            {values.noWindow ? (
+              <p className='text-xs text-muted-foreground'>
+                Envia a qualquer hora do dia.
+              </p>
+            ) : (
+              <>
+                <div className='flex items-center gap-2'>
+                  <Input
+                    aria-label='Início da janela'
+                    type='time'
+                    value={values.windowStart}
+                    onChange={(e) => patch({ windowStart: e.target.value })}
+                  />
+                  <span className='text-muted-foreground'>até</span>
+                  <Input
+                    aria-label='Fim da janela'
+                    type='time'
+                    value={values.windowEnd}
+                    onChange={(e) => patch({ windowEnd: e.target.value })}
+                  />
+                </div>
+                <p className='text-xs text-muted-foreground'>
+                  Fim antes do início = janela que vira a madrugada.
+                </p>
+              </>
+            )}
           </div>
           <div className='space-y-2'>
             <Label
               htmlFor='campanha-intervalo'
               className='font-normal text-muted-foreground'
             >
-              Intervalo entre disparos (minutos)
+              Intervalo entre disparos
             </Label>
-            <Input
-              id='campanha-intervalo'
-              type='number'
-              min={1}
-              value={values.intervalMin}
-              onChange={(e) => patch({ intervalMin: e.target.value })}
-            />
+            <div className='flex items-center gap-2'>
+              <Input
+                id='campanha-intervalo'
+                type='number'
+                min={1}
+                value={values.interval}
+                onChange={(e) => patch({ interval: e.target.value })}
+                className='flex-1'
+              />
+              <Select
+                value={values.intervalUnit}
+                onValueChange={(v) =>
+                  patch({ intervalUnit: v as IntervalUnit })
+                }
+              >
+                <SelectTrigger className='w-24'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='minutes'>min</SelectItem>
+                  <SelectItem value='seconds'>seg</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <div className='space-y-2'>
             <Label className='font-normal text-muted-foreground'>
@@ -561,37 +643,47 @@ export function CampaignFormFields({
           </div>
         </div>
 
-        {/* Target output groups */}
+        {/* Target output groups (multi, searchable) */}
         <div className='space-y-2'>
           <Label>Grupos-alvo</Label>
-          <div className='max-h-48 space-y-1 overflow-y-auto rounded-md border p-2'>
-            {groupsQuery.isLoading ? (
-              Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className='h-6 w-full' />
-              ))
-            ) : groupsQuery.isError ? (
-              <p className='px-1 py-2 text-xs text-destructive'>
-                Não foi possível carregar os grupos.
-              </p>
-            ) : groups.length === 0 ? (
-              <p className='px-1 py-2 text-xs text-muted-foreground'>
-                Nenhum grupo disponível.
-              </p>
-            ) : (
-              groups.map((g) => (
-                <label
-                  key={g.id}
-                  className='flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 hover:bg-accent'
-                >
-                  <Checkbox
-                    checked={values.targetGroupIds.includes(g.id)}
-                    onCheckedChange={(v) => toggleGroup(g.id, v === true)}
-                  />
-                  <span className='truncate text-sm'>{g.subject ?? g.jid}</span>
-                </label>
-              ))
-            )}
-          </div>
+          {groupsQuery.isError ? (
+            <p className='text-xs text-destructive'>
+              Não foi possível carregar os grupos.
+            </p>
+          ) : (
+            <Combobox
+              multiple
+              value={values.targetGroupIds}
+              onValueChange={(ids) => patch({ targetGroupIds: ids })}
+            >
+              <ComboboxAnchor className='h-auto min-h-9 flex-wrap py-1.5'>
+                <ComboboxBadgeList>
+                  {values.targetGroupIds.map((id) => {
+                    const g = groups.find((x) => x.id === id)
+                    return (
+                      <ComboboxBadgeItem key={id} value={id}>
+                        {g?.subject ?? g?.jid ?? id}
+                      </ComboboxBadgeItem>
+                    )
+                  })}
+                </ComboboxBadgeList>
+                <ComboboxInput
+                  placeholder={
+                    groupsQuery.isLoading ? 'Carregando…' : 'Buscar grupo…'
+                  }
+                />
+                <ComboboxTrigger />
+              </ComboboxAnchor>
+              <ComboboxContent>
+                <ComboboxEmpty>Nenhum grupo encontrado.</ComboboxEmpty>
+                {groups.map((g) => (
+                  <ComboboxItem key={g.id} value={g.id} label={g.subject ?? g.jid}>
+                    {g.subject ?? g.jid}
+                  </ComboboxItem>
+                ))}
+              </ComboboxContent>
+            </Combobox>
+          )}
           {values.targetGroupIds.length > 0 ? (
             <p className='text-xs text-muted-foreground'>
               {values.targetGroupIds.length} grupo(s) selecionado(s).
@@ -730,7 +822,7 @@ export function CampaignFormFields({
       <div className='lg:sticky lg:top-2 lg:self-start'>
         <LivePreview
           templateBody={values.templateBody}
-          couponId={values.couponId !== NONE ? values.couponId : undefined}
+          couponV2Ids={values.couponV2Ids}
           preview={{
             title: values.previewTitle,
             description: values.previewDescription,
@@ -759,11 +851,12 @@ export function buildCampaignPayload(
         name: string
         templateBody: string
         templateValidated: boolean
-        couponId?: string
+        couponV2Ids: string[]
         targetGroupIds?: string[]
-        window: { start: string; end: string }
+        window: { start: string; end: string } | null
         daysOfWeek?: number[]
         intervalMs: number
+        intervalUnit: IntervalUnit
         entryGroupJid?: string
         convertAffiliate: boolean
         preview: {
@@ -786,11 +879,22 @@ export function buildCampaignPayload(
   if (!validation.ok) {
     return { ok: false, message: validation.message }
   }
-  if (!values.windowStart || !values.windowEnd) {
-    return { ok: false, message: 'Defina a janela de envio.' }
+  // Window is OPTIONAL — `noWindow` ⇒ 24/7 (window: null). When a window IS set,
+  // overnight is valid (start > end), only an empty window (start === end) is
+  // rejected.
+  if (!values.noWindow) {
+    if (!values.windowStart || !values.windowEnd) {
+      return { ok: false, message: 'Defina a janela de envio.' }
+    }
+    if (values.windowStart === values.windowEnd) {
+      return {
+        ok: false,
+        message: 'A janela não pode começar e terminar no mesmo horário.',
+      }
+    }
   }
-  const intervalMin = Number(values.intervalMin)
-  if (!Number.isFinite(intervalMin) || intervalMin <= 0) {
+  const intervalValue = Number(values.interval)
+  if (!Number.isFinite(intervalValue) || intervalValue <= 0) {
     return { ok: false, message: 'Intervalo deve ser maior que zero.' }
   }
   // A campaign with no output groups makes no sense — and the backend only
@@ -806,11 +910,14 @@ export function buildCampaignPayload(
       name: values.name.trim(),
       templateBody: values.templateBody,
       templateValidated: validation.ok,
-      ...(values.couponId !== NONE ? { couponId: values.couponId } : {}),
+      couponV2Ids: values.couponV2Ids,
       targetGroupIds: values.targetGroupIds,
-      window: { start: values.windowStart, end: values.windowEnd },
+      window: values.noWindow
+        ? null
+        : { start: values.windowStart, end: values.windowEnd },
       ...(values.daysOfWeek.length > 0 ? { daysOfWeek: values.daysOfWeek } : {}),
-      intervalMs: Math.round(intervalMin * 60_000),
+      intervalMs: intervalToMs(intervalValue, values.intervalUnit),
+      intervalUnit: values.intervalUnit,
       ...(values.entryGroupJid ? { entryGroupJid: values.entryGroupJid } : {}),
       convertAffiliate: values.convertAffiliate,
       preview: {
@@ -897,11 +1004,12 @@ export function NewCampaignDialog({ trigger }: { trigger: React.ReactNode }) {
 function valuesFromCampaign(c: {
   name: string
   templateBody: string
-  couponId: string | null
+  couponV2s?: Array<{ couponV2Id: string }>
   groups?: Array<{ groupId: string }>
   window?: { start?: string; end?: string } | null
   daysOfWeek?: number[]
   intervalMs?: number
+  intervalUnit?: IntervalUnit
   entryGroupJid: string | null
   convertAffiliate: boolean
   previewTitle: boolean
@@ -910,14 +1018,20 @@ function valuesFromCampaign(c: {
   previewBackgroundColor: string
   previewMode: 'card' | 'media'
 }): CampaignFormValues {
+  // null window ⇒ 24/7. Derive the displayed interval from ms + the stored unit.
+  const noWindow = c.window == null
+  const unit: IntervalUnit = c.intervalUnit ?? 'minutes'
+  const divisor = unit === 'seconds' ? 1000 : 60_000
   return {
     name: c.name,
     templateBody: c.templateBody,
-    couponId: c.couponId ?? NONE,
+    couponV2Ids: (c.couponV2s ?? []).map((x) => x.couponV2Id),
     targetGroupIds: (c.groups ?? []).map((g) => g.groupId),
+    noWindow,
     windowStart: c.window?.start ?? '08:00',
     windowEnd: c.window?.end ?? '23:00',
-    intervalMin: c.intervalMs ? String(Math.round(c.intervalMs / 60_000)) : '10',
+    interval: c.intervalMs ? String(Math.round(c.intervalMs / divisor)) : '10',
+    intervalUnit: unit,
     daysOfWeek: c.daysOfWeek ?? [0, 1, 2, 3, 4, 5, 6],
     entryGroupJid: c.entryGroupJid ?? '',
     convertAffiliate: c.convertAffiliate,
