@@ -45,6 +45,7 @@ export {
   enableChip,
   disableChip,
   archiveChip,
+  deleteChip,
   markConnecting,
   discardSessionCred,
   listChipGroups,

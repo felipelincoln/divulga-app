@@ -21,6 +21,7 @@ import {
   enableChip,
   disableChip,
   archiveChip,
+  deleteChip,
   markConnecting,
   discardSessionCred,
   listGroupCoverage,
@@ -100,11 +101,19 @@ export const chipsRouter = router({
       return disableChip(ctx.accountId, input.id, ctx.db);
     }),
 
-  // ── DELETE (discards encrypted cred) = archive ──────────────────────────────
+  // ── ARCHIVE (soft; discards encrypted cred, keeps the row + history) ─────────
   remove: publicProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       return archiveChip(ctx.accountId, input.id, ctx.db);
+    }),
+
+  // ── DELETE (HARD; removes the chip + its records — by design, not preserved) ─
+  delete: publicProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      await deleteChip(ctx.accountId, input.id, ctx.db);
+      return { deleted: true, id: input.id };
     }),
 
   // ── CONNECT (starts pairing; QR comes out via the stream) ───────────────────

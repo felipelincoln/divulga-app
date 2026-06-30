@@ -14,7 +14,12 @@ import {
   UserMinus,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Avatar, AvatarBadge, AvatarFallback } from '@/components/ui/avatar'
+import {
+  Avatar,
+  AvatarBadge,
+  AvatarFallback,
+  AvatarImage,
+} from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import type { ChipStatus, ChipEventType } from '../data/types'
 
@@ -43,16 +48,19 @@ export function initials(name: string): string {
   return (parts[0]![0]! + parts[1]![0]!).toUpperCase()
 }
 
-/** Round avatar with deterministic initials — used for groups (no photos in mock). */
+/** Round avatar: the real WhatsApp picture when available, else deterministic initials. */
 export function InitialsAvatar({
   name,
+  avatarUrl,
   className,
 }: {
   name: string
+  avatarUrl?: string | null
   className?: string
 }) {
   return (
     <Avatar className={cn('size-9', className)}>
+      {avatarUrl ? <AvatarImage src={avatarUrl} alt={name} /> : null}
       <AvatarFallback className={cn('text-xs font-semibold', tintFor(name))}>
         {initials(name)}
       </AvatarFallback>
@@ -60,18 +68,21 @@ export function InitialsAvatar({
   )
 }
 
-/** Chip avatar with a status dot badge in the corner (connected / disconnected). */
+/** Chip avatar (real WA picture or initials) with a connected/disconnected dot badge. */
 export function ChipStatusAvatar({
   label,
   status,
+  avatarUrl,
   className,
 }: {
   label: string
   status: ChipStatus
+  avatarUrl?: string | null
   className?: string
 }) {
   return (
     <Avatar size='lg' className={cn('size-10', className)}>
+      {avatarUrl ? <AvatarImage src={avatarUrl} alt={label} /> : null}
       <AvatarFallback className={cn('text-xs font-semibold', tintFor(label))}>
         {initials(label)}
       </AvatarFallback>

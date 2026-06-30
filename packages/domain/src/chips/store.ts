@@ -218,6 +218,46 @@ export async function archiveChip(
   return chip;
 }
 
+/**
+ * HARD-deletes a chip (the user chose to remove it; records are NOT preserved — by
+ * design, to keep it simple). Clears the dangling assigner references
+ * (group_assignment primary/pinned, group primary) and the RESTRICT-FK dispatch rows,
+ * then deletes the chip — which cascades chip_auth, chip_group, daily_balance,
+ * chip_event and the durable outbox. Re-balances the account so the groups it covered
+ * get reassigned. A live worker session for this chip cleans up on its next lease miss.
+ */
+export async function deleteChip(
+  accountId: string,
+  id: string,
+  client: PrismaClient = prismaSingleton,
+): Promise<void> {
+  await withAccount(
+    accountId,
+    async (tx) => {
+      // Dangling references (scalar fields / optional FK) → clear so nothing points
+      // at the removed chip.
+      await tx.groupAssignment.updateMany({
+        where: { primaryChipId: id },
+        data: { primaryChipId: null },
+      });
+      await tx.groupAssignment.updateMany({
+        where: { pinnedChipId: id },
+        data: { pinnedChipId: null },
+      });
+      await tx.group.updateMany({
+        where: { primaryChipId: id },
+        data: { primaryChipId: null },
+      });
+      // Dispatch FK is RESTRICT (chip_id required, no cascade) → must go first.
+      await tx.dispatch.deleteMany({ where: { chipId: id } });
+      // chip_auth / chip_group / daily_balance / chip_event / durable outbox CASCADE.
+      await tx.chip.delete({ where: { id } });
+    },
+    client,
+  );
+  await reassignAccount(accountId, client);
+}
+
 // ── WRITE (connection DB seams — the persisted half of connect/logout) ────────
 
 export interface MarkConnectingResult {
