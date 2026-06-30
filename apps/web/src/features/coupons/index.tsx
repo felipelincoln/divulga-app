@@ -356,13 +356,18 @@ export function Coupons() {
 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Coupon | null>(null)
+  // Bumped on every open so the dialog REMOUNTS (re-seeds) each time — otherwise
+  // create→create keeps the same `new` key and reopens with the previous draft.
+  const [openSeq, setOpenSeq] = useState(0)
 
   const openCreate = () => {
     setEditing(null)
+    setOpenSeq((s) => s + 1)
     setDialogOpen(true)
   }
   const openEdit = (c: Coupon) => {
     setEditing(c)
+    setOpenSeq((s) => s + 1)
     setDialogOpen(true)
   }
 
@@ -465,7 +470,7 @@ export function Coupons() {
         )}
 
         <CouponDialog
-          key={editing?.id ?? 'new'}
+          key={`${editing?.id ?? 'new'}-${openSeq}`}
           coupon={editing}
           open={dialogOpen}
           onOpenChange={(o) => {
