@@ -234,7 +234,7 @@ export function InvitesTable() {
       id: 'groups',
       accessorFn: (row) => row.groupsCount,
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title='Grupos' />
+        <DataTableColumnHeader column={column} title='Grupos' className='justify-end' />
       ),
       cell: ({ row }) => (
         <span className='tabular-nums text-muted-foreground'>
@@ -247,7 +247,7 @@ export function InvitesTable() {
       id: 'clicks',
       accessorFn: (row) => row.clicksTotal,
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title='Cliques' />
+        <DataTableColumnHeader column={column} title='Cliques' className='justify-end' />
       ),
       cell: ({ row }) => (
         <span className='tabular-nums text-muted-foreground'>

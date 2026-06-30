@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { Button } from '@/components/ui/button'
@@ -46,8 +46,27 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
   )
 
   const slugValid = /^[a-z0-9][a-z0-9-]*$/.test(slug)
+
+  // Live availability check (debounced): the slug is the PK, so a taken slug
+  // (even archived) can't be reused — warn before submit.
+  const [debouncedSlug, setDebouncedSlug] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSlug(slug), 400)
+    return () => clearTimeout(t)
+  }, [slug])
+  const slugCheck = useQuery({
+    ...trpc.invites.slugAvailable.queryOptions({ slug: debouncedSlug }),
+    enabled: debouncedSlug.length > 0 && /^[a-z0-9][a-z0-9-]*$/.test(debouncedSlug),
+  })
+  const slugTaken =
+    slugValid && debouncedSlug === slug && slugCheck.data?.available === false
+
   const canSave =
-    name.trim().length > 0 && slug.length > 0 && slugValid && !create.isPending
+    name.trim().length > 0 &&
+    slug.length > 0 &&
+    slugValid &&
+    !slugTaken &&
+    !create.isPending
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -96,6 +115,10 @@ export function NewLinkDialog({ trigger }: { trigger?: React.ReactNode }) {
             {slug.length > 0 && !slugValid ? (
               <p className='text-xs text-destructive'>
                 Use minúsculas, dígitos e hífens (sem hífen inicial).
+              </p>
+            ) : slugTaken ? (
+              <p className='text-xs text-destructive'>
+                Esse slug já está em uso, escolha outro.
               </p>
             ) : null}
           </div>

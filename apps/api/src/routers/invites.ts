@@ -115,6 +115,16 @@ export const invitesRouter = router({
       return withUrl(detail);
     }),
 
+  // ── SLUG AVAILABILITY (live check while typing in the create form) ──────────
+  // The slug is the PK, so an archived link still reserves it → not available.
+  slugAvailable: publicProcedure
+    .input(z.object({ slug: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const store = new InviteLinkStore({ db: ctx.db });
+      const existing = await store.get(ctx.accountId, input.slug);
+      return { available: existing === null };
+    }),
+
   // ── CREATE (slug chosen by the client) ──────────────────────────────────────
   create: publicProcedure.input(createInviteInput).mutation(async ({ ctx, input }) => {
     const store = new InviteLinkStore({ db: ctx.db });
