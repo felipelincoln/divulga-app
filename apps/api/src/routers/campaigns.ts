@@ -587,7 +587,17 @@ export const campaignsRouter = router({
               status: true,
               reason: true,
               createdAt: true,
-              campaign: { select: { name: true } },
+              campaign: {
+                select: {
+                  name: true,
+                  // cadence — to project the next-round ETA for in-progress rows.
+                  window: true,
+                  daysOfWeek: true,
+                  intervalMs: true,
+                  nextAllowedAt: true,
+                  account: { select: { timezone: true } },
+                },
+              },
               canonicalProduct: { select: { name: true, imageUrl: true } },
             },
           }),
@@ -673,6 +683,29 @@ export const campaignsRouter = router({
         clickGroups.map((c) => [`${c.batchId}:${c.canonicalProductId}`, c._count]),
       );
 
+      // Next-round ETA for the still-in-progress rows: the GCRA projection (same as
+      // nextDispatches) — an APPROXIMATION (the campaign's next round, memoized per
+      // campaign), so several pending rows of one campaign share it. null when the
+      // schedule is unreachable (paused / no active window).
+      const now = new Date();
+      const etaByCampaign = new Map<string, string | null>();
+      const etaForCampaign = (c: (typeof page)[number]['campaign'], id: string): string | null => {
+        if (etaByCampaign.has(id)) return etaByCampaign.get(id)!;
+        const tz = c.account?.timezone ?? 'America/Sao_Paulo';
+        const proj = estimateDelivery(
+          1,
+          now,
+          c.nextAllowedAt ?? null,
+          c.window as unknown as ScheduleWindow | null,
+          c.daysOfWeek,
+          c.intervalMs,
+          tz,
+        );
+        const eta = proj && proj[0] ? proj[0].toISOString() : null;
+        etaByCampaign.set(id, eta);
+        return eta;
+      };
+
       const items = msgs
         .map((m) => {
           const msgIds = m.jobIds
@@ -682,6 +715,7 @@ export const campaignsRouter = router({
           const clicks = m.canonicalProductId
             ? (clicksByKey.get(`${m.campaignId}:${m.canonicalProductId}`) ?? 0)
             : 0;
+          const status = activityStatus(m.status, m.reason, m.canonicalProductId);
           return {
             id: m.id,
             ts: m.createdAt.toISOString(),
@@ -689,9 +723,11 @@ export const campaignsRouter = router({
             campaignName: m.campaign.name,
             productName: m.canonicalProduct?.name ?? null,
             thumbUrl: m.canonicalProduct?.imageUrl ?? null,
-            status: activityStatus(m.status, m.reason, m.canonicalProductId),
+            status,
             views,
             clicks,
+            // projected dispatch time — only meaningful while the row is in progress.
+            eta: status === 'in_progress' ? etaForCampaign(m.campaign, m.campaignId) : null,
           };
         })
         .filter((r) => (statusFilter ? statusFilter.has(r.status) : true));

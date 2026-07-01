@@ -42,6 +42,8 @@ type ActivityRow = {
   status: string
   views: number
   clicks: number
+  /** projected next-round dispatch time (in_progress rows only); null otherwise. */
+  eta: string | null
 }
 
 type ActivityStatus =
@@ -120,6 +122,31 @@ function rel(ts: string): string {
   return `há ${Math.floor(h / 24)} d`
 }
 
+// Future dispatch estimate ("em ~2 min" / "hoje 14:32" / "amanhã 09:00" / "12/07 14:32").
+function formatEta(iso: string): string {
+  const d = new Date(iso)
+  const mins = Math.round((d.getTime() - Date.now()) / 60000)
+  if (mins <= 0) return 'em instantes'
+  if (mins < 60) return `em ~${mins} min`
+  const now = new Date()
+  const hhmm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  const tomorrow = new Date(now)
+  tomorrow.setDate(now.getDate() + 1)
+  if (sameDay(d, now)) return `hoje ${hhmm}`
+  if (sameDay(d, tomorrow)) return `amanhã ${hhmm}`
+  return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hhmm}`
+}
+
+// "há X min" for terminal rows; the projected dispatch ("em ~X min") while in progress.
+function whenLabel(row: ActivityRow): string {
+  if (row.status === 'in_progress' && row.eta) return formatEta(row.eta)
+  return rel(row.ts)
+}
+
 export function ActivityTab() {
   const trpc = useTRPC()
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
@@ -195,8 +222,15 @@ export function ActivityTab() {
       id: 'when',
       header: 'Quando',
       cell: ({ row }) => (
-        <span className='whitespace-nowrap text-sm text-muted-foreground'>
-          {rel(row.original.ts)}
+        <span
+          className={cn(
+            'whitespace-nowrap text-sm',
+            row.original.status === 'in_progress' && row.original.eta
+              ? 'text-foreground'
+              : 'text-muted-foreground'
+          )}
+        >
+          {whenLabel(row.original)}
         </span>
       ),
       enableSorting: false,
