@@ -111,9 +111,18 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
   return (
     <>
       <div className='flex flex-col gap-3 rounded-lg border bg-card p-4'>
-        {/* name + actions */}
+        {/* name + cadence (same size/spacing as the Números card title/number) */}
         <div className='flex items-start justify-between gap-2'>
-          <span className='line-clamp-1 font-medium'>{campaign.name}</span>
+          <div className='min-w-0'>
+            <div className='truncate font-medium'>{campaign.name}</div>
+            <div className='truncate text-xs text-muted-foreground'>
+              {formatCadence(
+                campaign.intervalMs,
+                campaign.intervalUnit,
+                campaign.window
+              )}
+            </div>
+          </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -158,11 +167,6 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-
-        {/* cadence line */}
-        <p className='-mt-1 text-sm text-muted-foreground'>
-          {formatCadence(campaign.intervalMs, campaign.intervalUnit, campaign.window)}
-        </p>
 
         {/* entry → exit avatars */}
         <div className='flex items-center gap-2'>
