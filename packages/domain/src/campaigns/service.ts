@@ -125,26 +125,48 @@ export async function listCampaigns(
   client: PrismaClient = prismaSingleton,
 ) {
   const limit = opts.limit ?? 50;
-  const rows = await withAccount(
+  return withAccount(
     accountId,
-    (tx) =>
-      tx.campaign.findMany({
+    async (tx) => {
+      const rows = await tx.campaign.findMany({
         where: {
           accountId,
           state: { not: "archived" },
           ...(opts.status ? { status: opts.status } : {}),
         },
-        // the list view shows the size of the exit-group + eligible-coupon sets.
-        include: { _count: { select: { groups: true, couponV2s: true } } },
+        // the card shows the exit groups (avatars) + eligible coupons (badges) + counts.
+        include: {
+          _count: { select: { groups: true, couponV2s: true } },
+          groups: { include: { group: { select: { id: true, subject: true } } } },
+          couponV2s: { include: { couponV2: { select: { id: true, name: true } } } },
+        },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
         ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
-      }),
+      });
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+
+      // entry group is a loose jid reference (no FK) — resolve the page's jids in one
+      // query and attach {id, subject} so the card can render its avatar.
+      const jids = [
+        ...new Set(page.map((c) => c.entryGroupJid).filter((j): j is string => !!j)),
+      ];
+      const entryGroups = jids.length
+        ? await tx.group.findMany({
+            where: { accountId, jid: { in: jids } },
+            select: { id: true, subject: true, jid: true },
+          })
+        : [];
+      const byJid = new Map(entryGroups.map((g) => [g.jid, { id: g.id, subject: g.subject }]));
+      const items = page.map((c) => ({
+        ...c,
+        entryGroup: c.entryGroupJid ? (byJid.get(c.entryGroupJid) ?? null) : null,
+      }));
+      return { items, nextCursor: hasMore ? page[page.length - 1]!.id : undefined };
+    },
     client,
   );
-  const hasMore = rows.length > limit;
-  const items = hasMore ? rows.slice(0, limit) : rows;
-  return { items, nextCursor: hasMore ? items[items.length - 1]!.id : undefined };
 }
 
 /** A campaign with its target groups + coupons (legacy + V2 ids). null when missing. */

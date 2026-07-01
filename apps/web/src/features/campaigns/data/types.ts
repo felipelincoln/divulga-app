@@ -18,6 +18,12 @@ export interface CampaignRow {
   intervalUnit: 'seconds' | 'minutes'
   /** the single entry group (@g.us) the campaign listens to; null = none yet. */
   entryGroupJid: string | null
+  /** the resolved entry group (id + subject) for its avatar; null = none set. */
+  entryGroup?: { id: string; subject: string } | null
+  /** exit groups (campaign_group join) — for the stacked avatars. */
+  groups?: { group: { id: string; subject: string } }[]
+  /** eligible coupons (campaign_coupon_v2 join) — for the badge overflow. */
+  couponV2s?: { couponV2: { id: string; name: string } }[]
   createdAt: string
   /** sizes of the exit-group + eligible-coupon sets (absent on optimistic rows). */
   _count?: { groups: number; couponV2s: number }
@@ -37,6 +43,18 @@ const WEEKDAY_ABBR = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
 export function formatInterval(intervalMs: number, unit: 'seconds' | 'minutes'): string {
   if (unit === 'seconds') return `a cada ${Math.round(intervalMs / 1000)} seg`
   return `a cada ${Math.round(intervalMs / 60_000)} min`
+}
+
+/** One-line cadence for the card: "A cada 10 min das 08:00 às 23:00" (or just the
+ *  interval when there's no window / 24/7). */
+export function formatCadence(
+  intervalMs: number,
+  unit: 'seconds' | 'minutes',
+  window: { start: string; end: string } | null
+): string {
+  const base = formatInterval(intervalMs, unit)
+  const cap = base.charAt(0).toUpperCase() + base.slice(1)
+  return window ? `${cap} das ${window.start} às ${window.end}` : cap
 }
 
 /** "24/7" when no window; else "08:00–22:00" with the days suffix when restricted.
