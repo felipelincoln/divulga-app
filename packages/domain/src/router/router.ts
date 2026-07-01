@@ -97,13 +97,10 @@ export class Router {
     for (;;) {
       const groupId = await this.reserveBestGroup(accountId, inviteLinkId, excluded);
       if (!groupId) {
+        // Invite click with no eligible group (capacity exhausted): the click is
+        // still recorded (sem_grupo_elegivel) and the caller sends the user to the
+        // wait page.
         await this.registerClick(accountId, inviteLinkId, source, null, true);
-        // NOTIF: `captacao_sem_grupo` (invite click with no eligible group =
-        // capacity exhausted) is in the docs (metricas L16, roteador L16) but has
-        // NO matching type in the catalog of 12 (tipos.ts). No emitter for now —
-        // define the type in the enum/catalog (entity=link_convite, severity
-        // warning) and then wire it here: notif.emit({type:'captacao_sem_grupo',
-        // entityRef: inviteLinkId}). Deferred to the catalog+integration phase.
         return { type: "no_group" };
       }
 

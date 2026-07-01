@@ -28,13 +28,11 @@ import {
   rebuildProductLink,
   registerSubidMap,
   registerSubidCampaignMap,
-  ShopeeError,
 } from "@divulga/shopee";
 import { captureInventoryItem } from "../inventory/index.js";
 import type { CanonicalProduct as ShopeeProduct } from "@divulga/shopee";
 import type { Job } from "@divulga/contracts";
 
-import { NOTIF_NOOP } from "../notifications/port.js";
 import { buildPost } from "../assembly/assemble.js";
 import type { CanonicalProduct as AssemblyProduct } from "../assembly/types.js";
 import { cooldownCycle, campaignJobId, roundKeyOf } from "./ids.js";
@@ -132,8 +130,8 @@ async function resolve(
  * and returns the short URL `/r/:batch/:group/:token` — that's what goes in the
  * post (the redirector 302s to the real link and counts the click). Idempotent
  * get-or-create per (campaign×group). Without `deps.wrapper` (default), returns
- * the raw link unchanged (graceful degradation). batch_id = campaign_id
- * (metricas.md §atribuição).
+ * the raw link unchanged (graceful degradation). batch_id = campaign_id (click
+ * attribution).
  */
 async function wrapForTracking(
   deps: PipelineDeps,
@@ -172,18 +170,13 @@ async function groupLink(
     return wrapForTracking(deps, e, canonicalProductId, groupId, generic);
   }
   try {
-    // subId2 = the SAME derivation that goes in the link (safeSubId of groupId).
-    // The Shopee report returns this subId2 in utmContent; reconciliation calls
-    // readSubidMap(accountId, subId2) to recover the group. Without registering
-    // the map, ALL own-campaign commission falls into "unattributed". We register
-    // BEFORE generating the link (append-only/idempotent; ON CONFLICT DO NOTHING).
+    // subId1=campaign, subId2=group go INTO the affiliate link as Shopee sub_ids,
+    // so the account's own Shopee affiliate dashboard reports performance per
+    // campaign/group. We persist the (namespaced) subId→entity maps append-only
+    // BEFORE generating the link (idempotent; ON CONFLICT DO NOTHING).
     const subId2Group = safeSubId(groupId);
     const subId1Campaign = safeSubId(e.campaign.campaignId);
     await registerSubidMap(e.accountId, subId2Group, groupId, deps.db);
-    // subId1 = safeSubId(campaign_id) is namespaced/lossy → write the inverse map
-    // subId1→campaign_id (append-only) so reconciliation can resolve the campaign
-    // from the Shopee report. Without this, commission would attribute by the raw
-    // subId. (C9)
     await registerSubidCampaignMap(e.accountId, subId1Campaign, e.campaign.campaignId, deps.db);
     const { shortLink } = await getOrCreateAffiliateLink(
       {
@@ -201,16 +194,8 @@ async function groupLink(
     );
     return wrapForTracking(deps, e, canonicalProductId, groupId, shortLink);
   } catch (err) {
-    // ACCOUNT KEYS failed IN OPERATION (they were active) → warn the user and
-    // pause the campaign (never silently fall back to generic). Additive side
-    // effect: the notification is best-effort and the original throw PROPAGATES
-    // unchanged (rollback).
-    if (err instanceof ShopeeError && err.kind === "invalid_keys") {
-      await (deps.notif ?? NOTIF_NOOP).emit({
-        type: "shopee_keys_failed",
-        entityRef: e.accountId,
-      });
-    }
+    // ACCOUNT KEYS failed IN OPERATION (they were active): never silently fall
+    // back to generic — the original throw PROPAGATES unchanged (rollback).
     throw err;
   }
 }
@@ -301,19 +286,10 @@ export async function processLink(
     alreadyProcessed: false,
   };
 
-  // Step A — resolve.
+  // Step A — resolve. A transient Shopee failure returns `transient_error`
+  // (the campaign re-enqueues); `link_invalid` is a normal bad-link edge outcome.
   const res = await resolve(deps, e.accountId, e.rawLink);
   if (!res.ok) {
-    // NOTIFICATION (additive side effect): a Shopee transient failure = the link
-    // didn't resolve now → "resolution unavailable" (entity=campaign; re-enqueue
-    // manually). Coalesces within the catalog window. `link_invalid` is a normal
-    // edge outcome (bad user link) and does NOT notify.
-    if (res.outcome === "transient_error") {
-      await (deps.notif ?? NOTIF_NOOP).emit({
-        type: "resolution_unavailable",
-        entityRef: e.campaign.campaignId,
-      });
-    }
     return { ...empty, outcome: res.outcome };
   }
   const { canonicalProductId, product } = res;
@@ -321,15 +297,8 @@ export async function processLink(
   // Step C — target groups (already filtered in the snapshot).
   const groups = e.campaign.groups;
   if (groups.length === 0) {
-    // resolved but no coverage → ❌ "no coverage" reaction.
-    // NOTIF: `group_uncovered` is NOT wired here. The catalog gate requires a JOB
-    // already closed `no_coverage` in the group, which only arises when the
-    // campaign has a target group but no chip covers it — a transition
-    // produced by the coverage sweep (chips/coverage.ts), not in the pipeline
-    // (which here never even writes a job since there's no group). Wire it on the
-    // edge that closes `no_coverage`, calling
-    // emit({type:'group_uncovered', entityRef: groupId}) — emit() itself
-    // re-checks the gate. Deferred.
+    // resolved but no coverage → ❌ "no coverage" reaction. Nothing is enqueued
+    // (no target group), so no job is written.
     return { ...empty, outcome: "resolved", canonicalProductId, expectedGroups: 0 };
   }
 

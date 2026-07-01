@@ -226,16 +226,6 @@ export const configRouter = router({
       // invalidate so the next conversion reflects the new state.
       invalidateShopeeAccount(ctx.accountId);
 
-      // (3) TRANSITION active → non-active WHILE IN OPERATION → pauses + notifies
-      //     ("reconnect your keys"). never-had-access is silent (generic default
-      //     path). (integracao-shopee §Ciclo de vida.)
-      if (key.state === "active" && newState !== "active") {
-        await ctx.notif.emit({
-          type: "shopee_keys_failed",
-          entityRef: ctx.accountId,
-        });
-      }
-
       return {
         state: updated.state,
         lastVerification: updated.healthCheckAt,

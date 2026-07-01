@@ -206,13 +206,6 @@ enum ClickType {
   acquisition
 }
 
-/// Estado da comissão (metricas).
-enum CommissionState {
-  live
-  validated
-  cancelled
-}
-
 /// Cobertura do recibo de leitura (recibo sob socket instável = low).
 enum ReceiptCoverage {
   normal
@@ -222,28 +215,6 @@ enum ReceiptCoverage {
 /// Critério do roteador de convite (roteador-de-convite).
 enum InviteCriterion {
   least_full
-}
-
-/// Severidade de notificação.
-enum NotificationSeverity {
-  info
-  warning
-  error
-}
-
-/// Tipos de notificação in-app (consolida os "avisa o usuário" — 01-data §14).
-enum NotificationType {
-  group_discovered
-  chip_dropped
-  chip_logged_out
-  chip_parked
-  shopee_keys_failed
-  dispatch_uncertain
-  revert_partial
-  resolution_unavailable
-  quota_near
-  group_without_admin_chip
-  group_deleted_pending
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -300,14 +271,11 @@ model Account {
   dailyBalances          DailyBalance[]
   redirectWrappers       RedirectWrapper[]
   clickEvents            ClickEvent[]
-  commissions            Commission[]
-  offPlatformCommissions OffPlatformCommission[]
   readReceipts           ReadReceipt[]
   inviteLinks            InviteLink[]
   inviteClickEvents      InviteClickEvent[]
   inviteLinkGroups       InviteLinkGroup[]
   groupInviteCaches      GroupInviteCache[]
-  notifications          Notification[]
   forceActions           ForceAction[]
   revertBatches          RevertBatch[]
   ingestionDedups        IngestionDedup[]
@@ -1202,50 +1170,8 @@ model ClickEvent {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// 12. COMISSÃO + RECIBO
+// 12. RECIBO
 // ════════════════════════════════════════════════════════════════════════════
-
-/// Reconciliação idempotent por conversionId.
-model Commission {
-  conversionId String  @id @map("conversion_id")
-  accountId    String  @map("account_id")
-  account      Account @relation(fields: [accountId], references: [id])
-
-  campaignId String @map("campaign_id") // IMUTÁVEL após 1ª atribuição
-  groupId    String @map("group_id")
-
-  liveRevenue      Decimal  @default(0) @map("receita_ao_vivo") @db.Decimal(12, 2)
-  validatedRevenue Decimal? @map("receita_validada") @db.Decimal(12, 2)
-
-  state    CommissionState @default(live)
-  windowAt DateTime        @map("window_at")
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([accountId, campaignId])
-  @@index([accountId, groupId])
-  @@map("commission")
-}
-
-/// Bucket não-atribuído.
-model OffPlatformCommission {
-  id        String  @id @default(uuid(7))
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-
-  windowStart          DateTime @map("window_start")
-  windowEnd            DateTime @map("window_end")
-  totalValidatedReport Decimal  @map("total_validated_report") @db.Decimal(12, 2)
-  attributedOurs       Decimal  @map("attributed_ours") @db.Decimal(12, 2)
-  restOutside          Decimal  @map("rest_outside") @db.Decimal(12, 2)
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  @@index([accountId])
-  @@map("off_platform_commission")
-}
 
 /// Append-only na borda (onReceipts). Piso de alcance, NÃO censo.
 model ReadReceipt {
@@ -1413,34 +1339,7 @@ model InviteClickEvent {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// 14. NOTIFICAÇÕES
-// ════════════════════════════════════════════════════════════════════════════
-
-model Notification {
-  id        String  @id @default(uuid(7))
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-
-  type     NotificationType
-  severity NotificationSeverity @default(info)
-  title    String
-  body     String
-  payload  Json?
-
-  /// Chave de dedup (mesmo event não vira 2 notificações). 01-data §14.
-  dedupKey String? @map("dedup_key")
-
-  read Boolean @default(false)
-
-  createdAt DateTime @default(now()) @map("created_at")
-
-  @@unique([accountId, dedupKey])
-  @@index([accountId, read, createdAt])
-  @@map("notification")
-}
-
-// ════════════════════════════════════════════════════════════════════════════
-// 15. CONTROLES — AUDITORIA
+// 14. CONTROLES — AUDITORIA
 // ════════════════════════════════════════════════════════════════════════════
 
 /// Override explícito e auditado (Forçar).

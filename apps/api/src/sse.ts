@@ -5,20 +5,15 @@
 //   /stream/chips/:id/session   → raw QR + open + logged_out + parked
 //   /stream/chips               → live balance + session status of all chips
 //   /stream/disparos/:id        → live send status per group (N/M)
-//   /stream/notificacoes        → in-app notification push  (ALREADY LIVE via hub)
 //
-// The NOTIFICATIONS channel is wired NOW to the domain's `hub.onNotificacao`
-// (the notifications module is already done). The other channels are functional
-// (SSE handshake + heartbeat + internal `SseBus` bus) but their runtime event
-// SOURCES (transport's onQr, orchestration's balance debit, the queue's terminal
-// feedback) do not yet exist in-process: marked // WIRE-RUNTIME. Once
-// orchestration/transport publish to those topics via `bus.publicar(...)`, the
-// already-connected clients receive them without changing the edge.
+// The channels are functional (SSE handshake + heartbeat + internal `SseBus`
+// bus) but their runtime event SOURCES (transport's onQr, orchestration's
+// balance debit, the queue's terminal feedback) do not yet exist in-process:
+// marked // WIRE-RUNTIME. Once orchestration/transport publish to those topics
+// via `bus.publicar(...)`, the already-connected clients receive them without
+// changing the edge.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-
-import { onNotification } from "@divulga/domain";
-import type { NotificationEvent } from "@divulga/domain";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Internal bus: string topic → set of open SSE connections.
@@ -91,7 +86,6 @@ export const Topics = {
   chipSession: (chipId: string) => `chip:${chipId}:session`,
   chipsAll: () => `chips:all`,
   blast: (blastId: string) => `disparo:${blastId}`,
-  notifications: () => `notificacoes`,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -155,17 +149,6 @@ export interface RegisterSseOpts {
 
 export function registerSse(app: FastifyInstance, opts: RegisterSseOpts = {}): void {
   const bus = opts.bus ?? sseBus;
-
-  // ── /stream/notificacoes — ALREADY LIVE (domain hub) ──────────────────────
-  app.get("/stream/notificacoes", (req, reply) => {
-    const channel = openSseChannel(req, reply);
-    // Wires DIRECTLY to the domain's notifications hub: every emission (created /
-    // coalesced / resolved / read) arrives here in real time.
-    const off = onNotification((e: NotificationEvent) => {
-      channel.send(e.kind, e);
-    });
-    req.raw.on("close", off);
-  });
 
   // ── /stream/chips/:id/session — raw QR + open + logged_out + parked ───────
   // WIRE-RUNTIME: the SOURCE (the chip Transport's onQr/onOpen/onLoggedOut) is

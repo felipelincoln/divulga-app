@@ -22,15 +22,11 @@ import type { SigningMaterial } from "./signature.js";
 import type {
   CentralClient,
   AccountClient,
-  ShopeeConversion,
-  CommissionReportMode,
   ShopeeClient,
 } from "./client.js";
 import {
-  bodyConversionReport,
   bodyGenerateShortLink,
   bodyProductOffer,
-  bodyValidatedReport,
   errorCode,
   ENDPOINT_BR,
   ERR_RATE_LIMIT,
@@ -40,7 +36,6 @@ import {
 } from "./graphql.js";
 import type {
   ProductOfferNode,
-  ReportResponseGraphQL,
   GraphQLResponse,
 } from "./graphql.js";
 import type { TokenBucket } from "./token-bucket.js";
@@ -252,78 +247,6 @@ class RealAccount implements AccountClient {
     }
     return short;
   }
-
-  async pullCommissionReport(p: {
-    since: Date;
-    until: Date;
-    mode: CommissionReportMode;
-  }): Promise<readonly ShopeeConversion[]> {
-    const out: ShopeeConversion[] = [];
-    let scrollId: string | undefined;
-
-    do {
-      // live: window [since,until] in seconds. validated: NO window — the
-      // validatedReport takes no time args and scans the WHOLE validated set by
-      // scrollId (since/until are ignored here; reconciliation is idempotent by
-      // conversionId).
-      const body =
-        p.mode === "validado"
-          ? bodyValidatedReport(scrollId)
-          : bodyConversionReport(unixSec(p.since), unixSec(p.until), scrollId);
-
-      // Re-sign on EACH page (fresh timestamp). Signs with the ACCOUNT keys.
-      const material: SigningMaterial = this.keys;
-      const ass = signRequest(material, body, this.now());
-
-      // // VALIDAR-E2E: real POST against ENDPOINT_BR.
-      const resp = await this.transport(ENDPOINT_BR, ass.headers, ass.payload);
-
-      // gateway 5xx = transient (the campaign/scheduler reschedules), NOT a key
-      // failure — does not pause the account over an endpoint hiccup.
-      if (resp.status >= 500) {
-        throw new ShopeeError("transient_error", `commission report 5xx (${resp.status})`);
-      }
-
-      const gql = resp.json as GraphQLResponse<ReportResponseGraphQL>;
-      const code = errorCode(gql);
-      if (code != null) {
-        // auth/no-access errors → key signal (invalid_keys).
-        throw errorFromConversionCode(code);
-      }
-
-      const pg = gql.data?.conversionReport ?? gql.data?.validatedReport;
-      for (const n of pg?.nodes ?? []) {
-        out.push({
-          conversionId: n.conversionId,
-          utmContent: n.utmContent ?? "",
-          liveRevenue: parseReais(n.totalCommission),
-          // In validatedReport `totalCommission` IS ALREADY the validated
-          // commission (the whole report is the validated set); there is no
-          // `validatedCommission` field. Live has no validated revenue.
-          validatedRevenue:
-            p.mode === "validado" ? parseReais(n.totalCommission) : null,
-        });
-      }
-      scrollId =
-        pg?.pageInfo.hasNextPage && pg.pageInfo.scrollId
-          ? pg.pageInfo.scrollId
-          : undefined;
-    } while (scrollId);
-
-    return out;
-  }
-}
-
-/** Unix in SECONDS (Shopee uses seconds; the report window is in seconds). */
-function unixSec(d: Date): number {
-  return Math.floor(d.getTime() / 1000);
-}
-
-/** Reais (string "12.34") → number; missing/NaN → 0. */
-function parseReais(v: string | null | undefined): number {
-  if (v == null) return 0;
-  const n = Number.parseFloat(v);
-  return Number.isFinite(n) ? n : 0;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -335,7 +258,7 @@ function parseReais(v: string | null | undefined): number {
  * to the right `ShopeeError`. Every conversion failure is classified SEPARATELY
  * from the 3 product outcomes — it is the "key signal" that the producer
  * consumes on its own (integracao-shopee §Conversão / §Ciclo de vida):
- *  - 10030 rate-limit on the ACCOUNT keys = key failure → pause+notify (does NOT
+ *  - 10030 rate-limit on the ACCOUNT keys = key failure → pause (does NOT
  *    silently fall back to generic; otherwise it would strip the account's commission).
  *  - 10035 no-access = Open API not approved → invalid keys (pause).
  *  - 10020/10024 invalid sign = signature → invalid keys (pause).

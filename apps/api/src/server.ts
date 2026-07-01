@@ -7,8 +7,7 @@
 // Assembly:
 //  - fastifyTRPCPlugin under /trpc, with a per-request createContext (injects
 //    {req,res} → ctx.accountId/idempotencyKey/deps).
-//  - registerSse: the 4 SSE routes (notifications ALREADY FUNCTIONAL via hub;
-//    chips/blasts WIRE-RUNTIME via sseBus).
+//  - registerSse: the 3 SSE routes (chips/blasts WIRE-RUNTIME via sseBus).
 //  - errorHandler: maps non-tRPC errors to the envelope { error:{code,message} }.
 
 import Fastify from "fastify";

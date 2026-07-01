@@ -1,8 +1,7 @@
 // @divulga/api — tRPC CONTEXT.
 //
 // Assembles the `ctx` for EVERY request: implicit account (single-workspace, no
-// auth) + the PrismaClient (@divulga/db) + the WIRED domain DEPS (notifications
-// bound to the real module + the hub for SSE; shopee/transport for the actions).
+// auth) + the PrismaClient (@divulga/db) + the REAL Shopee client for the actions.
 // The routers and actions DON'T rebuild anything — they take it all from here.
 //
 // 03-api-contratos §Convenções: "conta_id é implícito no servidor (injetado por
@@ -20,68 +19,12 @@ import type { PrismaClient } from "@divulga/db";
 import { createShopeeFromEnv } from "@divulga/shopee";
 import type { ShopeeClient } from "@divulga/shopee";
 
-import {
-  emit as emitNotification,
-  resolve as resolveNotification,
-  hub as notificationHub,
-  NOTIF_NOOP,
-} from "@divulga/domain";
-import type {
-  NotificationsDeps,
-  NotificationsPort,
-  NotificationHub,
-} from "@divulga/domain";
-
-/**
- * Builds a `NotificationsPort` ALREADY BOUND to the account from the real
- * module's deps (`emit`/`resolve`). It's the narrow facade that the domain
- * emitters (revert, etc.) receive as an optional dep. Best-effort: does NOT
- * propagate throws — emitting a notification is a side effect, never a critical path.
- */
-export function createNotificationsPort(
-  deps: NotificationsDeps,
-  accountId: string,
-): NotificationsPort {
-  return {
-    async emit(e) {
-      try {
-        await emitNotification(deps, accountId, {
-          type: e.type,
-          entityRef: e.entityRef,
-          severity: e.severity,
-          title: e.title,
-          body: e.body,
-          dedupKey: e.dedupKey,
-          payload: e.payload,
-        });
-      } catch {
-        /* best-effort */
-      }
-    },
-    async resolve(e) {
-      try {
-        await resolveNotification(deps, accountId, {
-          type: e.type,
-          entityRef: e.entityRef,
-          dedupKey: e.dedupKey,
-        });
-      } catch {
-        /* best-effort */
-      }
-    },
-  };
-}
-
 /** Domain deps wired once and reused across requests (same process). */
 export interface DomainDeps {
   /** Shared PrismaClient. */
   db: PrismaClient;
   /** REAL Shopee client (always real; built from the environment). */
   shopee: ShopeeClient;
-  /** Notifications module deps (db + process hub). */
-  notificationsDeps: NotificationsDeps;
-  /** Notification event hub — source of the SSE /stream/notificacoes. */
-  notificationHub: NotificationHub;
 }
 
 /** Overrides for tests (injects fakes without standing up infra). */
@@ -94,12 +37,7 @@ export interface CreateContextOpts {
 export function createDomainDeps(overrides: Partial<DomainDeps> = {}): DomainDeps {
   const db = overrides.db ?? prismaSingleton;
   const shopee = overrides.shopee ?? createShopeeFromEnv();
-  const hub = overrides.notificationHub ?? notificationHub;
-  const notificationsDeps: NotificationsDeps = overrides.notificationsDeps ?? {
-    db,
-    hub,
-  };
-  return { db, shopee, notificationsDeps, notificationHub: hub };
+  return { db, shopee };
 }
 
 /** Context available in every procedure. */
@@ -108,12 +46,6 @@ export interface Context {
   accountId: string;
   db: PrismaClient;
   shopee: ShopeeClient;
-  /** Notifications module deps (for list/mark/count). */
-  notificationsDeps: NotificationsDeps;
-  /** Notifications port already bound to the account (for the domain actions). */
-  notif: NotificationsPort;
-  /** Event hub (SSE). */
-  notificationHub: NotificationHub;
   /** Idempotency-Key from the header (external-effect mutations). May be undefined. */
   idempotencyKey?: string;
   /** Access to the Fastify request/reply when present (SSE/headers). */
@@ -141,9 +73,6 @@ export function makeCreateContext(deps: DomainDeps, defaultAccountId = DEFAULT_A
       accountId,
       db: deps.db,
       shopee: deps.shopee,
-      notificationsDeps: deps.notificationsDeps,
-      notif: createNotificationsPort(deps.notificationsDeps, accountId),
-      notificationHub: deps.notificationHub,
       idempotencyKey: readIdempotencyKey(args.req),
       req: args.req,
       res: args.res,
@@ -158,4 +87,4 @@ export function createContextDirect(opts: CreateContextOpts = {}): Context {
 }
 
 // Re-exports for the convenience of the routers/actions.
-export { NOTIF_NOOP, DEFAULT_ACCOUNT };
+export { DEFAULT_ACCOUNT };

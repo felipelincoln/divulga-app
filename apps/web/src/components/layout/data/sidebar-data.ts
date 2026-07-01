@@ -2,8 +2,6 @@ import {
   LayoutDashboard,
   Megaphone,
   Zap,
-  Bell,
-  TrendingUp,
   Smartphone,
   Users,
   Ticket,
@@ -37,8 +35,6 @@ export const sidebarData: SidebarData = {
         { title: 'Início', url: '/', icon: LayoutDashboard },
         { title: 'Campanhas', url: '/campaigns', icon: Megaphone },
         { title: 'Disparo rápido', url: '/blast', icon: Zap },
-        { title: 'Notificações', url: '/notifications', icon: Bell },
-        { title: 'Métricas', url: '/metrics', icon: TrendingUp },
       ],
     },
     {

@@ -3,25 +3,20 @@
 // The consumption model is PULL: the chip calls `queue.reserveNext({ coveredGroups })`
 // and only pulls jobs from the groups it covers. A CAMPAIGN job in a group without a
 // curated chip is claimable but NOBODY covers it — it would stay pending forever.
-// Without this sweep that orphan job is DEAD state and:
-//   - the `emit('group_discovered')` gate (which queries terminal_reason='no_coverage')
-//     never passes → the notification never fires;
-//   - the link-status would stall on an eternal ⌛ (the terminal never arrives for
-//     that group).
+// Without this sweep that orphan job is DEAD state and the link-status would stall
+// on an eternal ⌛ (the terminal never arrives for that group).
 //
 // This tick (sibling of the Reaper, same wall-clock loop) detects the claimable
 // campaign job in a group WITHOUT coverage (no group_assignment with a primary
 // chip) and:
 //   1. CLOSES it terminally `state='not_delivered', terminal_reason='no_coverage'`
-//      (unblocks the group_discovered gate — it can never be claimed without a chip);
+//      (it can never be claimed without a chip);
 //   2. DECREMENTS `expected_groups` of the matching campaign_link_status row and
 //      RE-CHECKS the closing CAS — so the link closes ⚠️/❌ without waiting for the
-//      impossible (nothing is lost silently: the group shows up as discovered in the
-//      UI via the notification, not as an eternal ⌛). When coverage returns, the
-//      job re-enters as a NEW cycle (re-reserved by the pipeline).
+//      impossible. When coverage returns, the job re-enters as a NEW cycle
+//      (re-reserved by the pipeline).
 //
-// Returns the newly-discovered groups for the edge to emit `group_discovered`
-// (emit() itself rechecks the gate — now true because we just marked it).
+// Returns the newly-discovered (now-covered) groups.
 
 import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";

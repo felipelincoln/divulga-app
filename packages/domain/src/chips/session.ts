@@ -27,8 +27,6 @@ import type {
 } from "@divulga/contracts";
 import type { LabeledTransport } from "@divulga/transport";
 
-import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
-
 const STABLE_MS = 30_000;
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_CAP_MS = 60_000;
@@ -59,20 +57,10 @@ export interface ChipSessionDeps {
   discardCredential: (e: LoggedOutEvent) => Promise<void>;
   /** Notifies the user (chip_deslogado / chip_estacionado). */
   notify: (type: "chip_logged_out" | "chip_parked") => void;
-  /**
-   * In-app notifications port (additive side effect). Default = no-op.
-   * - transient/replaced/restart drop → emits `chip_caiu` (a blinking alarm);
-   * - reconnection (onOpen) → RESOLVES `chip_caiu` (auto-resolve of the opposite state);
-   * - terminal logout → `chip_deslogado`; reconnect ceiling → `chip_estacionado`.
-   * Requires `chipId` for the deep-link target entity.
-   */
-  notif?: NotificationsPort;
-  /** chip id — the notifications' entidadeRef. */
-  chipId?: string;
   /** Wakes the consumption loop when the session opens. */
   wakeConsumption: () => void;
   /**
-   * Appends a chip ACTIVITY event (the Registros log) — separate from notifications.
+   * Appends a chip ACTIVITY event (the Registros log).
    * Session transitions: first open vs reconnect are distinguished, and every drop
    * carries its reason ("por que o chip caiu"). Best-effort (the impl never throws).
    */
@@ -94,8 +82,6 @@ export class ChipSession {
   private readonly now: () => Date;
   private readonly schedule: (ms: number, fn: () => void) => void;
   private readonly rng: () => number;
-  private readonly notif: NotificationsPort;
-  private readonly chipId: string | undefined;
   private readonly unsubs: Array<() => void> = [];
 
   constructor(deps: ChipSessionDeps) {
@@ -103,20 +89,6 @@ export class ChipSession {
     this.now = deps.now ?? (() => new Date());
     this.schedule = deps.schedule ?? ((ms, fn) => void setTimeout(fn, ms));
     this.rng = deps.rng ?? Math.random;
-    this.notif = deps.notif ?? NOTIF_NOOP;
-    this.chipId = deps.chipId;
-  }
-
-  /** Emits a chip notification (only when a chipId is wired). Best-effort. */
-  private notifyChip(type: "chip_dropped" | "chip_logged_out" | "chip_parked"): void {
-    if (this.chipId === undefined) return;
-    void this.notif.emit({ type, entityRef: this.chipId });
-  }
-
-  /** AUTO-RESOLVE: the chip reconnected → resolves the open `chip_caiu` alarm. */
-  private resolveDrop(): void {
-    if (this.chipId === undefined) return;
-    void this.notif.resolve({ type: "chip_dropped", entityRef: this.chipId });
   }
 
   currentState(): SessionState {
@@ -169,8 +141,6 @@ export class ChipSession {
     this.consecutiveReconnects = 0;
     this.openSinceMs = this.now().getTime();
     await this.setState("open", e.phone);
-    // AUTO-RESOLVE: opened again → the `chip_caiu` alarm (transient drop) clears.
-    this.resolveDrop();
     this.deps.recordEvent?.(
       wasReconnect ? "session_reconnect" : "session_open",
       wasReconnect ? "Reconectou" : "Conectado"
@@ -206,7 +176,6 @@ export class ChipSession {
         await this.setState("logged_out");
         await this.deps.discardCredential(e);
         this.deps.notify("chip_logged_out");
-        this.notifyChip("chip_logged_out"); // terminal: asks for a new QR (no auto-resolve).
         return; // does NOT reconnect
 
       case "replaced":
@@ -215,15 +184,14 @@ export class ChipSession {
           await this.park();
           return;
         }
-        // Number dropped but will try to come back → `chip_caiu` alarm (auto-resolves on open).
-        this.notifyChip("chip_dropped");
+        // Number dropped but will try to come back (reconnects; auto-recovers on open).
         this.deps.recordEvent?.("session_drop", "Conflito de sessão (440)");
         this.consecutiveReconnects += 1;
         await this.reconnect(0);
         return;
 
       case "restart":
-        this.notifyChip("chip_dropped"); // 515: dropped, reconnects now (auto-resolves on open).
+        // 515: dropped, reconnects now.
         this.deps.recordEvent?.("session_drop", "Stream reiniciado (515)");
         await this.reconnect(0);
         return;
@@ -235,8 +203,6 @@ export class ChipSession {
           await this.park();
           return;
         }
-        // Transient drop: a blinking alarm → coalesces into "1 (×N)"; resolves on open.
-        this.notifyChip("chip_dropped");
         this.deps.recordEvent?.(
           "session_drop",
           `Queda transitória (tentativa ${this.consecutiveReconnects})`
@@ -264,10 +230,6 @@ export class ChipSession {
   private async park(): Promise<void> {
     await this.setState("parked");
     this.deps.notify("chip_parked");
-    // Promotes the transient `chip_caiu` alarm to the terminal `chip_estacionado`
-    // state: resolves the drop (no longer blinks) and emits the parking notice.
-    this.resolveDrop();
-    this.notifyChip("chip_parked");
     await this.deps.transport.destroy();
   }
 

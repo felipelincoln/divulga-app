@@ -19,25 +19,6 @@ import type { SecureThumbnail } from "./anti-ssrf.js";
 import type { ResolutionOutcome, CanonicalPair, SubIds } from "./types.js";
 
 /**
- * A normalized conversion from the Shopee report (conversionReport /
- * validatedReport). `utmContent` carries the subIds concatenated by hyphen
- * (subId1-subId2-…); reconciliation (@divulga/domain) does the positional parse.
- * `validatedRevenue` present ⇒ Shopee VALIDATED; absent/null ⇒ live projection.
- *
- * Structurally identical to the `ShopeeConversion` that `reconcileCommission`
- * consumes (metricas) — a clean seam without coupling domain↔shopee by type.
- */
-export interface ShopeeConversion {
-  readonly conversionId: string;
-  readonly utmContent: string;
-  readonly liveRevenue: number;
-  readonly validatedRevenue?: number | null;
-}
-
-/** Report pull mode: live (projection) or validated (confirmed). */
-export type CommissionReportMode = "live" | "validado";
-
-/**
  * CENTRAL KEY client — read-only. Resolves/validates a product and fetches the
  * secure thumbnail. Has NO `generateAffiliateLink`: the separation is physical,
  * not conventional. The `generatesLink` flag is ALWAYS `false` here (assertable
@@ -73,22 +54,10 @@ export interface AccountClient {
    * Converts the product into an affiliate link UNDER the account
    * (`generateShortLink`), injecting `subId1`=campaign and `subId2`=group.
    * Commission accrues to the account. Re-signs on every call (fresh timestamp).
-   * Throws `invalid_keys` if the account keys failed (→ the campaign pauses and
-   * notifies, never silently falling back to generic).
+   * Throws `invalid_keys` if the account keys failed (→ the campaign pauses,
+   * never silently falling back to generic).
    */
   generateAffiliateLink(product: CanonicalPair, subIds: SubIds): Promise<string>;
-
-  /**
-   * Pulls the ACCOUNT's commission report (`conversionReport` live /
-   * `validatedReport` confirmed), paginated by `scrollId`, signed with the
-   * account keys. Returns the normalized list that `reconcileCommission`
-   * consumes. Window ≤ 90d (integracao-shopee §Comissão).
-   */
-  pullCommissionReport(p: {
-    readonly since: Date;
-    readonly until: Date;
-    readonly mode: CommissionReportMode;
-  }): Promise<readonly ShopeeConversion[]>;
 }
 
 /**

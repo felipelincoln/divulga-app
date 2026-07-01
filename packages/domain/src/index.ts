@@ -52,16 +52,8 @@ export * from "./variables/index.js";
 // batch_id + revoke + revoke-on-confirm), idempotent.
 export * from "./controls/index.js";
 
-// METRICS module — read-only aggregations labeled by reliability (firm click,
-// lagging commission by conversionId, floor receipt) + funnel + capture.
-export * from "./metrics/index.js";
-
 // ROUTER module — invite: unlimited links (subset of groups), best-group with
 // optimistic reservation + invite_cache.
 export * from "./router/index.js";
-
-// NOTIFICATIONS module — in-app: 12 types, coalescence by dedup_key, auto-resolution
-// by opposite state, list/unread + NotificacoesPort port + hook for the SSE edge.
-export * from "./notifications/index.js";
 
 // (redirect lives in the subpath export @divulga/domain/redirect — used by apps/redirector)

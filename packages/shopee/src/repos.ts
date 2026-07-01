@@ -269,44 +269,6 @@ export async function registerSubidCampaignMap(
   );
 }
 
-/** Reads the campaign_id of a subId1 (to reconcile the commission report). */
-export async function readSubidCampaignMap(
-  accountId: string,
-  subid1: string,
-  client: PrismaClient = prismaSingleton,
-): Promise<string | null> {
-  return withAccount(
-    accountId,
-    async (tx) => {
-      const r = await tx.subidCampaignMap.findUnique({
-        where: { accountId_subid1: { accountId, subid1 } },
-        select: { campaignId: true },
-      });
-      return r?.campaignId ?? null;
-    },
-    client,
-  );
-}
-
-/** Reads the group of a subId2 (to reconcile the commission report). */
-export async function readSubidMap(
-  accountId: string,
-  subid2: string,
-  client: PrismaClient = prismaSingleton,
-): Promise<string | null> {
-  return withAccount(
-    accountId,
-    async (tx) => {
-      const r = await tx.subidMap.findUnique({
-        where: { accountId_subid2: { accountId, subid2 } },
-        select: { groupId: true },
-      });
-      return r?.groupId ?? null;
-    },
-    client,
-  );
-}
-
 // ────────────────────────────────────────────────────────────────────────────
 // helpers
 // ────────────────────────────────────────────────────────────────────────────

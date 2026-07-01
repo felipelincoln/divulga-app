@@ -29,7 +29,6 @@ import {
 import {
   composeHero,
   createShopeeFromEnv,
-  readSubidCampaignMap,
   parseImageRef,
   probeAccountKeys,
   transportFetch,
@@ -106,17 +105,12 @@ import {
   countBlastTerminal,
   resolveTerminalReservation,
   persistReceipts,
-  reconcileCommission,
-  registerOffPlatformCommission,
-  emit,
-  resolve,
   Router,
   type CadenceConfig,
   type InboundMsg,
   type PipelineDeps,
   type FinalReaction,
   type RevertDeps,
-  type NotificationsPort,
   type InviteTransportReader,
 } from "@divulga/domain";
 
@@ -180,31 +174,6 @@ export const PUBLISHER_NOOP: SsePublisher = {
   balance: () => {},
   blastTerminal: () => {},
 };
-
-// ───────────────────────────────────────────────────────────────────────────
-// NotificationsPort — account-bound edge adapter. The domain emitters (reaper
-// coverage sweeper → grupo_descoberto; pipeline → chaves_shopee/
-// resolucao_indisponivel) receive this MINIMAL port. Best-effort: NEVER
-// propagates a throw (a notification is a side effect, off the critical path).
-// ───────────────────────────────────────────────────────────────────────────
-function createNotifPort(accountId: string): NotificationsPort {
-  return {
-    async emit(e) {
-      try {
-        await emit({ db: prisma }, accountId, e);
-      } catch (err) {
-        console.error(`[${APP_NAME}] notif.emit ${e.type}`, err);
-      }
-    },
-    async resolve(e) {
-      try {
-        await resolve({ db: prisma }, accountId, e);
-      } catch (err) {
-        console.error(`[${APP_NAME}] notif.resolve ${e.type}`, err);
-      }
-    },
-  };
-}
 
 // ───────────────────────────────────────────────────────────────────────────
 // AbortSignal-cancelable sleep (shared by the clock-driven loops).
@@ -290,15 +259,13 @@ export interface ChipsRegistry {
 }
 
 // PIPELINE deps for per-ACCOUNT ingestion: real Shopee ALREADY holding the
-// account keys (C7 — memoized by accountId, short TTL), Prisma + notif. Without
-// it ingestion would resolve with the central-only facade and the affiliate
-// conversion would never generate a real link. Notif wires the account port
-// (chaves_shopee/resolucao_indisponivel).
+// account keys (C7 — memoized by accountId, short TTL) + Prisma. Without the
+// account keys ingestion would resolve with the central-only facade and the
+// affiliate conversion would never generate a real link.
 async function pipelineDepsOfAccount(accountId: string): Promise<PipelineDeps> {
   return {
     shopee: await shopeeForAccount(accountId),
     db: prisma,
-    notif: createNotifPort(accountId),
     // CLICK-TRACKING: wraps the real product link in the redirect_wrapper → the
     // post's link becomes the short URL `/r/:slug` (unguessable short slug =
     // key; idempotent get-or-create per campaign×group, inside withAccount/RLS).
@@ -1093,7 +1060,6 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
       });
       return g?.jid ?? null;
     },
-    notif: createNotifPort(accountId),
   };
 
   const runner = new ChipRunner({
@@ -1228,13 +1194,10 @@ export function startReaper(opts: {
   signal: AbortSignal;
   queue: Queue;
 }): { stop: () => void } {
-  // Injected notifications port: the reaper's coverage sweeper emits
-  // `grupo_descoberto` (and the post-send branch emits `despacho_incerto`).
   const reaper = new Reaper({
     db: prisma,
     queue: opts.queue,
     accountTz: opts.accountTz,
-    notif: createNotifPort(opts.accountId),
   });
   const loop = async (): Promise<void> => {
     while (!opts.signal.aborted) {
@@ -1242,88 +1205,6 @@ export function startReaper(opts: {
         await reaper.tick(opts.accountId);
       } catch (e) {
         console.error(`[${APP_NAME}] reaper`, e);
-      }
-      await sleep(opts.intervalMs, opts.signal);
-    }
-  };
-  void loop();
-  return { stop: () => {} }; // the root AbortSignal ends the while.
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-// COMMISSION SCHEDULER (C9) — pulls the ACCOUNT's Shopee report (live +
-// validated) and reconciles into `commission` (idempotent by conversionId). Only
-// runs with ACTIVE account keys (no keys → no affiliate → no report). The
-// reconciliation LOGIC is pure/idempotent (@divulga/domain); here only the
-// SCHEDULE + the paginated pull. Moving window ≤90d (7d covers last-click). Best-effort.
-// ───────────────────────────────────────────────────────────────────────────
-export function startCommissionScheduler(opts: {
-  accountId: string;
-  intervalMs: number;
-  signal: AbortSignal;
-}): { stop: () => void } {
-  const tick = async (): Promise<void> => {
-    const cc = await decryptedAccountKeys(opts.accountId);
-    if (!cc || cc.state !== "active") return; // no active keys → no report.
-
-    const shopee = createShopeeFromEnv({ accountKeys: cc.keys, accountKeysState: "active" });
-    if (!shopee.account) return; // central-only facade (defensive).
-
-    const until = new Date();
-    const since = new Date(until.getTime() - 7 * 86_400_000); // 7d moving window (≤90d).
-
-    // subId1 → internal campaign_id (append-only inverse map). The reconciliation
-    // resolves the group (subId2) via subid_mapa internally.
-    const resolveCampaign = async (subId1: string): Promise<string> =>
-      (await readSubidCampaignMap(opts.accountId, subId1)) ?? subId1;
-
-    // Pulls live and validated. The validated one advances the state live→validated
-    // and feeds the "off-platform" bucket (total validated vs. attributed).
-    // NB: the validatedReport has NO time window — it SWEEPS the ENTIRE validated
-    // set (since/until are ignored in that mode); the reconciliation is idempotent
-    // by conversionId, so re-sweeping is safe.
-    for (const mode of ["live", "validado"] as const) {
-      const conversions = await shopee.account.pullCommissionReport({ since, until, mode });
-
-      // Pre-resolves the subId1→campaign map for this pull's conversions (the
-      // reconciliation's resolver is SYNCHRONOUS; pre-loads it async here).
-      const map = new Map<string, string>();
-      for (const c of conversions) {
-        const sub1 = c.utmContent.split("-")[0]?.trim();
-        if (sub1 && !map.has(sub1)) map.set(sub1, await resolveCampaign(sub1));
-      }
-
-      await reconcileCommission(
-        opts.accountId,
-        { since, until, conversions },
-        {
-          campaignIdResolver: (subId1) => map.get(subId1) ?? subId1,
-          onAnomaly: (i) =>
-            console.warn(`[${APP_NAME}] commission attribution anomaly`, i),
-        },
-      );
-
-      // Off-platform bucket: validatedReport total vs. attributed.
-      if (mode === "validado") {
-        const totalValidated = conversions.reduce(
-          (acc, c) => acc + (c.validatedRevenue ?? 0),
-          0,
-        );
-        await registerOffPlatformCommission(
-          opts.accountId,
-          { since, until },
-          totalValidated,
-        );
-      }
-    }
-  };
-
-  const loop = async (): Promise<void> => {
-    while (!opts.signal.aborted) {
-      try {
-        await tick();
-      } catch (e) {
-        console.error(`[${APP_NAME}] scheduler-commission`, e);
       }
       await sleep(opts.intervalMs, opts.signal);
     }
@@ -1345,8 +1226,6 @@ export function startShopeeHealthCheck(opts: {
   intervalMs: number;
   signal: AbortSignal;
 }): { stop: () => void } {
-  const notif = createNotifPort(opts.accountId);
-
   const tick = async (): Promise<void> => {
     const keys = await prisma.accountShopeeKey.findMany({
       where: { accountId: opts.accountId },
@@ -1393,11 +1272,6 @@ export function startShopeeHealthCheck(opts: {
         prisma,
       );
       invalidateShopeeAccount(opts.accountId);
-
-      // active → non-active IN OPERATION → pauses + notifies.
-      if (key.state === "active" && newState !== "active") {
-        await notif.emit({ type: "shopee_keys_failed", entityRef: opts.accountId });
-      }
     }
   };
 
@@ -1521,7 +1395,6 @@ export function startInviteCacheScheduler(opts: {
 }): { stop: () => void } {
   const inviteTtlMs = opts.inviteTtlMs ?? 24 * 60 * 60 * 1000;
   const membersTtlMs = opts.membersTtlMs ?? 5 * 60 * 1000;
-  const notif = createNotifPort(opts.accountId);
   // One Router to reuse reconcileSpace (idempotent) over the group's links.
   const reader = createInviteReader(opts.accountId, opts.chipsRegistry);
   const router = new Router({ db: prisma, transport: reader, inviteTtlMs, membersTtlMs });
@@ -1559,10 +1432,9 @@ export function startInviteCacheScheduler(opts: {
       try {
         const adm = await resolveAdminReader(opts.accountId, g.id, g.jid, opts.chipsRegistry);
         if (!adm) {
-          // No live admin chip → tombstone (ineligible until it reappears) + notif.
+          // No live admin chip → tombstone (ineligible until it reappears).
           // The cache write goes through the convites module (Router owns the table).
           await router.refreshInviteCode(opts.accountId, g.id, null);
-          await notif.emit({ type: "group_without_admin_chip", entityRef: g.id });
           continue;
         }
 
@@ -2116,14 +1988,7 @@ export async function startOrchestration(opts: {
     signal,
   });
 
-  // 8. COMMISSION SCHEDULER (C9) — pulls report + reconciles (~30min).
-  const stopCommission = startCommissionScheduler({
-    accountId,
-    intervalMs: 30 * 60 * 1000,
-    signal,
-  });
-
-  // 9. INVITE-CACHE SCHEDULER (C14a) — populates grupo_invite_cache + members via
+  // 8. INVITE-CACHE SCHEDULER (C14a) — populates grupo_invite_cache + members via
   //    a live admin chip and reconciles the links' estimated space (~5min; the real
   //    debounce is per-group via TTL). Depends on the supervisor's live registry.
   const stopInviteCache = startInviteCacheScheduler({
@@ -2151,7 +2016,6 @@ export async function startOrchestration(opts: {
       await sup.stop();
       stopGc.stop();
       stopInviteCache.stop();
-      stopCommission.stop();
       stopHealthShopee.stop();
       stopReset.stop();
       stopRamp.stop();

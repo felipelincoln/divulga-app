@@ -10,7 +10,7 @@
 //                                state pending). Free for failover by any covering chip.
 //  - dispatched, !send_called  → REVERTS the debit + DELETES dispatch + re-pools.
 //  - dispatched,  send_called  → dispatch_uncertain: closes DELIVERED conservatively +
-//                                tombstone + feedback/notification. NEVER another number.
+//                                tombstone + terminal feedback. NEVER another number.
 //
 // This is the SOLE failover: a per-job lease (locked_by/lease_id/lease_expires_at)
 // expires → the Reaper re-pools or closes by dispatch state.
@@ -19,7 +19,6 @@ import type { PrismaClient } from "@divulga/db";
 import { withAccount } from "@divulga/db";
 import type { Queue, GroupId } from "@divulga/queue";
 
-import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
 import { dayInTz } from "./balance.js";
 import { sweepCoverage } from "./coverage.js";
 
@@ -28,14 +27,6 @@ export interface ReaperDeps {
   queue: Queue;
   /** Account timezone to derive the balance day on the revert. */
   accountTz: string;
-  /**
-   * Notifications port (additive side effect). Default = no-op. Emits
-   * `dispatch_uncertain` (advisory) on the POST-SEND branch — the number died after
-   * calling send, we close "delivered" conservatively without resending.
-   * entityRef = the job's group. Also emits `group_discovered` when the coverage
-   * sweep closes a campaign job `no_coverage` (group without a curated chip).
-   */
-  notif?: NotificationsPort;
   now?: () => Date;
 }
 
@@ -64,14 +55,12 @@ export class Reaper {
   private readonly db: PrismaClient;
   private readonly queue: Queue;
   private readonly accountTz: string;
-  private readonly notif: NotificationsPort;
   private readonly now: () => Date;
 
   constructor(deps: ReaperDeps) {
     this.db = deps.db;
     this.queue = deps.queue;
     this.accountTz = deps.accountTz;
-    this.notif = deps.notif ?? NOTIF_NOOP;
     this.now = deps.now ?? (() => new Date());
   }
 
@@ -82,8 +71,6 @@ export class Reaper {
     const reopenedFailover: string[] = [];
     const reverted: string[] = [];
     const closedUncertain: string[] = [];
-    // Groups of the uncertain-closed jobs, to notify POST-COMMIT (entity=group).
-    const uncertainGroups: string[] = [];
 
     // Jobs with an expired JOB lease, branching by dispatch.
     await withAccount(
@@ -146,32 +133,20 @@ export class Reaper {
               },
             });
             closedUncertain.push(p.job_id);
-            uncertainGroups.push(p.group_id);
           }
         }
       },
       this.db,
     );
 
-    // POST-COMMIT NOTIFICATION (additive side effect): each job closed as
-    // dispatch_uncertain warns the user (informational advisory, anti-duplicate
-    // already applied; coalesces per group within the catalog window). Best-effort.
-    for (const groupId of uncertainGroups) {
-      await this.notif.emit({ type: "dispatch_uncertain", entityRef: groupId });
-    }
-
     // COVERAGE SWEEP — campaign jobs claimable in groups without a curated chip are
     //    closed terminally `no_coverage` (unblocks the group_discovered gate) and the
-    //    link-status closes without stalling on ⌛. POST-COMMIT emits the notification
-    //    per newly-discovered group (emit() rechecks the gate — now true). Best-effort.
+    //    link-status closes without stalling on ⌛.
     const discovered = await sweepCoverage(
       { db: this.db, now: this.now },
       accountId,
     );
     const discoveredGroups = [...new Set(discovered.map((d) => d.groupId))];
-    for (const groupId of discoveredGroups) {
-      await this.notif.emit({ type: "group_discovered", entityRef: groupId });
-    }
 
     return {
       reopenedFailover,

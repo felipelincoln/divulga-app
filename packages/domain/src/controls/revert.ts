@@ -29,7 +29,6 @@ import { withAccount } from "@divulga/db";
 import type { PrismaClient } from "@divulga/db";
 import type { Cancellation, Jid, MessageId, Transport } from "@divulga/contracts";
 
-import { NOTIF_NOOP, type NotificationsPort } from "../notifications/port.js";
 import {
   dispatchReportByBatch,
   dispatchReportByJob,
@@ -50,17 +49,6 @@ export interface RevertDeps {
   transportByChip: (chipId: string) => Transport | null;
   /** Resolves the group jid for a job (the revoke target). */
   groupJid: (groupId: string) => Promise<string | null>;
-  /**
-   * Notifications port (additive side effect). Default = no-op. Emits
-   * `revert_partial` (entity=batch/batch_id) when the report has item(s) that
-   * could NOT be reverted — "out_of_window" (WhatsApp refused) or
-   * "not_actionable" (couldn't even try). Best-effort.
-   *
-   * NOTIF: the report's "revocation_pending" has NO type in the catalog of 12
-   * (the doc marks it info/"self-resolving"); it already lives durably in the
-   * batch item and resolves in `revokeOnConfirm`. No emitter here for now.
-   */
-  notif?: NotificationsPort;
   now?: () => Date;
 }
 
@@ -195,17 +183,6 @@ export async function revert(
     deps.db,
   );
 
-  // (6) NOTIFICATION (additive side effect): PARTIAL revert — part of the batch
-  //     could not be undone (out of window / not actionable). Emits ONCE per
-  //     batch (entity = batch_id). Best-effort, after the durable write.
-  const partial = report.some(
-    (i) => i.outcome === "out_of_window" || i.outcome === "not_actionable",
-  );
-  if (partial) {
-    const notif = deps.notif ?? NOTIF_NOOP;
-    await notif.emit({ type: "revert_partial", entityRef: batchId });
-  }
-
   return { batchId, report, idempotent: false };
 }
 
@@ -320,14 +297,6 @@ export async function revertJob(
       }),
     deps.db,
   );
-
-  // (4) NOTIFICATION (additive): partial single-job revert (couldn't undo).
-  const partial = report.some(
-    (i) => i.outcome === "out_of_window" || i.outcome === "not_actionable",
-  );
-  if (partial) {
-    await (deps.notif ?? NOTIF_NOOP).emit({ type: "revert_partial", entityRef: batchId });
-  }
 
   return { batchId, report, idempotent: false };
 }

@@ -20,8 +20,6 @@ import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authen
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedProductsIndexRouteImport } from './routes/_authenticated/products/index'
 import { Route as AuthenticatedNumbersIndexRouteImport } from './routes/_authenticated/numbers/index'
-import { Route as AuthenticatedNotificationsIndexRouteImport } from './routes/_authenticated/notifications/index'
-import { Route as AuthenticatedMetricsIndexRouteImport } from './routes/_authenticated/metrics/index'
 import { Route as AuthenticatedInvitesIndexRouteImport } from './routes/_authenticated/invites/index'
 import { Route as AuthenticatedGroupsIndexRouteImport } from './routes/_authenticated/groups/index'
 import { Route as AuthenticatedCouponsIndexRouteImport } from './routes/_authenticated/coupons/index'
@@ -89,18 +87,6 @@ const AuthenticatedNumbersIndexRoute =
     path: '/numbers/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedNotificationsIndexRoute =
-  AuthenticatedNotificationsIndexRouteImport.update({
-    id: '/notifications/',
-    path: '/notifications/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedMetricsIndexRoute =
-  AuthenticatedMetricsIndexRouteImport.update({
-    id: '/metrics/',
-    path: '/metrics/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedInvitesIndexRoute =
   AuthenticatedInvitesIndexRouteImport.update({
     id: '/invites/',
@@ -165,8 +151,6 @@ export interface FileRoutesByFullPath {
   '/coupons/': typeof AuthenticatedCouponsIndexRoute
   '/groups/': typeof AuthenticatedGroupsIndexRoute
   '/invites/': typeof AuthenticatedInvitesIndexRoute
-  '/metrics/': typeof AuthenticatedMetricsIndexRoute
-  '/notifications/': typeof AuthenticatedNotificationsIndexRoute
   '/numbers/': typeof AuthenticatedNumbersIndexRoute
   '/products/': typeof AuthenticatedProductsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
@@ -186,8 +170,6 @@ export interface FileRoutesByTo {
   '/coupons': typeof AuthenticatedCouponsIndexRoute
   '/groups': typeof AuthenticatedGroupsIndexRoute
   '/invites': typeof AuthenticatedInvitesIndexRoute
-  '/metrics': typeof AuthenticatedMetricsIndexRoute
-  '/notifications': typeof AuthenticatedNotificationsIndexRoute
   '/numbers': typeof AuthenticatedNumbersIndexRoute
   '/products': typeof AuthenticatedProductsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
@@ -210,8 +192,6 @@ export interface FileRoutesById {
   '/_authenticated/coupons/': typeof AuthenticatedCouponsIndexRoute
   '/_authenticated/groups/': typeof AuthenticatedGroupsIndexRoute
   '/_authenticated/invites/': typeof AuthenticatedInvitesIndexRoute
-  '/_authenticated/metrics/': typeof AuthenticatedMetricsIndexRoute
-  '/_authenticated/notifications/': typeof AuthenticatedNotificationsIndexRoute
   '/_authenticated/numbers/': typeof AuthenticatedNumbersIndexRoute
   '/_authenticated/products/': typeof AuthenticatedProductsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
@@ -234,8 +214,6 @@ export interface FileRouteTypes {
     | '/coupons/'
     | '/groups/'
     | '/invites/'
-    | '/metrics/'
-    | '/notifications/'
     | '/numbers/'
     | '/products/'
     | '/settings/'
@@ -255,8 +233,6 @@ export interface FileRouteTypes {
     | '/coupons'
     | '/groups'
     | '/invites'
-    | '/metrics'
-    | '/notifications'
     | '/numbers'
     | '/products'
     | '/settings'
@@ -278,8 +254,6 @@ export interface FileRouteTypes {
     | '/_authenticated/coupons/'
     | '/_authenticated/groups/'
     | '/_authenticated/invites/'
-    | '/_authenticated/metrics/'
-    | '/_authenticated/notifications/'
     | '/_authenticated/numbers/'
     | '/_authenticated/products/'
     | '/_authenticated/settings/'
@@ -373,20 +347,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedNumbersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/notifications/': {
-      id: '/_authenticated/notifications/'
-      path: '/notifications'
-      fullPath: '/notifications/'
-      preLoaderRoute: typeof AuthenticatedNotificationsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/metrics/': {
-      id: '/_authenticated/metrics/'
-      path: '/metrics'
-      fullPath: '/metrics/'
-      preLoaderRoute: typeof AuthenticatedMetricsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/invites/': {
       id: '/_authenticated/invites/'
       path: '/invites'
@@ -473,8 +433,6 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCouponsIndexRoute: typeof AuthenticatedCouponsIndexRoute
   AuthenticatedGroupsIndexRoute: typeof AuthenticatedGroupsIndexRoute
   AuthenticatedInvitesIndexRoute: typeof AuthenticatedInvitesIndexRoute
-  AuthenticatedMetricsIndexRoute: typeof AuthenticatedMetricsIndexRoute
-  AuthenticatedNotificationsIndexRoute: typeof AuthenticatedNotificationsIndexRoute
   AuthenticatedNumbersIndexRoute: typeof AuthenticatedNumbersIndexRoute
   AuthenticatedProductsIndexRoute: typeof AuthenticatedProductsIndexRoute
 }
@@ -488,8 +446,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCouponsIndexRoute: AuthenticatedCouponsIndexRoute,
   AuthenticatedGroupsIndexRoute: AuthenticatedGroupsIndexRoute,
   AuthenticatedInvitesIndexRoute: AuthenticatedInvitesIndexRoute,
-  AuthenticatedMetricsIndexRoute: AuthenticatedMetricsIndexRoute,
-  AuthenticatedNotificationsIndexRoute: AuthenticatedNotificationsIndexRoute,
   AuthenticatedNumbersIndexRoute: AuthenticatedNumbersIndexRoute,
   AuthenticatedProductsIndexRoute: AuthenticatedProductsIndexRoute,
 }

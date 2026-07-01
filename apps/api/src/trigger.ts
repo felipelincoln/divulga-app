@@ -243,7 +243,7 @@ export async function forceLink(e: ForceLinkInput): Promise<ForceLinkResult> {
  * transport=null → everything "not_actionable", no destructive effect. The
  * cross-process revoke is // WIRE-PROD (infra later).
  *
- * `groupJid` is always real (local lookup on Group.jid). `notif` comes from ctx.
+ * `groupJid` is always real (local lookup on Group.jid).
  */
 export function revertDeps(ctx: Context): RevertDeps {
   const rt = controlsRuntimeForAccount(ctx.accountId);
@@ -266,6 +266,5 @@ export function revertDeps(ctx: Context): RevertDeps {
       );
       return g?.jid ?? null;
     },
-    notif: ctx.notif,
   };
 }

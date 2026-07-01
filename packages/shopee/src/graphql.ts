@@ -49,7 +49,7 @@ export function bodyProductOffer(pair: CanonicalPair): string {
  *
  * The args go INLINE (not via `variables`): Shopee BR's GraphQL rejects the
  * `$input:GenerateShortLinkInput!` type declaration ("Unknown type") — it only
- * accepts the inline literal input, like `productOfferV2`/`conversionReport`.
+ * accepts the inline literal input, like `productOfferV2`.
  * Validated e2e against the BR endpoint. `JSON.stringify` on each value escapes
  * quotes/unicode; the body is signed byte-for-byte (don't re-serialize after).
  */
@@ -58,86 +58,6 @@ export function bodyGenerateShortLink(originUrl: string, subIds: SubIds): string
   const query =
     `mutation{generateShortLink(input:{originUrl:${JSON.stringify(originUrl)},subIds:[${subs}]}){shortLink}}`;
   return JSON.stringify({ query });
-}
-
-// ────────────────────────────────────────────────────────────────────────────
-// Commission report (conversionReport live / validatedReport confirmed)
-// ────────────────────────────────────────────────────────────────────────────
-
-/**
- * `conversionReport` body (live, projection) — window [sinceSec, untilSec] in
- * Unix SECONDS, paginated by `scrollId` (a ~30s cursor). The subIds come back
- * concatenated in `utmContent` (subId1-subId2-…) → reconciliation does the
- * positional parse.
- *
- * // VALIDATE-E2E: the exact field names of the BR report (body + cursor), the
- * // `utmContent` format with 2 subIds, and the `scrollId` lifetime.
- */
-export function bodyConversionReport(
-  sinceSec: number,
-  untilSec: number,
-  scrollId?: string,
-): string {
-  const args =
-    `purchaseTimeStart:${sinceSec.toString()},purchaseTimeEnd:${untilSec.toString()},limit:500` +
-    (scrollId ? `,scrollId:${JSON.stringify(scrollId)}` : "");
-  return JSON.stringify({
-    query:
-      `{conversionReport(${args}){` +
-      `nodes{conversionId utmContent totalCommission}` +
-      `pageInfo{hasNextPage scrollId}}}`,
-  });
-}
-
-/**
- * `validatedReport` body (VALIDATED commission report, confirmed/payable).
- *
- * Unlike `conversionReport`, `validatedReport` has NO time window (REAL BR
- * schema, confirmed e2e): it only accepts `validationId:Int64`, `limit:Int` and
- * `scrollId:String` — passing `purchaseTimeStart`/`purchaseTimeEnd` returns
- * "Unknown argument" (extensions.code=10010). The ENTIRE report is already the
- * validated set, so we sweep EVERYTHING paginating by `scrollId`; the caller
- * dedupes by `conversionId` (reconciliation is idempotent). The node has
- * `totalCommission` — which IS the validated commission (there is NO
- * `validatedCommission` field).
- */
-export function bodyValidatedReport(scrollId?: string): string {
-  return JSON.stringify({
-    query:
-      `{validatedReport(limit:500${scrollId ? `,scrollId:${JSON.stringify(scrollId)}` : ""}){` +
-      `nodes{conversionId utmContent totalCommission}` +
-      `pageInfo{hasNextPage scrollId}}}`,
-  });
-}
-
-/** Node of a commission report row (conversion/validated). */
-export interface ConversionReportNode {
-  conversionId: string;
-  utmContent?: string | null;
-  /**
-   * Commission (reais as a string). In `conversionReport` it's the live
-   * projection; in `validatedReport` it's the ALREADY-validated commission (the
-   * whole report is the validated set). It's the revenue source in BOTH modes.
-   */
-  totalCommission?: string | null;
-  /**
-   * Does not exist in the REAL BR schema (neither in conversionReport nor in
-   * validatedReport); kept optional only for compat. Validated revenue comes from
-   * `totalCommission`.
-   */
-  validatedCommission?: string | null;
-}
-
-/** A report page (nodes + cursor). */
-export interface ReportPageGraphQL {
-  nodes: ConversionReportNode[];
-  pageInfo: { hasNextPage: boolean; scrollId?: string | null };
-}
-
-/** Report response (conversionReport OR validatedReport — variable key). */
-export interface ReportResponseGraphQL {
-  conversionReport?: ReportPageGraphQL;
-  validatedReport?: ReportPageGraphQL;
 }
 
 /** Shape of the node returned by productOfferV2. */

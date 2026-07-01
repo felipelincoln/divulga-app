@@ -9,7 +9,6 @@ import type { PrismaClient } from "@divulga/db";
 import type { ShopeeClient } from "@divulga/shopee";
 import type { AccountId, GroupId } from "@divulga/queue";
 import type { BlastId, CouponConfig, VariableConfig } from "@divulga/contracts";
-import type { NotificationsPort } from "../notifications/port.js";
 import type { PreviewConfig } from "../assembly/types.js";
 
 /** Dependencies shared across the entire producers pipeline. */
@@ -17,21 +16,11 @@ export interface PipelineDeps {
   shopee: ShopeeClient;
   db: PrismaClient;
   /**
-   * Notifications port (additive side effect). Default = no-op. Emits:
-   *  - `resolucao_indisponivel` (entity=campaign) when the Shopee link doesn't
-   *    resolve due to a transient failure (the campaign reschedules/re-enqueues);
-   *  - `chaves_shopee_falharam` (entity=credential) when `generateAffiliateLink`
-   *    throws `chaves_invalidas` in operation (the campaign pauses, never falls
-   *    back to generic silently).
-   * Best-effort; does NOT alter the pipeline's return/throw.
-   */
-  notif?: NotificationsPort;
-  /**
    * CLICK-TRACKING port (additive effect on the post's link). Wraps the REAL
    * product link (generic OR affiliate) in the redirect_wrapper and returns the
    * short URL `/r/:batch/:group/:token` — THAT is what goes in the post, not the
    * raw link. The redirector 302s to `destination` and counts the click
-   * (metricas.md §atribuição).
+   * (click attribution).
    *
    * Idempotent get-or-create per (batch_id=campaign, group_id): the edge ties
    * this to `getOrCreateWrapper` + a Prisma WrapperStore (inside withAccount).

@@ -11,9 +11,8 @@
 // the schema UNIQUE. The product enters the key so each PRODUCT of the campaign
 // (same batch_id=campaign_id) has its own destination+slug; without it all
 // products would reuse the first one's wrapper and /r/ would lead to the wrong
-// product. The click still attributes by the key (batch_id, group_id)
-// (metricas.md §atribuição; the product only refines the destination). PUBLIC
-// resolution is by the `id`/slug.
+// product. The click still attributes by the key (batch_id, group_id) — the
+// product only refines the destination. PUBLIC resolution is by the `id`/slug.
 //
 // `destination` is the REAL product link, reconstructed from the canonical pair —
 // NEVER the pasted originUrl (schema: redirect_wrapper.destino).

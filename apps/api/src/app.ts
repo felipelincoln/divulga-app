@@ -11,8 +11,6 @@ import { chipsRouter } from "./routers/chips.js";
 import { blastRouter } from "./routers/blast.js";
 import { groupsRouter } from "./routers/groups.js";
 import { libraryRouter } from "./routers/library.js";
-import { metricsRouter } from "./routers/metrics.js";
-import { notificationsRouter } from "./routers/notifications.js";
 import { invitesRouter } from "./routers/invites.js";
 import { couponsRouter } from "./routers/coupons.js";
 import { variablesRouter } from "./routers/variables.js";
@@ -29,8 +27,6 @@ export const appRouter = router({
   blast: blastRouter,
   groups: groupsRouter,
   library: libraryRouter,
-  metrics: metricsRouter,
-  notifications: notificationsRouter,
   invites: invitesRouter,
   coupons: couponsRouter,
   variables: variablesRouter,
