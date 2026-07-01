@@ -162,9 +162,11 @@ class QueueImpl implements Queue {
               batchId: envelope.batch_id,
               rateKey: envelope.rate_key,
               post: envelope.post as Prisma.InputJsonValue,
+              // NO policy → SQL NULL (DbNull), NOT JSON 'null' (JsonNull) — else
+              // reserveBlast's `blast_policy IS NULL` free-pass never matches.
               blastPolicy: envelope.blast_policy
                 ? (envelope.blast_policy as Prisma.InputJsonValue)
-                : Prisma.JsonNull,
+                : Prisma.DbNull,
               state: "pending",
               depositedAt: now,
             },
@@ -465,7 +467,11 @@ class QueueImpl implements Queue {
                 AND j.state = 'pending' AND j.locked_by IS NULL
                 AND j.group_id = ANY(${req.coveredGroups}::text[])
                 AND (
+                  -- free-pass: no policy. Accept SQL NULL AND jsonb 'null' (a
+                  -- JSON-null slipped in via Prisma.JsonNull historically) so a
+                  -- policy-less blast is never silently stuck unclaimable.
                   j.blast_policy IS NULL
+                  OR jsonb_typeof(j.blast_policy) = 'null'
                   OR (
                     (now() AT TIME ZONE ${tz})::time >= (j.blast_policy->'window'->>'start')::time
                     AND (now() AT TIME ZONE ${tz})::time <  (j.blast_policy->'window'->>'end')::time

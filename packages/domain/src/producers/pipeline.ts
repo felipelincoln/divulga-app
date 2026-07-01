@@ -474,9 +474,12 @@ export function jobRow(
     batchId: envelope.batch_id,
     rateKey: envelope.rate_key,
     post: envelope.post as Prisma.InputJsonValue,
+    // NO policy → SQL NULL (Prisma.DbNull), NOT JSON 'null' (Prisma.JsonNull).
+    // reserveBlast's free-pass predicate is `blast_policy IS NULL`; a JSON-null
+    // value is NOT SQL NULL, so it would silently make the job unclaimable.
     blastPolicy: envelope.blast_policy
       ? (envelope.blast_policy as Prisma.InputJsonValue)
-      : Prisma.JsonNull,
+      : Prisma.DbNull,
     state: "pending",
     roundKey: roundKey ?? null,
     depositedAt: now,
