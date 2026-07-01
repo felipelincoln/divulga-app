@@ -14,9 +14,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Clock,
-  Eye,
   MessageSquare,
-  MousePointerClick,
   Package,
 } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
@@ -175,8 +173,7 @@ export function ActivityTab() {
       id: 'views',
       header: 'Views',
       cell: ({ row }) => (
-        <span className='flex items-center gap-1.5 tabular-nums text-muted-foreground'>
-          <Eye className='size-3.5' />
+        <span className='tabular-nums text-muted-foreground'>
           {row.original.views}
         </span>
       ),
@@ -187,8 +184,7 @@ export function ActivityTab() {
       id: 'clicks',
       header: 'Clicks',
       cell: ({ row }) => (
-        <span className='flex items-center gap-1.5 tabular-nums text-muted-foreground'>
-          <MousePointerClick className='size-3.5' />
+        <span className='tabular-nums text-muted-foreground'>
           {row.original.clicks}
         </span>
       ),
