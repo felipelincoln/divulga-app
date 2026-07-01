@@ -10,9 +10,18 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle } from 'lucide-react'
+import {
+  AlertCircle,
+  AlertTriangle,
+  Clock,
+  Eye,
+  MessageSquare,
+  MousePointerClick,
+  Package,
+} from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -30,32 +39,75 @@ type ActivityRow = {
   ts: string
   campaignId: string
   campaignName: string
-  rawLink: string
-  groupSubject: string
-  state: string
-  chipLabel: string | null
+  productName: string | null
+  thumbUrl: string | null
+  status: string
+  views: number
+  clicks: number
 }
 
-// Display meta for the per-dispatch state (job states + the no-job cooldown case).
-const STATE_META: Record<string, { label: string; dot: string }> = {
-  delivered: { label: 'Entregue', dot: 'bg-green-500' },
-  pending: { label: 'Pendente', dot: 'bg-amber-500' },
-  cooldown: { label: 'Cooldown', dot: 'bg-sky-500' },
-  not_delivered: { label: 'Não entregue', dot: 'bg-muted-foreground' },
-  cancelled: { label: 'Cancelado', dot: 'bg-muted-foreground' },
+type ActivityStatus =
+  | 'delivered'
+  | 'partial'
+  | 'duplicate'
+  | 'no_product'
+  | 'no_coverage'
+  | 'no_link'
+  | 'in_progress'
+
+// label + dot + the fallback icon shown when there's no product thumbnail.
+const STATUS_META: Record<
+  string,
+  { label: string; dot: string; icon: typeof Package }
+> = {
+  delivered: { label: 'Enviado', dot: 'bg-green-500', icon: Package },
+  partial: { label: 'Parcial', dot: 'bg-amber-500', icon: Package },
+  duplicate: { label: 'Duplicado', dot: 'bg-sky-500', icon: Package },
+  no_product: { label: 'Sem produto', dot: 'bg-red-500', icon: AlertTriangle },
+  no_coverage: { label: 'Sem cobertura', dot: 'bg-red-500', icon: AlertTriangle },
+  no_link: { label: 'Não era link', dot: 'bg-muted-foreground', icon: MessageSquare },
+  in_progress: { label: 'Em andamento', dot: 'bg-amber-500', icon: Clock },
 }
-const STATE_OPTIONS = Object.entries(STATE_META).map(([value, m]) => ({
+const STATUS_OPTIONS = Object.entries(STATUS_META).map(([value, m]) => ({
   value,
   label: m.label,
 }))
 
-function StateBadge({ state }: { state: string }) {
-  const m = STATE_META[state] ?? { label: state, dot: 'bg-muted-foreground' }
+function StatusBadge({ status }: { status: string }) {
+  const m = STATUS_META[status] ?? {
+    label: status,
+    dot: 'bg-muted-foreground',
+    icon: Package,
+  }
   return (
     <Badge variant='secondary' className='font-normal'>
       <span className={cn('me-1 size-2 rounded-full', m.dot)} />
       {m.label}
     </Badge>
+  )
+}
+
+// The product thumbnail (or a status icon when there's no product) + the name (product
+// name, or the failure label for non-sends).
+function ProductCell({ row }: { row: ActivityRow }) {
+  const meta = STATUS_META[row.status]
+  const Icon = meta?.icon ?? Package
+  const name = row.productName ?? meta?.label ?? '—'
+  return (
+    <div className='flex items-center gap-3'>
+      <Avatar className='size-9 rounded-md'>
+        {row.thumbUrl ? <AvatarImage src={row.thumbUrl} alt={name} className='object-cover' /> : null}
+        <AvatarFallback className='rounded-md bg-muted'>
+          <Icon className='size-4 text-muted-foreground' />
+        </AvatarFallback>
+      </Avatar>
+      <div className='flex min-w-0 flex-col'>
+        <span className='line-clamp-1 text-sm font-medium'>{name}</span>
+        <span className='line-clamp-1 text-xs text-muted-foreground'>
+          {row.campaignName}
+        </span>
+      </div>
+    </div>
   )
 }
 
@@ -75,44 +127,72 @@ export function ActivityTab() {
   const { data: campaignsData } = useQuery(trpc.campaigns.list.queryOptions({}))
   const campaigns = (campaignsData?.items ?? []) as Array<{ id: string; name: string }>
 
-  // Faceted-filter selections drive the SERVER query (manual filtering).
   const campaignIds =
     (columnFilters.find((f) => f.id === 'campaignId')?.value as string[] | undefined) ?? []
-  const states =
-    (columnFilters.find((f) => f.id === 'state')?.value as string[] | undefined) ?? []
+  const statuses =
+    (columnFilters.find((f) => f.id === 'status')?.value as string[] | undefined) ?? []
 
-  const {
-    data,
-    isLoading,
-    isError,
-    error,
-  } = useQuery(
+  const { data, isLoading, isError, error } = useQuery(
     trpc.campaigns.activity.queryOptions({
-      // fetch a generous page; the table paginates it 20/page client-side.
       limit: 200,
       ...(campaignIds.length ? { campaignIds } : {}),
-      ...(states.length
-        ? {
-            states: states as (
-              | 'delivered'
-              | 'pending'
-              | 'cooldown'
-              | 'cancelled'
-              | 'not_delivered'
-            )[],
-          }
-        : {}),
+      ...(statuses.length ? { statuses: statuses as ActivityStatus[] } : {}),
     })
   )
 
-  const rows = useMemo(
-    () => (data?.items ?? []) as ActivityRow[],
-    [data]
-  )
+  const rows = useMemo(() => (data?.items ?? []) as ActivityRow[], [data])
 
   const campaignOptions = campaigns.map((c) => ({ value: c.id, label: c.name }))
 
   const columns: ColumnDef<ActivityRow>[] = [
+    {
+      id: 'product',
+      header: 'Produto',
+      cell: ({ row }) => <ProductCell row={row.original} />,
+      enableSorting: false,
+    },
+    {
+      // hidden helper column so the Campanha faceted filter has a column to bind to.
+      id: 'campaignId',
+      accessorFn: (row) => row.campaignId,
+      header: () => null,
+      cell: () => null,
+      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
+      meta: { className: 'hidden', thClassName: 'hidden', tdClassName: 'hidden' },
+    },
+    {
+      id: 'status',
+      accessorFn: (row) => row.status,
+      header: 'Status',
+      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      enableSorting: false,
+      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
+      meta: { className: 'w-40' },
+    },
+    {
+      id: 'views',
+      header: 'Views',
+      cell: ({ row }) => (
+        <span className='flex items-center gap-1.5 tabular-nums text-muted-foreground'>
+          <Eye className='size-3.5' />
+          {row.original.views}
+        </span>
+      ),
+      enableSorting: false,
+      meta: { className: 'w-24' },
+    },
+    {
+      id: 'clicks',
+      header: 'Clicks',
+      cell: ({ row }) => (
+        <span className='flex items-center gap-1.5 tabular-nums text-muted-foreground'>
+          <MousePointerClick className='size-3.5' />
+          {row.original.clicks}
+        </span>
+      ),
+      enableSorting: false,
+      meta: { className: 'w-24' },
+    },
     {
       id: 'when',
       header: 'Quando',
@@ -122,59 +202,7 @@ export function ActivityTab() {
         </span>
       ),
       enableSorting: false,
-      meta: { className: 'w-24' },
-    },
-    {
-      id: 'campaignId',
-      accessorFn: (row) => row.campaignId,
-      header: 'Campanha',
-      cell: ({ row }) => (
-        <span className='whitespace-nowrap text-sm font-medium'>
-          {row.original.campaignName}
-        </span>
-      ),
-      enableSorting: false,
-      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      meta: { className: 'w-44' },
-    },
-    {
-      id: 'group',
-      header: 'Grupo',
-      cell: ({ row }) => (
-        <span className='line-clamp-1 text-sm'>{row.original.groupSubject || '—'}</span>
-      ),
-      enableSorting: false,
-      meta: { className: 'w-44' },
-    },
-    {
-      id: 'link',
-      header: 'Link',
-      cell: ({ row }) => (
-        <span className='line-clamp-1 max-w-[16rem] text-xs text-muted-foreground'>
-          {row.original.rawLink}
-        </span>
-      ),
-      enableSorting: false,
-    },
-    {
-      id: 'state',
-      accessorFn: (row) => row.state,
-      header: 'Estado',
-      cell: ({ row }) => <StateBadge state={row.original.state} />,
-      enableSorting: false,
-      filterFn: (row, id, value: string[]) => value.includes(row.getValue(id)),
-      meta: { className: 'w-32' },
-    },
-    {
-      id: 'chip',
-      header: 'Número',
-      cell: ({ row }) => (
-        <span className='whitespace-nowrap text-sm text-muted-foreground'>
-          {row.original.chipLabel ?? '—'}
-        </span>
-      ),
-      enableSorting: false,
-      meta: { className: 'w-32' },
+      meta: { className: 'w-24 text-end' },
     },
   ]
 
@@ -183,13 +211,16 @@ export function ActivityTab() {
     columns,
     state: { columnFilters },
     getRowId: (row) => row.id,
-    manualFiltering: true, // the server applies the campaign/state filters
+    manualFiltering: true, // the server applies the campaign/status filters
     onColumnFiltersChange: setColumnFilters,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
-    initialState: { pagination: { pageSize: 20 } },
+    initialState: {
+      pagination: { pageSize: 20 },
+      columnVisibility: { campaignId: false },
+    },
   })
 
   return (
@@ -198,7 +229,7 @@ export function ActivityTab() {
         table={table}
         filters={[
           { columnId: 'campaignId', title: 'Campanha', options: campaignOptions },
-          { columnId: 'state', title: 'Estado', options: STATE_OPTIONS },
+          { columnId: 'status', title: 'Status', options: STATUS_OPTIONS },
         ]}
       />
 
@@ -229,7 +260,7 @@ export function ActivityTab() {
               Array.from({ length: 8 }).map((_, i) => (
                 <TableRow key={i}>
                   <TableCell colSpan={columns.length}>
-                    <Skeleton className='h-6 w-full' />
+                    <Skeleton className='h-9 w-full' />
                   </TableCell>
                 </TableRow>
               ))
@@ -262,7 +293,7 @@ export function ActivityTab() {
                   colSpan={columns.length}
                   className='h-24 text-center text-muted-foreground'
                 >
-                  Nenhum disparo ainda.
+                  Nenhuma atividade ainda.
                 </TableCell>
               </TableRow>
             )}
