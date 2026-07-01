@@ -158,12 +158,13 @@ export async function insertBlastGroup(
 }
 
 /**
- * The eligible subset of the requested group ids (state=active, membership=active,
- * enabled) — the ONLY groups a blast job can ever be claimed for (reserveBlast
- * JOINs sqlGroupEligible). Filtering at produce time keeps an un-claimable group
- * from poisoning the batch quorum: an ineligible group's job would sit `pending`
- * forever, so `m` (total) would never be reached and aggregateStatus would stick
- * on `sending`. Mirrors the eligibility the claimer enforces.
+ * The eligible subset of the requested group ids on STATE grounds (state=active,
+ * membership=active, enabled) — byte-identical to the predicate reserveBlast JOINs
+ * (sqlGroupEligible). Filtering at produce time removes the group-STATE class of
+ * un-claimable jobs (which would sit `pending` forever, keeping `m` unreachable so
+ * aggregateStatus sticks on `sending`). It does NOT cover COVERAGE: an eligible
+ * group with no chip covering it is still un-claimable and stays pending until
+ * coverage/cancellation (by-design honest-quorum, same as campaigns).
  */
 export async function eligibleBlastGroups(
   tx: Prisma.TransactionClient,

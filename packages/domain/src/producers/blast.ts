@@ -31,15 +31,20 @@ export class InvalidBlastError extends Error {
 }
 
 /**
- * §3 — quick blast. Idempotent per `blastId`: replay/double-click reuses the same
- * job_ids (no-op). Returns how many groups became a new job just now (`accepted`)
- * and which requested groups were dropped as un-dispatchable (`skipped`).
+ * §3 — quick blast. The DB effect is idempotent per `blastId`: the deterministic
+ * job_id + skipDuplicates keep job/blast_group 1:1 on replay/double-click. The
+ * returned tallies are recomputed from LIVE group eligibility on each call, so
+ * `accepted`/`skipped` can differ across retries of the SAME blastId only if a
+ * group's eligibility flips between them (the persisted rows stay consistent).
  *
- * ELIGIBILITY: only groups the claimer can ever send to (state active, membership
- * active, enabled) get a job. An ineligible group's job would sit `pending`
- * forever (reserveBlast JOINs sqlGroupEligible), poisoning the quorum so the blast
- * never leaves `sending`. Filtering here keeps `m` (total) reachable. All groups
- * ineligible → InvalidBlastError (nothing written).
+ * ELIGIBILITY: only groups the claimer can ever send to on STATE grounds (state
+ * active, membership active, enabled) get a job — the same predicate reserveBlast
+ * JOINs (sqlGroupEligible). Filtering here removes the group-STATE class of
+ * un-claimable jobs (which would otherwise sit `pending` forever and stick the
+ * batch on `sending`). It does NOT cover the COVERAGE class: an eligible group
+ * with no chip covering it stays pending until coverage/cancellation — the same
+ * honest-quorum behavior as campaigns (blast-terminal.ts). All groups ineligible
+ * → InvalidBlastError (nothing written).
  */
 export async function blastQuick(
   deps: PipelineDeps,
