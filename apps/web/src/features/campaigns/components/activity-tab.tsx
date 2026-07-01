@@ -96,7 +96,9 @@ function ProductCell({ row }: { row: ActivityRow }) {
   return (
     <div className='flex items-center gap-3'>
       <Avatar className='size-9 rounded-md'>
-        {row.thumbUrl ? <AvatarImage src={row.thumbUrl} alt={name} className='object-cover' /> : null}
+        {row.thumbUrl ? (
+          <AvatarImage src={row.thumbUrl} alt={name} className='rounded-md object-cover' />
+        ) : null}
         <AvatarFallback className='rounded-md bg-muted'>
           <Icon className='size-4 text-muted-foreground' />
         </AvatarFallback>
