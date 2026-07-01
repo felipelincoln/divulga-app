@@ -6,7 +6,6 @@ import {
   Pause,
   Pencil,
   Play,
-  Tag,
   Trash2,
   Users,
 } from 'lucide-react'
@@ -29,8 +28,6 @@ import {
   AvatarGroupCount,
   AvatarImage,
 } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
-import { BadgeOverflow } from '@/components/ui/badge-overflow'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -110,7 +107,6 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
   const exitGroups = (campaign.groups ?? []).map((g) => g.group)
   const shownExit = exitGroups.slice(0, MAX_AVATARS)
   const extraExit = exitGroups.length - shownExit.length
-  const coupons = (campaign.couponV2s ?? []).map((c) => c.couponV2)
 
   return (
     <>
@@ -200,27 +196,6 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
             </span>
           )}
         </div>
-
-        {/* coupons */}
-        {coupons.length > 0 ? (
-          <BadgeOverflow
-            items={coupons}
-            getBadgeLabel={(c) => c.name}
-            renderBadge={(_c, label) => (
-              <Badge variant='secondary' className='gap-1 font-normal'>
-                <Tag className='size-3' />
-                {label}
-              </Badge>
-            )}
-            renderOverflow={(count) => (
-              <Badge variant='secondary' className='font-normal text-muted-foreground'>
-                +{count}
-              </Badge>
-            )}
-          />
-        ) : (
-          <span className='text-xs text-muted-foreground'>Sem cupons</span>
-        )}
       </div>
 
       <EditCampaignDialogById
