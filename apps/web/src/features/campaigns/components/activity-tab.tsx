@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -6,10 +6,11 @@ import {
   getCoreRowModel,
   getFacetedRowModel,
   getFacetedUniqueValues,
+  getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { AlertCircle, Loader2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertCircle } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -22,7 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { DataTableToolbar } from '@/components/data-table'
+import { DataTablePagination, DataTableToolbar } from '@/components/data-table'
 
 type ActivityRow = {
   id: string
@@ -85,32 +86,27 @@ export function ActivityTab() {
     isLoading,
     isError,
     error,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = useInfiniteQuery(
-    trpc.campaigns.activity.infiniteQueryOptions(
-      {
-        limit: 50,
-        ...(campaignIds.length ? { campaignIds } : {}),
-        ...(states.length
-          ? {
-              states: states as (
-                | 'delivered'
-                | 'pending'
-                | 'cooldown'
-                | 'cancelled'
-                | 'not_delivered'
-              )[],
-            }
-          : {}),
-      },
-      { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
-    )
+  } = useQuery(
+    trpc.campaigns.activity.queryOptions({
+      // fetch a generous page; the table paginates it 20/page client-side.
+      limit: 200,
+      ...(campaignIds.length ? { campaignIds } : {}),
+      ...(states.length
+        ? {
+            states: states as (
+              | 'delivered'
+              | 'pending'
+              | 'cooldown'
+              | 'cancelled'
+              | 'not_delivered'
+            )[],
+          }
+        : {}),
+    })
   )
 
   const rows = useMemo(
-    () => (data?.pages ?? []).flatMap((p) => (p as { items: ActivityRow[] }).items),
+    () => (data?.items ?? []) as ActivityRow[],
     [data]
   )
 
@@ -190,23 +186,11 @@ export function ActivityTab() {
     manualFiltering: true, // the server applies the campaign/state filters
     onColumnFiltersChange: setColumnFilters,
     getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
+    initialState: { pagination: { pageSize: 20 } },
   })
-
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasNextPage) return
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && !isFetchingNextPage) void fetchNextPage()
-      },
-      { rootMargin: '200px' }
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   return (
     <div className='flex flex-1 flex-col gap-4'>
@@ -286,11 +270,7 @@ export function ActivityTab() {
         </Table>
       </div>
 
-      <div ref={sentinelRef} className='flex justify-center py-2'>
-        {isFetchingNextPage ? (
-          <Loader2 className='size-4 animate-spin text-muted-foreground' />
-        ) : null}
-      </div>
+      {table.getPageCount() > 1 ? <DataTablePagination table={table} /> : null}
     </div>
   )
 }

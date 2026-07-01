@@ -26,7 +26,7 @@ export function Numbers() {
           <TabsList className='mt-2'>
             <TabsTrigger value='conexao'>Conexão</TabsTrigger>
             <TabsTrigger value='cobertura'>Cobertura</TabsTrigger>
-            <TabsTrigger value='registros'>Registros</TabsTrigger>
+            <TabsTrigger value='registros'>Atividade</TabsTrigger>
           </TabsList>
 
           <Separator className='my-4 lg:my-6' />

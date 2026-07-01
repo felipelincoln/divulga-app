@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -6,10 +6,11 @@ import {
   getCoreRowModel,
   getFacetedRowModel,
   getFacetedUniqueValues,
+  getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { AlertCircle, Loader2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertCircle } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -21,7 +22,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { DataTableToolbar } from '@/components/data-table'
+import { DataTablePagination, DataTableToolbar } from '@/components/data-table'
 import { type ChipEventType } from '../data/types'
 import { EventBadge, EVENT_META } from './atoms'
 
@@ -64,27 +65,17 @@ export function LogsTab() {
   const types =
     (columnFilters.find((f) => f.id === 'type')?.value as string[] | undefined) ?? []
 
-  const {
-    data,
-    isLoading,
-    isError,
-    error,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = useInfiniteQuery(
-    trpc.chips.events.infiniteQueryOptions(
-      {
-        limit: 50,
-        ...(chipIds.length ? { chipIds } : {}),
-        ...(types.length ? { types: types as ChipEventType[] } : {}),
-      },
-      { getNextPageParam: (last: { nextCursor?: string }) => last.nextCursor }
-    )
+  const { data, isLoading, isError, error } = useQuery(
+    trpc.chips.events.queryOptions({
+      // fetch a generous page; the table paginates it 20/page client-side.
+      limit: 200,
+      ...(chipIds.length ? { chipIds } : {}),
+      ...(types.length ? { types: types as ChipEventType[] } : {}),
+    })
   )
 
   const rows = useMemo(
-    () => (data?.pages ?? []).flatMap((p) => (p as { items: EventRow[] }).items),
+    () => (data?.items ?? []) as EventRow[],
     [data]
   )
 
@@ -144,24 +135,11 @@ export function LogsTab() {
     manualFiltering: true, // the server applies the chip/event filters
     onColumnFiltersChange: setColumnFilters,
     getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
+    initialState: { pagination: { pageSize: 20 } },
   })
-
-  // Infinite scroll: load more as the sentinel nears the viewport.
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasNextPage) return
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting && !isFetchingNextPage) void fetchNextPage()
-      },
-      { rootMargin: '200px' }
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
   return (
     <div className='flex flex-1 flex-col gap-4'>
@@ -211,7 +189,7 @@ export function LogsTab() {
                   className='h-24 text-center text-destructive'
                 >
                   <AlertCircle className='mr-2 inline size-4' />
-                  {error?.message ?? 'Erro ao carregar os registros.'}
+                  {error?.message ?? 'Erro ao carregar a atividade.'}
                 </TableCell>
               </TableRow>
             ) : table.getRowModel().rows.length ? (
@@ -233,7 +211,7 @@ export function LogsTab() {
                   colSpan={columns.length}
                   className='h-24 text-center text-muted-foreground'
                 >
-                  Nenhum registro ainda.
+                  Nenhuma atividade ainda.
                 </TableCell>
               </TableRow>
             )}
@@ -241,12 +219,7 @@ export function LogsTab() {
         </Table>
       </div>
 
-      {/* Infinite-scroll sentinel + spinner. */}
-      <div ref={sentinelRef} className='flex justify-center py-2'>
-        {isFetchingNextPage ? (
-          <Loader2 className='size-4 animate-spin text-muted-foreground' />
-        ) : null}
-      </div>
+      {table.getPageCount() > 1 ? <DataTablePagination table={table} /> : null}
     </div>
   )
 }
