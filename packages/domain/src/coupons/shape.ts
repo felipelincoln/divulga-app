@@ -1,11 +1,11 @@
-// COUPONS — PURE shape helpers (no DB/I/O). Maps the coupon_v2 Prisma row → the wire
+// COUPONS — PURE shape helpers (no DB/I/O). Maps the coupon Prisma row → the wire
 // item (Decimal → number, for the API/web later) and → the contracts CouponConfig (for
 // the pure rules). ONE place to change when a column is added (mirrors inventory/shape.ts).
 
 import type { Prisma } from "@divulga/db";
 import type { CouponConfig, CouponKind } from "@divulga/contracts";
 
-/** The coupon_v2 row fields the mappers consume (structural — Prisma model row). */
+/** The coupon row fields the mappers consume (structural — Prisma model row). */
 export interface CouponRow {
   id: string;
   name: string;

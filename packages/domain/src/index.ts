@@ -27,7 +27,7 @@ export * from "./producers/index.js";
 // backfill. Thumb composed via @divulga/shopee, persisted to object storage.
 export * from "./inventory/index.js";
 
-// CAMPAIGNS module — the single owner of campaign + campaign_group + campaign_coupon_v2
+// CAMPAIGNS module — the single owner of campaign + campaign_group + campaign_coupon
 // (record lifecycle + read). The tRPC router is a thin caller; producers read through it.
 export * from "./campaigns/index.js";
 
@@ -36,13 +36,13 @@ export * from "./campaigns/index.js";
 // routes its blast/blast_group writes through the seams here.
 export * from "./blast/index.js";
 
-// COUPONS module — the single owner of coupon_v2 (the NEW per-account coupon library):
+// COUPONS module — the single owner of coupon (the NEW per-account coupon library):
 // CRUD + soft-delete; pure rules (apply math + pickBestCoupon) in @divulga/contracts.
 // FOUNDATION — not wired to template/campaign/assembly yet (connected in the template
 // redesign); coexists with the legacy `coupon` until then.
 export * from "./coupons/index.js";
 
-// VARIABLES module — the single owner of variable_v2 (the NEW per-account variable
+// VARIABLES module — the single owner of variable (the NEW per-account variable
 // library: $name → one of N values, deterministic draw per send). CRUD + soft-delete;
 // pure rules (validate + drawVariableValue) in @divulga/contracts. FOUNDATION — not wired
 // to template/assembly yet; coexists with the legacy variable/variable_value until then.

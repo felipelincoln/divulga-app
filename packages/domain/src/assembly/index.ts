@@ -14,13 +14,10 @@
 //  - invalid product → REFUSES to assemble (does not render an empty link).
 
 export { buildPost } from "./assemble.js";
-export { applyCoupon } from "./coupon.js";
-export type { AppliedCoupon } from "./coupon.js";
 export { parseTemplate, validateTemplate } from "./template-parse.js";
 export type { Node } from "./template-parse.js";
 export { renderTemplate } from "./template-render.js";
 export type { Environment } from "./template-render.js";
-export { resolveVariables, drawValue } from "./variables.js";
 export { formatPrice } from "./format.js";
 
 export {
@@ -29,13 +26,10 @@ export {
   MalformedTemplateError,
 } from "./types.js";
 export type {
-  Coupon,
-  CouponType,
   PostMode,
   AssemblyInput,
   AssemblyResult,
   PreviewImage,
   PreviewConfig,
   CanonicalProduct,
-  VariableLib,
 } from "./types.js";

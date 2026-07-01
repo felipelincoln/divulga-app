@@ -10,7 +10,6 @@ import { campaignsRouter } from "./routers/campaigns.js";
 import { chipsRouter } from "./routers/chips.js";
 import { blastRouter } from "./routers/blast.js";
 import { groupsRouter } from "./routers/groups.js";
-import { libraryRouter } from "./routers/library.js";
 import { invitesRouter } from "./routers/invites.js";
 import { couponsRouter } from "./routers/coupons.js";
 import { variablesRouter } from "./routers/variables.js";
@@ -26,7 +25,6 @@ export const appRouter = router({
   // STUBS (to fill in the next phase — see each file's header).
   blast: blastRouter,
   groups: groupsRouter,
-  library: libraryRouter,
   invites: invitesRouter,
   coupons: couponsRouter,
   variables: variablesRouter,

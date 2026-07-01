@@ -20,13 +20,13 @@ import type { CampaignSnapshot } from "./types.js";
 /** Campaign row already with the includes the builder needs. */
 type CampaignWithInclude = Prisma.CampaignGetPayload<{
   include: {
-    couponV2s: { include: { couponV2: true } };
+    coupons: { include: { coupon: true } };
     groups: { include: { group: true } };
   };
 }>;
 
 const SNAPSHOT_INCLUDE = {
-  couponV2s: { include: { couponV2: true } },
+  coupons: { include: { coupon: true } },
   groups: { include: { group: true } },
 } satisfies Prisma.CampaignInclude;
 
@@ -49,17 +49,17 @@ async function buildSnapshot(
     .filter((cg) => isGroupEligible(cg.group))
     .map((cg) => cg.groupId as GroupId);
 
-  // account-wide active variables (variable_v2; $name → values). Every active
-  // variable applies to every campaign (same as the legacy behavior).
-  const vars = await tx.variableV2.findMany({
+  // account-wide active variables ($name → values). Every active variable applies
+  // to every campaign.
+  const vars = await tx.variable.findMany({
     where: { accountId, archivedAt: null },
   });
   const variables: VariableConfig[] = vars.map(variableRowToConfig);
 
-  // the campaign's eligible coupons (couponV2 join), dropping archived ones. The
+  // the campaign's eligible coupons (campaign_coupon join), dropping archived ones. The
   // BEST applicable coupon is picked PER PRODUCT at assembly (pickBestCoupon).
-  const coupons: CouponConfig[] = c.couponV2s
-    .map((cc) => cc.couponV2)
+  const coupons: CouponConfig[] = c.coupons
+    .map((cc) => cc.coupon)
     .filter((cv) => cv.archivedAt === null)
     .map(couponRowToConfig);
 

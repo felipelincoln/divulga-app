@@ -22,11 +22,11 @@ export interface CampaignRow {
   entryGroup?: { id: string; subject: string } | null
   /** exit groups (campaign_group join) — for the stacked avatars. */
   groups?: { group: { id: string; subject: string } }[]
-  /** eligible coupons (campaign_coupon_v2 join) — for the badge overflow. */
-  couponV2s?: { couponV2: { id: string; name: string } }[]
+  /** eligible coupons (campaign_coupon join) — for the badge overflow. */
+  coupons?: { coupon: { id: string; name: string } }[]
   createdAt: string
   /** sizes of the exit-group + eligible-coupon sets (absent on optimistic rows). */
-  _count?: { groups: number; couponV2s: number }
+  _count?: { groups: number; coupons: number }
 }
 
 /** Production-status badge meta (label + status dot). */

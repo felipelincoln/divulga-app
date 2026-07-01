@@ -17,6 +17,7 @@ import { Route as errors404RouteImport } from './routes/(errors)/404'
 import { Route as errors403RouteImport } from './routes/(errors)/403'
 import { Route as errors401RouteImport } from './routes/(errors)/401'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
+import { Route as AuthenticatedVariablesIndexRouteImport } from './routes/_authenticated/variables/index'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedProductsIndexRouteImport } from './routes/_authenticated/products/index'
 import { Route as AuthenticatedNumbersIndexRouteImport } from './routes/_authenticated/numbers/index'
@@ -67,6 +68,12 @@ const AuthenticatedSettingsRouteRoute =
   AuthenticatedSettingsRouteRouteImport.update({
     id: '/settings',
     path: '/settings',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVariablesIndexRoute =
+  AuthenticatedVariablesIndexRouteImport.update({
+    id: '/variables/',
+    path: '/variables/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSettingsIndexRoute =
@@ -154,6 +161,7 @@ export interface FileRoutesByFullPath {
   '/numbers/': typeof AuthenticatedNumbersIndexRoute
   '/products/': typeof AuthenticatedProductsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/variables/': typeof AuthenticatedVariablesIndexRoute
 }
 export interface FileRoutesByTo {
   '/401': typeof errors401Route
@@ -173,6 +181,7 @@ export interface FileRoutesByTo {
   '/numbers': typeof AuthenticatedNumbersIndexRoute
   '/products': typeof AuthenticatedProductsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
+  '/variables': typeof AuthenticatedVariablesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -195,6 +204,7 @@ export interface FileRoutesById {
   '/_authenticated/numbers/': typeof AuthenticatedNumbersIndexRoute
   '/_authenticated/products/': typeof AuthenticatedProductsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/_authenticated/variables/': typeof AuthenticatedVariablesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -217,6 +227,7 @@ export interface FileRouteTypes {
     | '/numbers/'
     | '/products/'
     | '/settings/'
+    | '/variables/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/401'
@@ -236,6 +247,7 @@ export interface FileRouteTypes {
     | '/numbers'
     | '/products'
     | '/settings'
+    | '/variables'
   id:
     | '__root__'
     | '/_authenticated'
@@ -257,6 +269,7 @@ export interface FileRouteTypes {
     | '/_authenticated/numbers/'
     | '/_authenticated/products/'
     | '/_authenticated/settings/'
+    | '/_authenticated/variables/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -324,6 +337,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof AuthenticatedSettingsRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/variables/': {
+      id: '/_authenticated/variables/'
+      path: '/variables'
+      fullPath: '/variables/'
+      preLoaderRoute: typeof AuthenticatedVariablesIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/settings/': {
@@ -435,6 +455,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedInvitesIndexRoute: typeof AuthenticatedInvitesIndexRoute
   AuthenticatedNumbersIndexRoute: typeof AuthenticatedNumbersIndexRoute
   AuthenticatedProductsIndexRoute: typeof AuthenticatedProductsIndexRoute
+  AuthenticatedVariablesIndexRoute: typeof AuthenticatedVariablesIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -448,6 +469,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedInvitesIndexRoute: AuthenticatedInvitesIndexRoute,
   AuthenticatedNumbersIndexRoute: AuthenticatedNumbersIndexRoute,
   AuthenticatedProductsIndexRoute: AuthenticatedProductsIndexRoute,
+  AuthenticatedVariablesIndexRoute: AuthenticatedVariablesIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

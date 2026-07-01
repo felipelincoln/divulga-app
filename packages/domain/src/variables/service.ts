@@ -1,8 +1,8 @@
-// VARIABLES service — the single OWNER of the variable_v2 table (per-account CRUD,
+// VARIABLES service — the single OWNER of the variable table (per-account CRUD,
 // soft-delete). Mirrors inventory/ + coupons/: impure ops behind one interface, all under
 // withAccount (RLS); NOBODY else touches the table. The name is normalized + validated via
 // @divulga/contracts; the per-account UNIQUE(name) is enforced (no two $cta). The pure
-// draw (drawVariableValue) lives in contracts. NOT WIRED yet (no API/UI/assembly).
+// draw (drawVariableValue) lives in contracts. Wired into the Variáveis screen + assembly.
 
 import type { PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
@@ -51,7 +51,7 @@ export async function listVariables(
   const rows = await withAccount(
     accountId,
     (tx) =>
-      tx.variableV2.findMany({
+      tx.variable.findMany({
         where: {
           accountId,
           archivedAt: null,
@@ -79,7 +79,7 @@ export async function getVariable(
 ): Promise<VariableItem | null> {
   const row = await withAccount(
     accountId,
-    (tx) => tx.variableV2.findUnique({ where: { id }, select: ITEM_SELECT }),
+    (tx) => tx.variable.findUnique({ where: { id }, select: ITEM_SELECT }),
     client,
   );
   return row ? rowToVariable(row) : null;
@@ -97,7 +97,7 @@ export async function createVariable(
   try {
     const row = await withAccount(
       accountId,
-      (tx) => tx.variableV2.create({ data: { accountId, name, values }, select: ITEM_SELECT }),
+      (tx) => tx.variable.create({ data: { accountId, name, values }, select: ITEM_SELECT }),
       client,
     );
     return rowToVariable(row);
@@ -116,7 +116,7 @@ export async function updateVariable(
   return withAccount(
     accountId,
     async (tx) => {
-      const current = await tx.variableV2.findUnique({ where: { id }, select: ITEM_SELECT });
+      const current = await tx.variable.findUnique({ where: { id }, select: ITEM_SELECT });
       if (!current) throw new Error("variável não encontrada");
       const name =
         patch.name !== undefined ? normalizeVariableName(patch.name) : current.name;
@@ -125,7 +125,7 @@ export async function updateVariable(
       const v = validateVariableConfig({ name, values });
       if (!v.valid) throw new Error(`variável inválida: ${v.reason}`);
       try {
-        const row = await tx.variableV2.update({
+        const row = await tx.variable.update({
           where: { id },
           data: { name, values },
           select: ITEM_SELECT,
@@ -149,7 +149,7 @@ export async function archiveVariable(
   await withAccount(
     accountId,
     (tx) =>
-      tx.variableV2.updateMany({
+      tx.variable.updateMany({
         where: { id, accountId, archivedAt: null },
         data: { archivedAt: new Date() },
       }),

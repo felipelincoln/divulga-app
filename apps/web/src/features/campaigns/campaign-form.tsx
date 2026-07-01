@@ -74,7 +74,7 @@ export type IntervalUnit = 'minutes' | 'seconds'
 export type CampaignFormValues = {
   name: string
   templateBody: string
-  couponV2Ids: string[] // CouponV2 library ids (multi)
+  couponIds: string[] // coupon library ids (multi)
   targetGroupIds: string[]
   noWindow: boolean // true = 24/7 (window: null)
   windowStart: string // "HH:MM"
@@ -95,7 +95,7 @@ export function emptyFormValues(): CampaignFormValues {
   return {
     name: '',
     templateBody: '',
-    couponV2Ids: [],
+    couponIds: [],
     targetGroupIds: [],
     noWindow: false,
     windowStart: '08:00',
@@ -121,18 +121,18 @@ function intervalToMs(value: number, unit: IntervalUnit): number {
 // ═════════════════════════════════════════════════════════════════════════════
 // LIVE PREVIEW — faux-WhatsApp bubble, debounced + race-guarded.
 //
-// Debounces ~400ms over {templateBody, couponV2Ids, preview}, calls
+// Debounces ~400ms over {templateBody, couponIds, preview}, calls
 // trpc.campaigns.preview imperatively, and guards against out-of-order responses
 // with a monotonic request-id ref: a slow stale response can't overwrite newer
 // text (we drop any response whose id is not the latest one fired).
 // ═════════════════════════════════════════════════════════════════════════════
 function LivePreview({
   templateBody,
-  couponV2Ids,
+  couponIds,
   preview,
 }: {
   templateBody: string
-  couponV2Ids: string[]
+  couponIds: string[]
   preview: {
     title: boolean
     description: boolean
@@ -149,7 +149,7 @@ function LivePreview({
   const reqIdRef = useRef(0)
 
   // Stable key over the inputs that affect the rendered post.
-  const depsKey = JSON.stringify({ templateBody, couponV2Ids, preview })
+  const depsKey = JSON.stringify({ templateBody, couponIds, preview })
 
   useEffect(() => {
     if (!templateBody.trim()) {
@@ -164,7 +164,7 @@ function LivePreview({
       client.campaigns.preview
         .query({
           templateBody,
-          ...(couponV2Ids.length > 0 ? { couponV2Ids } : {}),
+          ...(couponIds.length > 0 ? { couponIds } : {}),
           preview: {
             title: preview.title,
             description: preview.description,
@@ -285,7 +285,7 @@ function TemplateEditor({
   const trpc = useTRPC()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  // User's $variables (VariableV2 library — `name` is the bare token, e.g. "cta").
+  // User's $variables (variable library — `name` is the bare token, e.g. "cta").
   const variablesQuery = useQuery(trpc.variables.list.queryOptions({}))
   const userVariables = variablesQuery.data?.items ?? []
 
@@ -341,7 +341,7 @@ function TemplateEditor({
                 </MentionItem>
               )
             })}
-            {/* USER variables (variable_v2). */}
+            {/* USER variables. */}
             {userVariables.map((v) => (
               <MentionItem key={v.id} value={v.name} label={v.name}>
                 <span className='font-mono text-xs'>${v.name}</span>
@@ -413,7 +413,7 @@ export function CampaignFormFields({
 
   const groupsQuery = useQuery(trpc.groups.list.queryOptions({}))
   const groups = groupsQuery.data?.items ?? []
-  // CouponV2 library — items are { id, name, ... }.
+  // coupon library — items are { id, name, ... }.
   const couponsQuery = useQuery(trpc.coupons.list.queryOptions({}))
   const coupons = couponsQuery.data?.items ?? []
   const shopeeQuery = useQuery(
@@ -545,14 +545,14 @@ export function CampaignFormFields({
             Cupons
           </AccordionTrigger>
           <AccordionContent className='space-y-4 pb-4'>
-        {/* Coupons (CouponV2, multi) */}
+        {/* Coupons (coupon, multi) */}
         <div className='space-y-2'>
           <Label>Cupons</Label>
           <div>
             <MultiSelect
               options={coupons.map((c) => ({ value: c.id, label: c.name }))}
-              value={values.couponV2Ids}
-              onValueChange={(ids) => patch({ couponV2Ids: ids })}
+              value={values.couponIds}
+              onValueChange={(ids) => patch({ couponIds: ids })}
               placeholder='Selecionar cupons'
               searchPlaceholder='Buscar cupom…'
               emptyText='Nenhum cupom encontrado.'
@@ -814,7 +814,7 @@ export function CampaignFormFields({
       <div className='lg:sticky lg:top-2 lg:self-start'>
         <LivePreview
           templateBody={values.templateBody}
-          couponV2Ids={values.couponV2Ids}
+          couponIds={values.couponIds}
           preview={{
             title: values.previewTitle,
             description: values.previewDescription,
@@ -843,7 +843,7 @@ export function buildCampaignPayload(
         name: string
         templateBody: string
         templateValidated: boolean
-        couponV2Ids: string[]
+        couponIds: string[]
         targetGroupIds?: string[]
         window: { start: string; end: string } | null
         daysOfWeek?: number[]
@@ -902,7 +902,7 @@ export function buildCampaignPayload(
       name: values.name.trim(),
       templateBody: values.templateBody,
       templateValidated: validation.ok,
-      couponV2Ids: values.couponV2Ids,
+      couponIds: values.couponIds,
       targetGroupIds: values.targetGroupIds,
       window: values.noWindow
         ? null
@@ -996,7 +996,7 @@ export function NewCampaignDialog({ trigger }: { trigger: React.ReactNode }) {
 function valuesFromCampaign(c: {
   name: string
   templateBody: string
-  couponV2s?: Array<{ couponV2Id: string }>
+  coupons?: Array<{ couponId: string }>
   groups?: Array<{ groupId: string }>
   window?: { start?: string; end?: string } | null
   daysOfWeek?: number[]
@@ -1017,7 +1017,7 @@ function valuesFromCampaign(c: {
   return {
     name: c.name,
     templateBody: c.templateBody,
-    couponV2Ids: (c.couponV2s ?? []).map((x) => x.couponV2Id),
+    couponIds: (c.coupons ?? []).map((x) => x.couponId),
     targetGroupIds: (c.groups ?? []).map((g) => g.groupId),
     noWindow,
     windowStart: c.window?.start ?? '08:00',

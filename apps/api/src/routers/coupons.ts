@@ -1,7 +1,7 @@
-// @divulga/api — COUPONS router (CouponV2). THIN CALLER over the domain coupons
-// service (the single owner of coupon_v2). CRUD + soft-delete (archive). The pure
-// rules (apply math, pickBestCoupon) live in @divulga/contracts. This wires the V2
-// library into the UI even though campaigns/templates don't consume it yet.
+// @divulga/api — COUPONS router. THIN CALLER over the domain coupons service (the
+// single owner of the coupon table). CRUD + soft-delete (archive). The pure rules
+// (apply math, pickBestCoupon) live in @divulga/contracts. Powers the Cupons screen
+// + the campaign editor's eligible-coupon picker (assembly picks best per product).
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";

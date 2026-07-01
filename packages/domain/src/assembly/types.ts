@@ -34,40 +34,6 @@ export interface CanonicalProduct {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-// COUPON (manual library; applied only if applicable). Fields = data-model §6.
-// validity is the start/end pair (null = no bound on that side).
-// ───────────────────────────────────────────────────────────────────────────
-export type CouponType = "fixed_reais" | "percentage";
-
-export interface Coupon {
-  readonly type: CouponType;
-  /** R$ for fixed; percentage points (0–100) for percentage. */
-  readonly value: number;
-  /** discount cap in R$ — REQUIRED for percentage. */
-  readonly discountCap: number | null;
-  readonly code: string;
-  /** shop restriction: applies only if it matches the product's shopId. */
-  readonly shopIdRestriction: bigint | number | null;
-  /** minimum purchase in R$ — price must reach it. */
-  readonly minPurchase: number | null;
-  readonly validFrom: Date | null;
-  readonly validUntil: Date | null;
-  /** manual status (active/inactive) — inactive doesn't apply. */
-  readonly active: boolean;
-}
-
-// ───────────────────────────────────────────────────────────────────────────
-// VARIABLES — per-tenant library of alternating texts. Each slug has N values;
-// ONE is drawn per post DETERMINISTICALLY by id_pedido. Empty list → resolves to
-// empty (the draw never fails).
-// The `slug` omits the `$` (e.g. "saudacao"); the template uses `$saudacao`.
-// ───────────────────────────────────────────────────────────────────────────
-export interface VariableLib {
-  readonly slug: string;
-  readonly values: readonly string[];
-}
-
-// ───────────────────────────────────────────────────────────────────────────
 // Card PREVIEW CONTROLS (campaign config). campanha.md / data-model §3.
 // Defaults: title on · description on · original image · #ffffff background.
 // ───────────────────────────────────────────────────────────────────────────

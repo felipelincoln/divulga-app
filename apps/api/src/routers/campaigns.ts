@@ -90,8 +90,7 @@ const createCampaignInput = z.object({
   name: z.string().min(1),
   templateBody: z.string().min(1),
   templateValidated: z.boolean().optional(),
-  couponId: z.string().uuid().optional(),
-  couponV2Ids: z.array(z.string().uuid()).optional(),
+  couponIds: z.array(z.string().uuid()).optional(),
   targetGroupIds: z.array(z.string().uuid()).optional(),
   window: campaignWindow.nullish(), // null/undefined = 24/7
   daysOfWeek: z.array(z.number().int().min(0).max(6)).optional(),
@@ -242,24 +241,24 @@ export const campaignsRouter = router({
 
   // ── LIVE PREVIEW (pure / read-only — for the create form) ───────────────────
   // Renders a sample post on the fly against a FIXED sample product (there is no
-  // real product at edit time). Resolves the eligible coupons (couponV2Ids) like
+  // real product at edit time). Resolves the eligible coupons (couponIds) like
   // the real path and calls the pure `buildPost` (the best applicable one wins).
   // NO writes.
   preview: publicProcedure
     .input(
       z.object({
         templateBody: z.string(),
-        couponV2Ids: z.array(z.string().uuid()).optional(),
+        couponIds: z.array(z.string().uuid()).optional(),
         preview: previewInput,
       }),
     )
     .query(async ({ ctx, input }) => {
-      // account-wide active variables (variable_v2) resolved for real (preview
-      // matches the editor's autocomplete). Same source as the snapshot loader.
+      // account-wide active variables resolved for real (preview matches the
+      // editor's autocomplete). Same source as the snapshot loader.
       const variablesRaw = await withAccount(
         ctx.accountId,
         (tx) =>
-          tx.variableV2.findMany({
+          tx.variable.findMany({
             where: { accountId: ctx.accountId, archivedAt: null },
           }),
         ctx.db,
@@ -269,15 +268,15 @@ export const campaignsRouter = router({
         values: v.values,
       }));
 
-      // resolve the eligible coupons (couponV2) the SAME way the snapshot loader
-      // does → CouponConfig[]; assembly picks the best applicable one per product.
+      // resolve the eligible coupons the SAME way the snapshot loader does →
+      // CouponConfig[]; assembly picks the best applicable one per product.
       let coupons: CouponConfig[] = [];
-      if (input.couponV2Ids && input.couponV2Ids.length > 0) {
+      if (input.couponIds && input.couponIds.length > 0) {
         const rows = await withAccount(
           ctx.accountId,
           (tx) =>
-            tx.couponV2.findMany({
-              where: { id: { in: input.couponV2Ids! }, archivedAt: null },
+            tx.coupon.findMany({
+              where: { id: { in: input.couponIds! }, archivedAt: null },
             }),
           ctx.db,
         );

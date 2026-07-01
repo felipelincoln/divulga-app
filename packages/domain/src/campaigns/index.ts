@@ -1,5 +1,5 @@
 // @divulga/domain — CAMPAIGNS module. Single owner of campaign + campaign_group +
-// campaign_coupon_v2 (record lifecycle + read). The producer RUNTIME reads campaigns
+// campaign_coupon (record lifecycle + read). The producer RUNTIME reads campaigns
 // through these read fns; the tRPC router is a thin caller.
 
 export {

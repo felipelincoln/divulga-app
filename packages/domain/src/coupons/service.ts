@@ -1,8 +1,8 @@
-// COUPONS service — the single OWNER of the coupon_v2 table (per-account CRUD, soft-delete).
+// COUPONS service — the single OWNER of the coupon table (per-account CRUD, soft-delete).
 // Mirrors inventory/ + groups/: impure ops behind one interface, all under withAccount
 // (RLS); NOBODY else touches the table. The pure rules live in @divulga/contracts and the
 // service validates the MERGED config on write (a partial patch can't make it invalid
-// silently — the hole the old coupon had). NOT WIRED to anything yet (no API/UI/assembly).
+// silently). Wired into the coupons screen (CRUD) + campaigns (eligible set) + assembly.
 
 import type { PrismaClient } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
@@ -60,7 +60,7 @@ export async function listCoupons(
   const rows = await withAccount(
     accountId,
     (tx) =>
-      tx.couponV2.findMany({
+      tx.coupon.findMany({
         where: {
           accountId,
           archivedAt: null,
@@ -89,7 +89,7 @@ export async function getCoupon(
   // RLS scopes the read to the account; findUnique returns null cross-tenant.
   const row = await withAccount(
     accountId,
-    (tx) => tx.couponV2.findUnique({ where: { id }, select: ITEM_SELECT }),
+    (tx) => tx.coupon.findUnique({ where: { id }, select: ITEM_SELECT }),
     client,
   );
   return row ? rowToCoupon(row) : null;
@@ -112,7 +112,7 @@ export async function createCoupon(
   const row = await withAccount(
     accountId,
     (tx) =>
-      tx.couponV2.create({
+      tx.coupon.create({
         data: {
           accountId,
           name: input.name.trim(),
@@ -139,7 +139,7 @@ export async function updateCoupon(
   return withAccount(
     accountId,
     async (tx) => {
-      const current = await tx.couponV2.findUnique({ where: { id }, select: ITEM_SELECT });
+      const current = await tx.coupon.findUnique({ where: { id }, select: ITEM_SELECT });
       if (!current) throw new Error("cupom não encontrado");
       const cur = rowToConfig(current);
       // Validate the MERGED config — `!== undefined` (not ??) for the nullable fields so
@@ -153,7 +153,7 @@ export async function updateCoupon(
         validUntil: patch.validUntil !== undefined ? patch.validUntil : cur.validUntil,
         onlyOfficialStore: patch.onlyOfficialStore ?? cur.onlyOfficialStore,
       });
-      const row = await tx.couponV2.update({
+      const row = await tx.coupon.update({
         where: { id },
         data: {
           ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
@@ -183,7 +183,7 @@ export async function archiveCoupon(
   await withAccount(
     accountId,
     (tx) =>
-      tx.couponV2.updateMany({
+      tx.coupon.updateMany({
         where: { id, accountId, archivedAt: null },
         data: { archivedAt: new Date() },
       }),

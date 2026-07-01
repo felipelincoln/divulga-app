@@ -1,4 +1,4 @@
-// CAMPAIGN STORE — the single OWNER of the campaign + campaign_group + campaign_coupon_v2
+// CAMPAIGN STORE — the single OWNER of the campaign + campaign_group + campaign_coupon
 // tables (record lifecycle + read), mirroring chips/store.ts, groups/service.ts and
 // router/crud.ts (InviteLinkStore). The tRPC router is a THIN caller; the producer
 // runtime READS campaigns through this module's read fns. The RUNTIME engine
@@ -30,10 +30,8 @@ export interface CreateCampaignInput {
   name: string;
   templateBody: string;
   templateValidated?: boolean;
-  /** LEGACY single coupon (kept until assembly reads the V2 set). */
-  couponId?: string;
-  /** The eligible CouponV2 ids (spec 8). Replaces the set when provided. */
-  couponV2Ids?: string[];
+  /** The eligible coupon ids (spec 8). Replaces the set when provided. */
+  couponIds?: string[];
   targetGroupIds?: string[];
   /** null/undefined = 24/7. May cross midnight (start > end). */
   window?: ScheduleWindowInput | null;
@@ -136,9 +134,9 @@ export async function listCampaigns(
         },
         // the card shows the exit groups (avatars) + eligible coupons (badges) + counts.
         include: {
-          _count: { select: { groups: true, couponV2s: true } },
+          _count: { select: { groups: true, coupons: true } },
           groups: { include: { group: { select: { id: true, subject: true } } } },
-          couponV2s: { include: { couponV2: { select: { id: true, name: true } } } },
+          coupons: { include: { coupon: { select: { id: true, name: true } } } },
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
@@ -169,7 +167,7 @@ export async function listCampaigns(
   );
 }
 
-/** A campaign with its target groups + coupons (legacy + V2 ids). null when missing. */
+/** A campaign with its target groups + eligible coupon ids. null when missing. */
 export function getCampaign(
   accountId: string,
   id: string,
@@ -182,12 +180,11 @@ export function getCampaign(
         where: { id },
         include: {
           groups: true,
-          coupon: true,
           // only the still-ACTIVE eligible coupons (so the edit form doesn't silently
           // re-attach an archived coupon on save).
-          couponV2s: {
-            where: { couponV2: { archivedAt: null } },
-            select: { couponV2Id: true },
+          coupons: {
+            where: { coupon: { archivedAt: null } },
+            select: { couponId: true },
           },
         },
       }),
@@ -220,7 +217,7 @@ export function campaignForEstimate(
 
 // ── WRITE (record lifecycle) ───────────────────────────────────────────────────
 
-/** Creates a campaign (+ its target-group set + eligible CouponV2 set). Validates the
+/** Creates a campaign (+ its target-group set + eligible coupon set). Validates the
  *  convert-affiliate Shopee gate + the entry-group state first. */
 export async function createCampaign(
   accountId: string,
@@ -239,7 +236,6 @@ export async function createCampaign(
           name: input.name,
           templateBody: input.templateBody,
           templateValidated: input.templateValidated ?? false,
-          couponId: input.couponId,
           window: windowValue(input.window),
           daysOfWeek: input.daysOfWeek ?? [],
           intervalMs: input.intervalMs,
@@ -250,8 +246,8 @@ export async function createCampaign(
           ...(input.targetGroupIds && input.targetGroupIds.length > 0
             ? { groups: { create: input.targetGroupIds.map((groupId) => ({ groupId })) } }
             : {}),
-          ...(input.couponV2Ids && input.couponV2Ids.length > 0
-            ? { couponV2s: { create: input.couponV2Ids.map((couponV2Id) => ({ couponV2Id, accountId })) } }
+          ...(input.couponIds && input.couponIds.length > 0
+            ? { coupons: { create: input.couponIds.map((couponId) => ({ couponId, accountId })) } }
             : {}),
         },
       }),
@@ -259,7 +255,7 @@ export async function createCampaign(
   );
 }
 
-/** Edits a campaign: replaces the target-group + CouponV2 sets when provided, applies
+/** Edits a campaign: replaces the target-group + coupon sets when provided, applies
  *  the field patch, and re-anchors the GCRA gate on a cadence (window/interval/days)
  *  change so the pending queue picks up the new schedule. */
 export async function updateCampaign(
@@ -267,7 +263,7 @@ export async function updateCampaign(
   input: UpdateCampaignInput,
   client: PrismaClient = prismaSingleton,
 ) {
-  const { id, targetGroupIds, couponV2Ids, preview, ...rest } = input;
+  const { id, targetGroupIds, couponIds, preview, ...rest } = input;
 
   if (rest.convertAffiliate === true) await assertShopeeActive(accountId, client);
   if (rest.entryGroupJid) await assertEntryGroupActive(accountId, client, rest.entryGroupJid);
@@ -290,12 +286,12 @@ export async function updateCampaign(
           });
         }
       }
-      // Replace the eligible CouponV2 set if provided.
-      if (couponV2Ids) {
-        await tx.campaignCouponV2.deleteMany({ where: { campaignId: id } });
-        if (couponV2Ids.length > 0) {
-          await tx.campaignCouponV2.createMany({
-            data: couponV2Ids.map((couponV2Id) => ({ campaignId: id, couponV2Id, accountId })),
+      // Replace the eligible coupon set if provided.
+      if (couponIds) {
+        await tx.campaignCoupon.deleteMany({ where: { campaignId: id } });
+        if (couponIds.length > 0) {
+          await tx.campaignCoupon.createMany({
+            data: couponIds.map((couponId) => ({ campaignId: id, couponId, accountId })),
           });
         }
       }
@@ -306,7 +302,6 @@ export async function updateCampaign(
           ...(rest.name !== undefined && { name: rest.name }),
           ...(rest.templateBody !== undefined && { templateBody: rest.templateBody }),
           ...(rest.templateValidated !== undefined && { templateValidated: rest.templateValidated }),
-          ...(rest.couponId !== undefined && { couponId: rest.couponId }),
           ...(rest.window !== undefined && { window: windowValue(rest.window) }),
           ...(rest.daysOfWeek !== undefined && { daysOfWeek: rest.daysOfWeek }),
           ...(rest.intervalMs !== undefined && { intervalMs: rest.intervalMs }),

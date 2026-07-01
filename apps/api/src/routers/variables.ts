@@ -1,7 +1,7 @@
-// @divulga/api — VARIABLES router (VariableV2). THIN CALLER over the domain variables
-// service (the single owner of variable_v2). CRUD + soft-delete. The pure draw rules
+// @divulga/api — VARIABLES router. THIN CALLER over the domain variables service (the
+// single owner of the variable table). CRUD + soft-delete. The pure draw rules
 // (drawVariableValue / resolveVariables, FNV) live in @divulga/contracts. Powers the
-// campaign template's @-mention picker (system + user variables) + the Variables page.
+// campaign template's @-mention picker (system + user variables) + the Variáveis page.
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";

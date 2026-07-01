@@ -153,19 +153,7 @@ enum ShopeeKeyState {
   no_access
 }
 
-/// Type de coupon (montagem-do-post).
-enum CouponType {
-  fixed_reais
-  percentage
-}
-
-/// Status active/inactive do coupon (independente do ciclo de vida).
-enum CouponStatus {
-  active
-  inactive
-}
-
-/// Tipo do CUPOM NOVO (CouponV2): desconto fixo em R$ ou percentual com teto.
+/// Tipo do cupom: desconto fixo em R$ ou percentual com teto.
 enum CouponKind {
   fixed
   percentage
@@ -249,39 +237,37 @@ model Account {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   // Relações
-  chips                  Chip[]
-  groups                 Group[]
-  chipGroups             ChipGroup[]
-  campaigns              Campaign[]
-  campaignLinkStatuses   CampaignLinkStatus[]
-  resolutionCaches       ResolutionCache[]
-  shopeeKey              AccountShopeeKey[]
-  subidMaps              SubidMap[]
-  subidCampaignMaps      SubidCampaignMap[]
-  affiliateLinkCaches    AffiliateLinkCache[]
-  variables              Variable[]
-  coupons                Coupon[]
-  couponsV2              CouponV2[]
-  campaignCouponV2s      CampaignCouponV2[]
-  variablesV2            VariableV2[]
-  jobs                   Job[]
-  blasts                 Blast[]
-  cooldownReservations   CooldownReservation[]
-  dispatches             Dispatch[]
-  dailyBalances          DailyBalance[]
-  redirectWrappers       RedirectWrapper[]
-  clickEvents            ClickEvent[]
-  readReceipts           ReadReceipt[]
-  inviteLinks            InviteLink[]
-  inviteClickEvents      InviteClickEvent[]
-  inviteLinkGroups       InviteLinkGroup[]
-  groupInviteCaches      GroupInviteCache[]
-  forceActions           ForceAction[]
-  revertBatches          RevertBatch[]
-  ingestionDedups        IngestionDedup[]
-  jobTombstones          JobTombstone[]
-  chipDurableOutbounds   ChipOutboundDurable[]
-  productInventory       ProductInventory[]
+  chips                Chip[]
+  groups               Group[]
+  chipGroups           ChipGroup[]
+  campaigns            Campaign[]
+  campaignLinkStatuses CampaignLinkStatus[]
+  resolutionCaches     ResolutionCache[]
+  shopeeKey            AccountShopeeKey[]
+  subidMaps            SubidMap[]
+  subidCampaignMaps    SubidCampaignMap[]
+  affiliateLinkCaches  AffiliateLinkCache[]
+  variables            Variable[]
+  coupons              Coupon[]
+  campaignCoupons      CampaignCoupon[]
+  jobs                 Job[]
+  blasts               Blast[]
+  cooldownReservations CooldownReservation[]
+  dispatches           Dispatch[]
+  dailyBalances        DailyBalance[]
+  redirectWrappers     RedirectWrapper[]
+  clickEvents          ClickEvent[]
+  readReceipts         ReadReceipt[]
+  inviteLinks          InviteLink[]
+  inviteClickEvents    InviteClickEvent[]
+  inviteLinkGroups     InviteLinkGroup[]
+  groupInviteCaches    GroupInviteCache[]
+  forceActions         ForceAction[]
+  revertBatches        RevertBatch[]
+  ingestionDedups      IngestionDedup[]
+  jobTombstones        JobTombstone[]
+  chipDurableOutbounds ChipOutboundDurable[]
+  productInventory     ProductInventory[]
 
   @@map("account")
 }
@@ -483,10 +469,6 @@ model Campaign {
   templateBody      String  @map("template_body")
   templateValidated Boolean @default(false) @map("template_validated")
 
-  couponId       String? @map("coupon_id")
-  coupon         Coupon? @relation(fields: [couponId], references: [id])
-  couponSnapshot Json?   @map("coupon_snapshot") // coupon ad-hoc inline
-
   /// Source: the WhatsApp entry group whose forwarded links feed this campaign.
   /// NOT unique — several campaigns may share one entry group (an inbound link
   /// fans into all of them). The inbound is deduped per (account × group × msg).
@@ -536,7 +518,7 @@ model Campaign {
 
   // Relações
   groups               CampaignGroup[]
-  couponV2s            CampaignCouponV2[]
+  coupons              CampaignCoupon[]
   campaignLinkStatuses CampaignLinkStatus[]
   affiliateLinkCaches  AffiliateLinkCache[]
   subidCampaignMaps    SubidCampaignMap[]
@@ -562,23 +544,23 @@ model CampaignGroup {
   @@map("campaign_group")
 }
 
-/// Join: the eligible CouponV2 coupons of a campaign (spec: a campaign may have N
-/// coupons; the best eligible one is applied per product at assembly). account_id +
-/// RLS like the other tenant tables.
-model CampaignCouponV2 {
+/// Join: the eligible coupons of a campaign (spec: a campaign may have N coupons;
+/// the best eligible one is applied per product at assembly). account_id + RLS like
+/// the other tenant tables.
+model CampaignCoupon {
   campaignId String   @map("campaign_id")
   campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  couponV2Id String   @map("coupon_v2_id")
-  couponV2   CouponV2 @relation(fields: [couponV2Id], references: [id], onDelete: Cascade)
+  couponId   String   @map("coupon_id")
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
   accountId  String   @map("account_id")
   account    Account  @relation(fields: [accountId], references: [id])
 
   createdAt DateTime @default(now()) @map("created_at")
 
-  @@id([campaignId, couponV2Id])
-  @@index([couponV2Id])
+  @@id([campaignId, couponId])
+  @@index([couponId])
   @@index([accountId])
-  @@map("campaign_coupon_v2")
+  @@map("campaign_coupon")
 }
 
 /// Status da divulgação por link de entrada (log + reação).
@@ -589,8 +571,8 @@ model CampaignLinkStatus {
   campaignId String   @map("campaign_id")
   campaign   Campaign @relation(fields: [campaignId], references: [id])
 
-  messageId String @map("message_id") // do onInbound
-  key       Json // p/ aplicar react
+  messageId     String  @map("message_id") // do onInbound
+  key           Json // p/ aplicar react
   /// O chip que aplicou o ⌛ (vencedor do dedup cross-chip na ingestão). O react
   /// final (✅/⚠️/❌) SAI POR ESTE MESMO chip — no WhatsApp cada conta tem a própria
   /// reação, só ele substitui o ⌛. Fallback p/ qualquer chip vivo se ele cair.
@@ -829,45 +811,10 @@ model AffiliateLinkCache {
 // 6. TEMPLATE / VARIÁVEIS / CUPOM — bibliotecas por-tenant
 // ════════════════════════════════════════════════════════════════════════════
 
-/// Textos alternados ($slug).
-model Variable {
-  id        String  @id @default(uuid(7))
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-
-  slug String // ex. $saudacao
-
-  state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("disabled_at")
-  archivedAt DateTime?      @map("archived_at")
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  values VariableValue[]
-
-  @@unique([accountId, slug])
-  @@map("variable")
-}
-
-model VariableValue {
-  id         String   @id @default(uuid(7))
-  variableId String   @map("variable_id")
-  variable   Variable @relation(fields: [variableId], references: [id], onDelete: Cascade)
-
-  value String
-
-  createdAt DateTime @default(now()) @map("created_at")
-
-  @@index([variableId])
-  @@map("variable_value")
-}
-
-/// VARIÁVEIS NOVAS (textos alternados $name) — FOUNDATION, ainda NÃO ligado a template.
-/// Coexiste com `variable`/`variable_value` legados até o redesign de templates.
+/// VARIÁVEIS (textos alternados $name) — biblioteca por-tenant, ligada ao template.
 /// `name` = identificador (o token é $name); `values` = lista — sorteia 1 por envio,
 /// determinístico por seed (drawVariableValue em @divulga/contracts). Modelo simples.
-model VariableV2 {
+model Variable {
   id        String  @id @default(uuid(7))
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
@@ -881,56 +828,23 @@ model VariableV2 {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@unique([accountId, name])
-  @@map("variable_v2")
+  @@map("variable")
 }
 
-/// Biblioteca manual por-tenant (Shopee não tem endpoint de coupon).
-model Coupon {
-  id        String  @id @default(uuid(7))
-  accountId String  @map("account_id")
-  account   Account @relation(fields: [accountId], references: [id])
-
-  type        CouponType
-  value       Decimal    @db.Decimal(12, 2)
-  discountCap Decimal?   @map("discount_cap") @db.Decimal(12, 2) // obrigatório no %
-  code        String
-
-  shopIdRestriction BigInt?  @map("shop_id_restricao")
-  minPurchase       Decimal? @map("minimo_compra") @db.Decimal(12, 2)
-
-  validFrom  DateTime? @map("valid_from")
-  validUntil DateTime? @map("valid_until")
-
-  status CouponStatus @default(active)
-
-  state      LifecycleState @default(active)
-  disabledAt DateTime?      @map("disabled_at")
-  archivedAt DateTime?      @map("archived_at")
-
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  campaigns Campaign[]
-
-  @@index([accountId, state])
-  @@map("coupon")
-}
-
-/// CUPOM NOVO (biblioteca por-tenant) — FOUNDATION, ainda NÃO ligado a template/campanha.
-/// Coexiste com o `Coupon` legado até o redesign de templates (aí unifica + renomeia).
-/// Uso futuro: um template seleciona VÁRIOS; no envio escolhe-se o MELHOR por produto
+/// CUPOM (biblioteca por-tenant) — Shopee não tem endpoint de cupom, então é manual.
+/// Um template/campanha seleciona VÁRIOS; no envio escolhe-se o MELHOR por produto
 /// (pickBestCoupon, em @divulga/contracts). Modelo simples por decisão do Felipe.
-model CouponV2 {
+model Coupon {
   id        String  @id @default(uuid(7))
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
 
   name        String
   type        CouponKind
-  value       Decimal   @db.Decimal(12, 2) // reais (fixed) ou pontos % (percentage)
-  maxDiscount Decimal?  @map("max_discount") @db.Decimal(12, 2) // teto em R$ — obrigatório no %
-  minPurchase Decimal?  @map("min_purchase") @db.Decimal(12, 2)
-  validUntil  DateTime? @map("valid_until")
+  value       Decimal    @db.Decimal(12, 2) // reais (fixed) ou pontos % (percentage)
+  maxDiscount Decimal?   @map("max_discount") @db.Decimal(12, 2) // teto em R$ — obrigatório no %
+  minPurchase Decimal?   @map("min_purchase") @db.Decimal(12, 2)
+  validUntil  DateTime?  @map("valid_until")
 
   onlyOfficialStore Boolean @default(false) @map("only_official_store")
 
@@ -939,10 +853,10 @@ model CouponV2 {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  campaignCoupons CampaignCouponV2[]
+  campaignCoupons CampaignCoupon[]
 
   @@index([accountId, archivedAt])
-  @@map("coupon_v2")
+  @@map("coupon")
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -975,8 +889,8 @@ model Job {
   leaseExpiresAt DateTime? @map("lease_expires_at") // visibility-timeout deadline
   attempts       Int       @default(0)
 
-  depositedAt    DateTime  @default(now()) @map("deposited_at")
-  terminalReason String?   @map("terminal_reason")
+  depositedAt    DateTime @default(now()) @map("deposited_at")
+  terminalReason String?  @map("terminal_reason")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -1154,9 +1068,9 @@ model ClickEvent {
   accountId String  @map("account_id")
   account   Account @relation(fields: [accountId], references: [id])
 
-  batchId String @map("batch_id")
-  groupId String @map("group_id")
-  group   Group  @relation(fields: [groupId], references: [id])
+  batchId            String @map("batch_id")
+  groupId            String @map("group_id")
+  group              Group  @relation(fields: [groupId], references: [id])
   /// The product the clicked wrapper pointed to (the wrapper is keyed per
   /// campaign×group×product). '' for legacy/quick-blast clicks. Lets the campaign
   /// activity feed attribute clicks per product.
@@ -1250,7 +1164,7 @@ model ChipEvent {
 
   type    ChipEventType
   detail  String? // human-readable context (drop code, warmup day, group name…)
-  groupId String? @map("group_id") // set for group-scoped events
+  groupId String?       @map("group_id") // set for group-scoped events
 
   ts DateTime @default(now())
 

@@ -1,12 +1,12 @@
-// VARIABLES — canonical PURE rules for the new variable library (no DB, no I/O). A
+// VARIABLES — canonical PURE rules for the variable library (no DB, no I/O). A
 // variable is a `name` ($name in templates) with multiple `values`; ONE value is drawn
 // per send. The draw is DETERMINISTIC by a seed (e.g. the job_id) so a retry renders the
 // same value, and the name enters the hash so distinct variables decorrelate. Pure hash
 // (FNV-1a) — contracts is zero-I/O/portable, so no node:crypto.
 //
-// NOT WIRED yet: templates will expose every account variable as $name and the send will
-// draw a value; nothing calls these at runtime today — foundation, mirroring contracts/
-// {groups,coupons}.ts.
+// Wired at send time: the template exposes every account variable as $name and the send
+// draws a value (resolveVariables → drawVariableValue). Mirrors contracts/{groups,coupons}.ts
+// (pure rules in contracts; the domain module owns the table).
 
 export interface VariableConfig {
   /** bare identifier — the template token is `$name`, e.g. name "cta" → $cta. */

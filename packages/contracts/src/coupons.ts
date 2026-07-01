@@ -1,12 +1,12 @@
-// COUPONS — canonical PURE rules for the new coupon library (no DB, no I/O). The single
+// COUPONS — canonical PURE rules for the coupon library (no DB, no I/O). The single
 // source of truth for: the coupon config shape, whether a coupon applies to a product,
-// the discount math (fixed vs percentage + cap, never negative), and — the FUTURE
-// multi-coupon use — picking the BEST coupon for a product. Consumed by the coupons
-// domain module (config validation) and, later, by the assembly/template path.
+// the discount math (fixed vs percentage + cap, never negative), and the multi-coupon
+// pick — the BEST coupon for a product. Consumed by the coupons domain module (config
+// validation) and by the assembly path at send time.
 //
-// NOT WIRED yet: a template will select several coupons and the send will pick the best
-// applicable one per product (pickBestCoupon). Nothing calls these at runtime today —
-// this is foundation, mirroring the contracts/groups.ts pattern (pure rules in contracts).
+// A campaign selects several eligible coupons; the send picks the best applicable one
+// per product (pickBestCoupon → priceWithCoupon), mirroring contracts/groups.ts (pure
+// rules in contracts; the domain module owns the table, assembly consumes the config).
 
 export type CouponKind = "fixed" | "percentage";
 

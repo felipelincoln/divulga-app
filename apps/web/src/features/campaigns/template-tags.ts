@@ -4,7 +4,7 @@
 // the `{{ }}` balance check runs client-side here.
 
 // System tags inserted by the palette (montagem-do-post.md). The user's own
-// $variables come from trpc.library.variables.list (slug already prefixed `$`).
+// $variables come from trpc.variables.list (`name` is the bare token; UI prefixes `$`).
 export const SYSTEM_TAGS = [
   '$nome_produto',
   '$preco',
