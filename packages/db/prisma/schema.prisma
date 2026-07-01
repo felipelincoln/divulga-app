@@ -127,6 +127,7 @@ enum LinkStatus {
   completed
   partial
   in_progress
+  no_link // mensagem no grupo de entrada que não continha link Shopee
 }
 
 /// Reação aplicada no group de entrada (monotônica ⌛→final).
@@ -1186,12 +1187,17 @@ model ClickEvent {
   batchId String @map("batch_id")
   groupId String @map("group_id")
   group   Group  @relation(fields: [groupId], references: [id])
+  /// The product the clicked wrapper pointed to (the wrapper is keyed per
+  /// campaign×group×product). '' for legacy/quick-blast clicks. Lets the campaign
+  /// activity feed attribute clicks per product.
+  canonicalProductId String @default("") @map("canonical_product_id")
 
   ts   DateTime  @default(now())
   type ClickType
 
   @@index([batchId, groupId])
   @@index([accountId, ts])
+  @@index([batchId, canonicalProductId])
   @@map("click_event")
 }
 

@@ -59,6 +59,45 @@ export async function openLinkStatus(
   );
 }
 
+/**
+ * Records a NON-LINK message from the entry group as a terminal `no_link` activity
+ * row (no fan-out, no product, no WhatsApp react). Feeds the campaign activity feed
+ * ("toda mensagem no grupo de entrada"). `rawLink` is empty (there was no link); the
+ * row is born terminal — the send-terminal aggregation never touches it (no product/
+ * cycle to match).
+ */
+export async function recordNoLinkStatus(
+  deps: LinkStatusDeps,
+  args: {
+    accountId: string;
+    campaignId: string;
+    messageId: string;
+    key: unknown;
+    reactorChipId?: string;
+  },
+): Promise<void> {
+  const now = (deps.now ?? (() => new Date()))();
+  await withAccount(
+    args.accountId,
+    (tx) =>
+      tx.campaignLinkStatus.create({
+        data: {
+          accountId: args.accountId,
+          campaignId: args.campaignId,
+          messageId: args.messageId,
+          key: args.key as never,
+          reactorChipId: args.reactorChipId ?? null,
+          rawLink: "",
+          status: "no_link",
+          // we don't react on a non-link; hourglass here just means "no react applied".
+          reactionApplied: "hourglass",
+          createdAt: now,
+        },
+      }),
+    deps.db,
+  );
+}
+
 /** Target reaction derived from the fan-out counters. */
 export type FinalReaction = "check" | "warn" | "x";
 

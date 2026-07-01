@@ -23,6 +23,7 @@ import { withAccount } from "@divulga/db";
 import { processLink } from "./pipeline.js";
 import {
   openLinkStatus,
+  recordNoLinkStatus,
   seedLinkStatusCount,
   type FinalReaction,
 } from "./link-status.js";
@@ -59,6 +60,14 @@ export interface IngestionDeps extends PipelineDeps {
     accountId: string,
     entryGroupJid: string,
   ) => Promise<boolean>;
+  /**
+   * Cheap in-memory check: is this group an entry group of ANY active campaign? Used
+   * ONLY to gate the NON-LINK path — a non-link message is recorded as activity only
+   * when it's in an entry group; ordinary chatter in non-entry groups is dropped
+   * without a DB hit. The link path never consults this (it's always processed).
+   * Backed by a short-TTL cache in the worker; may lag a campaign change by one TTL.
+   */
+  isEntryGroup: (accountId: string, entryGroupJid: string) => Promise<boolean>;
   /** applies the react on WhatsApp (best-effort, post-commit). Optional. */
   applyReact?: (msg: InboundMsg, reaction: "hourglass" | FinalReaction) => Promise<void>;
   /** checks the durable echo-guard by messageId. Optional (default: no guard). */
@@ -90,7 +99,10 @@ export async function onInbound(
 
   // 2. Extract the link.
   const rawLink = extractShopeeLink(m.text);
-  if (!rawLink) {
+  // A NON-LINK message is only recorded when it lands in an ENTRY GROUP (cheap
+  // in-memory gate) — ordinary chatter in other groups is dropped without a DB hit.
+  // A message WITH a link always proceeds (the link path is unchanged).
+  if (!rawLink && !(await deps.isEntryGroup(m.accountId, m.entryGroupJid))) {
     return { outcome: "ignored_no_link" };
   }
 
@@ -121,6 +133,36 @@ export async function onInbound(
   const campaigns = await deps.loadCampaignsByEntryGroup(m.accountId, m.entryGroupJid);
   if (campaigns.length === 0) {
     return { outcome: "ignored_no_campaign" };
+  }
+
+  // 4b. NON-LINK path — record the message as a terminal `no_link` activity row per
+  //     campaign (no fan-out, no WhatsApp react), then mark the dedup handoff done.
+  if (!rawLink) {
+    for (const campaign of campaigns) {
+      await recordNoLinkStatus(deps, {
+        accountId: m.accountId,
+        campaignId: campaign.campaignId,
+        messageId: m.messageId,
+        key: m.key,
+        reactorChipId: m.chipId,
+      });
+    }
+    await withAccount(
+      m.accountId,
+      (tx) =>
+        tx.ingestionDedup.update({
+          where: {
+            accountId_entryGroupJid_messageId: {
+              accountId: m.accountId,
+              entryGroupJid: m.entryGroupJid,
+              messageId: m.messageId,
+            },
+          },
+          data: { deliveredCampaign: true },
+        }),
+      deps.db,
+    );
+    return { outcome: "processed", reaction: null };
   }
 
   // 5. FAN the inbound link into EACH campaign — each owns its round cursor +

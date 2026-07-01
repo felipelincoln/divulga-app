@@ -21,7 +21,13 @@ export function wrapperAdapter(db: PrismaClient = prisma): WrapperPort {
       // the same pattern as resolveAccountFromLink. The account comes from the wrapper.
       const w = await db.redirectWrapper.findUnique({
         where: { id: slug },
-        select: { accountId: true, batchId: true, groupId: true, destination: true },
+        select: {
+          accountId: true,
+          batchId: true,
+          groupId: true,
+          canonicalProductId: true,
+          destination: true,
+        },
       });
       return w ?? null;
     },
@@ -40,6 +46,7 @@ export function cliqueAdapter(db: PrismaClient = prisma): ClickPort {
               accountId: ev.accountId,
               batchId: ev.batchId,
               groupId: ev.groupId,
+              canonicalProductId: ev.canonicalProductId,
               ts: ev.ts,
               type: "product",
             },

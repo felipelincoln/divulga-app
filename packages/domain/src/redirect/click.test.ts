@@ -80,6 +80,7 @@ const wrapperRow: ResolvedWrapper = {
   accountId: ACCOUNT,
   batchId: BATCH,
   groupId: GROUP,
+  canonicalProductId: "prod-1",
   destination: "https://shopee.com.br/product/123/456",
 };
 

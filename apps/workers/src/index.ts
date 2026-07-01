@@ -309,6 +309,33 @@ async function pipelineDepsOfAccount(accountId: string): Promise<PipelineDeps> {
   };
 }
 
+// Entry-group jids per account — a CHEAP in-memory gate for the NON-LINK ingestion
+// path (record only non-links posted IN an entry group; drop ordinary chatter without
+// a DB hit). Lazily refreshed with a short TTL, so a campaign's entry-group change is
+// picked up within ~ENTRY_JID_TTL_MS. One light indexed query per account per window.
+const ENTRY_JID_TTL_MS = 30_000;
+const entryJidCache = new Map<string, { jids: Set<string>; at: number }>();
+async function isEntryGroupOfAccount(accountId: string, jid: string): Promise<boolean> {
+  const nowMs = Date.now();
+  const cached = entryJidCache.get(accountId);
+  if (cached && nowMs - cached.at < ENTRY_JID_TTL_MS) return cached.jids.has(jid);
+  const rows = await withAccount(
+    accountId,
+    (tx) =>
+      tx.campaign.findMany({
+        where: { accountId, status: "active", state: "active", entryGroupJid: { not: null } },
+        select: { entryGroupJid: true },
+        distinct: ["entryGroupJid"],
+      }),
+    prisma,
+  );
+  const jids = new Set(
+    rows.map((r) => r.entryGroupJid).filter((j): j is string => !!j),
+  );
+  entryJidCache.set(accountId, { jids, at: nowMs });
+  return jids.has(jid);
+}
+
 /**
  * Resolves the card's HERO BEFORE the send and attaches it on `content.preview.hero`
  * (FULL image + 192px thumb + dimensions). The transport UPLOADS the full image
@@ -885,6 +912,7 @@ export async function startChip(opts: StartChipOpts): Promise<RunnerHandle> {
                 // matching campaigns.assertEntryGroupActive. Only a KNOWN disabled
                 // group blocks ingestion.
               ).then((g) => !g || isGroupActive(g.state)),
+            isEntryGroup: (accountId, jid) => isEntryGroupOfAccount(accountId, jid),
             isEcho: (chipId, mid) => echoGuard.isOurs(chipId as ChipIdContract, mid as MessageId),
             applyReact: async (m, reaction) => {
               await transport.react(

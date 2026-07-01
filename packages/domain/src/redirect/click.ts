@@ -52,6 +52,7 @@ export async function registerProductClick(
     accountId: wrapper.accountId,
     batchId: wrapper.batchId,
     groupId: wrapper.groupId,
+    canonicalProductId: wrapper.canonicalProductId,
     ts,
     uaHash: params.uaHash ?? null,
     ipHash: params.ipHash ?? null,

@@ -16,6 +16,8 @@ export interface ResolvedWrapper {
   accountId: string;
   batchId: string;
   groupId: string;
+  /** The product this wrapper points to (per campaign×group×product). '' when none. */
+  canonicalProductId: string;
   /** Real product link (rebuilt from the canonical pair, NEVER the pasted originUrl). */
   destination: string;
 }
@@ -25,6 +27,8 @@ export interface ProductClickEvent {
   accountId: string;
   batchId: string;
   groupId: string;
+  /** The clicked product (for per-product attribution in the campaign activity feed). */
+  canonicalProductId: string;
   ts: Date;
   uaHash?: string | null;
   ipHash?: string | null;
