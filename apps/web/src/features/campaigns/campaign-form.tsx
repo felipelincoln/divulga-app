@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, CheckCircle2, Loader2, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Loader2, Tag, Users, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTRPC, useTRPCClient } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
@@ -11,18 +11,8 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
+import { MultiSelect } from '@/components/ui/multi-select'
 import { WhatsAppText } from '@/components/whatsapp-text'
-import {
-  Combobox,
-  ComboboxAnchor,
-  ComboboxBadgeItem,
-  ComboboxBadgeList,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxTrigger,
-} from '@/components/ui/combobox'
 import {
   Dialog,
   DialogContent,
@@ -524,49 +514,28 @@ export function CampaignFormFields({
         {/* Target output groups (multi, searchable) — the exit groups */}
         <div className='space-y-2'>
           <Label>Grupos de saída</Label>
-          {groupsQuery.isError ? (
-            <p className='text-xs text-destructive'>
-              Não foi possível carregar os grupos.
-            </p>
-          ) : (
-            <Combobox
-              multiple
-              value={values.targetGroupIds}
-              onValueChange={(ids) => patch({ targetGroupIds: ids })}
-            >
-              <ComboboxAnchor className='h-auto min-h-9 flex-wrap py-1.5'>
-                <ComboboxBadgeList>
-                  {values.targetGroupIds.map((id) => {
-                    const g = groups.find((x) => x.id === id)
-                    return (
-                      <ComboboxBadgeItem key={id} value={id}>
-                        {g?.subject ?? g?.jid ?? id}
-                      </ComboboxBadgeItem>
-                    )
-                  })}
-                </ComboboxBadgeList>
-                <ComboboxInput
-                  placeholder={
-                    groupsQuery.isLoading ? 'Carregando…' : 'Buscar grupo…'
-                  }
-                />
-                <ComboboxTrigger />
-              </ComboboxAnchor>
-              <ComboboxContent>
-                <ComboboxEmpty>Nenhum grupo encontrado.</ComboboxEmpty>
-                {groups.map((g) => (
-                  <ComboboxItem key={g.id} value={g.id} label={g.subject ?? g.jid}>
-                    {g.subject ?? g.jid}
-                  </ComboboxItem>
-                ))}
-              </ComboboxContent>
-            </Combobox>
-          )}
-          {values.targetGroupIds.length > 0 ? (
-            <p className='text-xs text-muted-foreground'>
-              {values.targetGroupIds.length} grupo(s) de saída selecionado(s).
-            </p>
-          ) : null}
+          <div>
+            {groupsQuery.isError ? (
+              <p className='text-xs text-destructive'>
+                Não foi possível carregar os grupos.
+              </p>
+            ) : (
+              <MultiSelect
+                options={groups.map((g) => ({
+                  value: g.id,
+                  label: g.subject ?? g.jid,
+                }))}
+                value={values.targetGroupIds}
+                onValueChange={(ids) => patch({ targetGroupIds: ids })}
+                placeholder='Selecionar grupos'
+                searchPlaceholder='Buscar grupo…'
+                emptyText='Nenhum grupo encontrado.'
+                noun={{ one: 'grupo', many: 'grupos' }}
+                icon={Users}
+                disabled={groupsQuery.isLoading}
+              />
+            )}
+          </div>
         </div>
           </AccordionContent>
         </AccordionItem>
@@ -579,38 +548,19 @@ export function CampaignFormFields({
         {/* Coupons (CouponV2, multi) */}
         <div className='space-y-2'>
           <Label>Cupons</Label>
-          <Combobox
-            multiple
-            value={values.couponV2Ids}
-            onValueChange={(ids) => patch({ couponV2Ids: ids })}
-          >
-            <ComboboxAnchor className='h-auto min-h-9 flex-wrap py-1.5'>
-              <ComboboxBadgeList>
-                {values.couponV2Ids.map((id) => {
-                  const c = coupons.find((x) => x.id === id)
-                  return (
-                    <ComboboxBadgeItem key={id} value={id}>
-                      {c?.name ?? id}
-                    </ComboboxBadgeItem>
-                  )
-                })}
-              </ComboboxBadgeList>
-              <ComboboxInput
-                placeholder={
-                  couponsQuery.isLoading ? 'Carregando…' : 'Buscar cupom…'
-                }
-              />
-              <ComboboxTrigger />
-            </ComboboxAnchor>
-            <ComboboxContent>
-              <ComboboxEmpty>Nenhum cupom encontrado.</ComboboxEmpty>
-              {coupons.map((c) => (
-                <ComboboxItem key={c.id} value={c.id}>
-                  {c.name}
-                </ComboboxItem>
-              ))}
-            </ComboboxContent>
-          </Combobox>
+          <div>
+            <MultiSelect
+              options={coupons.map((c) => ({ value: c.id, label: c.name }))}
+              value={values.couponV2Ids}
+              onValueChange={(ids) => patch({ couponV2Ids: ids })}
+              placeholder='Selecionar cupons'
+              searchPlaceholder='Buscar cupom…'
+              emptyText='Nenhum cupom encontrado.'
+              noun={{ one: 'cupom', many: 'cupons' }}
+              icon={Tag}
+              disabled={couponsQuery.isLoading}
+            />
+          </div>
         </div>
           </AccordionContent>
         </AccordionItem>
