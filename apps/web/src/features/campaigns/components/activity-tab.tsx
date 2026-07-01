@@ -10,13 +10,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { useQuery } from '@tanstack/react-query'
-import {
-  AlertCircle,
-  AlertTriangle,
-  Clock,
-  MessageSquare,
-  Package,
-} from 'lucide-react'
+import { AlertCircle, AlertTriangle, MessageSquare, Package } from 'lucide-react'
 import { useTRPC } from '@/lib/trpc'
 import { cn } from '@/lib/utils'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -40,10 +34,6 @@ type ActivityRow = {
   productName: string | null
   thumbUrl: string | null
   status: string
-  views: number
-  clicks: number
-  /** projected next-round dispatch time (in_progress rows only); null otherwise. */
-  eta: string | null
 }
 
 type ActivityStatus =
@@ -53,7 +43,6 @@ type ActivityStatus =
   | 'no_product'
   | 'no_coverage'
   | 'no_link'
-  | 'in_progress'
 
 // label + dot + the fallback icon shown when there's no product thumbnail.
 const STATUS_META: Record<
@@ -66,7 +55,6 @@ const STATUS_META: Record<
   no_product: { label: 'Sem produto', dot: 'bg-red-500', icon: AlertTriangle },
   no_coverage: { label: 'Sem cobertura', dot: 'bg-red-500', icon: AlertTriangle },
   no_link: { label: 'Não era link', dot: 'bg-muted-foreground', icon: MessageSquare },
-  in_progress: { label: 'Em andamento', dot: 'bg-amber-500', icon: Clock },
 }
 const STATUS_OPTIONS = Object.entries(STATUS_META).map(([value, m]) => ({
   value,
@@ -122,31 +110,6 @@ function rel(ts: string): string {
   return `há ${Math.floor(h / 24)} d`
 }
 
-// Future dispatch estimate ("em ~2 min" / "hoje 14:32" / "amanhã 09:00" / "12/07 14:32").
-function formatEta(iso: string): string {
-  const d = new Date(iso)
-  const mins = Math.round((d.getTime() - Date.now()) / 60000)
-  if (mins <= 0) return 'em instantes'
-  if (mins < 60) return `em ~${mins} min`
-  const now = new Date()
-  const hhmm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-  const sameDay = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  const tomorrow = new Date(now)
-  tomorrow.setDate(now.getDate() + 1)
-  if (sameDay(d, now)) return `hoje ${hhmm}`
-  if (sameDay(d, tomorrow)) return `amanhã ${hhmm}`
-  return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hhmm}`
-}
-
-// "há X min" for terminal rows; the projected dispatch ("em ~X min") while in progress.
-function whenLabel(row: ActivityRow): string {
-  if (row.status === 'in_progress' && row.eta) return formatEta(row.eta)
-  return rel(row.ts)
-}
-
 export function ActivityTab() {
   const trpc = useTRPC()
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
@@ -197,40 +160,11 @@ export function ActivityTab() {
       meta: { className: 'w-40' },
     },
     {
-      id: 'views',
-      header: 'Views',
-      cell: ({ row }) => (
-        <span className='tabular-nums text-muted-foreground'>
-          {row.original.views}
-        </span>
-      ),
-      enableSorting: false,
-      meta: { className: 'w-24' },
-    },
-    {
-      id: 'clicks',
-      header: 'Clicks',
-      cell: ({ row }) => (
-        <span className='tabular-nums text-muted-foreground'>
-          {row.original.clicks}
-        </span>
-      ),
-      enableSorting: false,
-      meta: { className: 'w-24' },
-    },
-    {
       id: 'when',
       header: 'Quando',
       cell: ({ row }) => (
-        <span
-          className={cn(
-            'whitespace-nowrap text-sm',
-            row.original.status === 'in_progress' && row.original.eta
-              ? 'text-foreground'
-              : 'text-muted-foreground'
-          )}
-        >
-          {whenLabel(row.original)}
+        <span className='whitespace-nowrap text-sm text-muted-foreground'>
+          {rel(row.original.ts)}
         </span>
       ),
       enableSorting: false,

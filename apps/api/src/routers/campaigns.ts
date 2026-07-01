@@ -535,11 +535,11 @@ export const campaignsRouter = router({
     }),
 
   // ── ACTIVITY (one row per captured message in the entry group) ──────────────
-  // The "Atividade" tab: EVERY message the entry group produced (campaign_link_status),
-  // newest first — links that sent, links that failed to resolve, duplicates (cooldown),
-  // and non-links. Per row: the resolved product (thumb + name) or the failure name, the
-  // outcome status, VIEWS (read receipts of the link's sends) and CLICKS (product clicks
-  // in the campaign). Aggregated across the fan-out (NO group_id) — one row per message.
+  // The "Atividade" tab: every message the entry group produced (campaign_link_status)
+  // that reached a TERMINAL outcome, newest first — links that sent, links that failed
+  // to resolve, duplicates (cooldown), and non-links. Messages still in the queue / being
+  // processed (received, in_progress) are NOT shown. Per row: the resolved product
+  // (thumb + name) or the failure name + the outcome status. One row per message.
   activity: publicProcedure
     .input(
       cursorInput.extend({
@@ -553,7 +553,6 @@ export const campaignsRouter = router({
               "no_product",
               "no_coverage",
               "no_link",
-              "in_progress",
             ]),
           )
           .optional(),
@@ -564,13 +563,16 @@ export const campaignsRouter = router({
       const statusFilter =
         input.statuses && input.statuses.length > 0 ? new Set<string>(input.statuses) : null;
 
-      // 1. Page the messages (one row per campaign_link_status), newest first.
+      // Page the TERMINAL messages (one row per campaign_link_status), newest first.
+      // `received`/`in_progress` (still in the queue / being processed) are excluded —
+      // Atividade only shows settled outcomes.
       const rows = await withAccount(
         ctx.accountId,
         (tx) =>
           tx.campaignLinkStatus.findMany({
             where: {
               accountId: ctx.accountId,
+              status: { in: ["completed", "partial", "not_blasted", "no_link"] },
               ...(input.campaignIds && input.campaignIds.length > 0
                 ? { campaignId: { in: input.campaignIds } }
                 : {}),
@@ -582,22 +584,10 @@ export const campaignsRouter = router({
               id: true,
               campaignId: true,
               canonicalProductId: true,
-              cooldownCycle: true,
-              targetGroups: true,
               status: true,
               reason: true,
               createdAt: true,
-              campaign: {
-                select: {
-                  name: true,
-                  // cadence — to project the next-round ETA for in-progress rows.
-                  window: true,
-                  daysOfWeek: true,
-                  intervalMs: true,
-                  nextAllowedAt: true,
-                  account: { select: { timezone: true } },
-                },
-              },
+              campaign: { select: { name: true } },
               canonicalProduct: { select: { name: true, imageUrl: true } },
             },
           }),
@@ -607,145 +597,16 @@ export const campaignsRouter = router({
       const hasMore = rows.length > limit;
       const page = hasMore ? rows.slice(0, limit) : rows;
 
-      // 2. Per resolved message, mint the deterministic dispatch job ids (for views).
-      const msgs = page.map((m) => ({
-        ...m,
-        jobIds:
-          m.canonicalProductId !== null && m.cooldownCycle !== null
-            ? m.targetGroups.map((g) =>
-                campaignJobId({
-                  accountId: ctx.accountId,
-                  canonicalProductId: m.canonicalProductId!,
-                  groupId: g,
-                  cycle: m.cooldownCycle!,
-                }),
-              )
-            : ([] as string[]),
-      }));
-
-      const allJobIds = [...new Set(msgs.flatMap((m) => m.jobIds))];
-      const productIds = [
-        ...new Set(page.map((m) => m.canonicalProductId).filter((x): x is string => !!x)),
-      ];
-      const campaignIds = [...new Set(page.map((m) => m.campaignId))];
-
-      // 3a. Batch: dispatch rows (jobId → messageId) + click counts (per campaign×product).
-      const [dispatches, clickGroups] = await withAccount(
-        ctx.accountId,
-        (tx) =>
-          Promise.all([
-            allJobIds.length
-              ? tx.dispatch.findMany({
-                  where: { accountId: ctx.accountId, jobId: { in: allJobIds } },
-                  select: { jobId: true, messageId: true },
-                })
-              : Promise.resolve([] as { jobId: string; messageId: string }[]),
-            productIds.length
-              ? tx.clickEvent.groupBy({
-                  by: ["batchId", "canonicalProductId"],
-                  where: {
-                    accountId: ctx.accountId,
-                    batchId: { in: campaignIds },
-                    canonicalProductId: { in: productIds },
-                    type: "product",
-                  },
-                  _count: true,
-                })
-              : Promise.resolve(
-                  [] as { batchId: string; canonicalProductId: string; _count: number }[],
-                ),
-          ]),
-        ctx.db,
-      );
-
-      // 3b. Batch: read-receipt counts (views) for the fan-out's sent messages.
-      const msgIdByJob = new Map(dispatches.map((d) => [d.jobId, d.messageId]));
-      const allMsgIds = [...new Set(dispatches.map((d) => d.messageId))];
-      const receiptGroups = allMsgIds.length
-        ? await withAccount(
-            ctx.accountId,
-            (tx) =>
-              tx.readReceipt.groupBy({
-                by: ["messageId"],
-                where: {
-                  accountId: ctx.accountId,
-                  messageId: { in: allMsgIds },
-                  readAt: { not: null },
-                },
-                _count: true,
-              }),
-            ctx.db,
-          )
-        : [];
-
-      const viewsByMsgId = new Map(receiptGroups.map((v) => [v.messageId, v._count]));
-      const clicksByKey = new Map(
-        clickGroups.map((c) => [`${c.batchId}:${c.canonicalProductId}`, c._count]),
-      );
-
-      const statusByMsg = new Map(
-        msgs.map((m) => [m.id, activityStatus(m.status, m.reason, m.canonicalProductId)]),
-      );
-
-      // PER-PENDING-MESSAGE ETA — same staggering as the group feed (groups.ts): each
-      // campaign link fans out in ONE GCRA round, so a campaign's still-in-progress
-      // links occupy CONSECUTIVE rounds (k-th oldest → round k), spaced by the interval.
-      // estimateDelivery(count) returns the whole projected round series in one call.
-      const now = new Date();
-      const pendingByCampaign = new Map<string, typeof msgs>();
-      for (const m of msgs) {
-        if (statusByMsg.get(m.id) === 'in_progress') {
-          const bucket = pendingByCampaign.get(m.campaignId) ?? [];
-          bucket.push(m);
-          pendingByCampaign.set(m.campaignId, bucket);
-        }
-      }
-      const etaByMsg = new Map<string, string>();
-      for (const pending of pendingByCampaign.values()) {
-        const sorted = [...pending].sort(
-          (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
-        );
-        const c = sorted[0]!.campaign;
-        const tz = c.account?.timezone ?? 'America/Sao_Paulo';
-        const times = estimateDelivery(
-          sorted.length,
-          now,
-          c.nextAllowedAt ?? null,
-          c.window as unknown as ScheduleWindow | null,
-          c.daysOfWeek,
-          c.intervalMs,
-          tz,
-        );
-        if (!times) continue;
-        sorted.forEach((m, k) => {
-          const t = times[k];
-          if (t) etaByMsg.set(m.id, t.toISOString());
-        });
-      }
-
-      const items = msgs
-        .map((m) => {
-          const msgIds = m.jobIds
-            .map((j) => msgIdByJob.get(j))
-            .filter((x): x is string => !!x);
-          const views = msgIds.reduce((sum, mid) => sum + (viewsByMsgId.get(mid) ?? 0), 0);
-          const clicks = m.canonicalProductId
-            ? (clicksByKey.get(`${m.campaignId}:${m.canonicalProductId}`) ?? 0)
-            : 0;
-          return {
-            id: m.id,
-            ts: m.createdAt.toISOString(),
-            campaignId: m.campaignId,
-            campaignName: m.campaign.name,
-            productName: m.canonicalProduct?.name ?? null,
-            thumbUrl: m.canonicalProduct?.imageUrl ?? null,
-            status: statusByMsg.get(m.id)!,
-            views,
-            clicks,
-            // projected dispatch time — staggered by round (in_progress rows only).
-            eta: etaByMsg.get(m.id) ?? null,
-          };
-        })
+      const items = page
+        .map((m) => ({
+          id: m.id,
+          ts: m.createdAt.toISOString(),
+          campaignId: m.campaignId,
+          campaignName: m.campaign.name,
+          productName: m.canonicalProduct?.name ?? null,
+          thumbUrl: m.canonicalProduct?.imageUrl ?? null,
+          status: activityStatus(m.status, m.reason, m.canonicalProductId),
+        }))
         .filter((r) => (statusFilter ? statusFilter.has(r.status) : true));
 
       return {
