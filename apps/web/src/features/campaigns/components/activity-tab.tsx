@@ -93,7 +93,7 @@ function ProductCell({ row }: { row: ActivityRow }) {
   const name = row.productName ?? meta?.label ?? '—'
   return (
     <div className='flex items-center gap-3'>
-      <Avatar className='size-9 rounded-md'>
+      <Avatar className='size-9 shrink-0 rounded-md'>
         {row.thumbUrl ? (
           <AvatarImage src={row.thumbUrl} alt={name} className='rounded-md object-cover' />
         ) : null}
@@ -102,8 +102,8 @@ function ProductCell({ row }: { row: ActivityRow }) {
         </AvatarFallback>
       </Avatar>
       <div className='flex min-w-0 flex-col'>
-        <span className='line-clamp-1 text-sm font-medium'>{name}</span>
-        <span className='line-clamp-1 text-xs text-muted-foreground'>
+        <span className='truncate text-sm font-medium'>{name}</span>
+        <span className='truncate text-xs text-muted-foreground'>
           {row.campaignName}
         </span>
       </div>
@@ -232,7 +232,7 @@ export function ActivityTab() {
       />
 
       <div className='overflow-hidden rounded-md border'>
-        <Table>
+        <Table className='table-fixed'>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (
               <TableRow key={hg.id}>
