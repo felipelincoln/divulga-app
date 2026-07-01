@@ -34,8 +34,7 @@ export function Campaigns() {
             Campanhas
           </h1>
           <p className='text-muted-foreground'>
-            Repasse automático de ofertas: de um grupo de entrada para vários de
-            saída, no seu ritmo.
+            Disparo automático de ofertas para grupos do WhatsApp
           </p>
         </div>
 
