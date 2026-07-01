@@ -151,7 +151,7 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
 
   return (
     <>
-      <div className='flex flex-col gap-3 rounded-lg border bg-card p-4'>
+      <div className='flex h-full flex-col gap-3 rounded-lg border bg-card p-4'>
         {/* name + cadence (same size/spacing as the Números card title/number) */}
         <div className='flex items-start justify-between gap-2'>
           <div className='min-w-0'>
