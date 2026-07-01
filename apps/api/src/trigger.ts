@@ -120,7 +120,7 @@ export async function triggerPaste(
 export async function triggerQuickBlast(
   e: QuickBlastInput,
   deps?: PipelineDeps,
-): Promise<{ accepted: number }> {
+): Promise<{ accepted: number; skipped: string[] }> {
   const d = deps ?? (await defaultDepsForAccount(e.accountId as string));
   return blastQuick(d, e);
 }

@@ -31,6 +31,11 @@ export * from "./inventory/index.js";
 // (record lifecycle + read). The tRPC router is a thin caller; producers read through it.
 export * from "./campaigns/index.js";
 
+// BLAST module — the single owner of blast + blast_group (record lifecycle + read).
+// The tRPC router is a thin caller; the quick-blast fan-out engine (producers/blast.ts)
+// routes its blast/blast_group writes through the seams here.
+export * from "./blast/index.js";
+
 // COUPONS module — the single owner of coupon_v2 (the NEW per-account coupon library):
 // CRUD + soft-delete; pure rules (apply math + pickBestCoupon) in @divulga/contracts.
 // FOUNDATION — not wired to template/campaign/assembly yet (connected in the template

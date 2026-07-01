@@ -95,6 +95,35 @@ export async function terminalPendingJobs(
   return cancelled.map((j) => j.jobId);
 }
 
+/**
+ * Per-group status of a batch's jobs (batch_id = campaign_id OR blast_id). Read of
+ * the `job` table — owned by the queue engine — for status projections (e.g. the
+ * quick-blast aggregate composed by BlastStore.getBlast). Includes STILL-PENDING
+ * groups (a dispatch row only exists once claimed), which the aggregate needs.
+ * RLS-scoped.
+ */
+export async function jobStatusesByBatch(
+  accountId: string,
+  batchId: string,
+  db: PrismaClient,
+): Promise<
+  Array<{
+    groupId: string;
+    state: "pending" | "cancelled" | "delivered" | "not_delivered";
+    terminalReason: string | null;
+  }>
+> {
+  return withAccount(
+    accountId,
+    (tx) =>
+      tx.job.findMany({
+        where: { accountId, batchId },
+        select: { groupId: true, state: true, terminalReason: true },
+      }),
+    db,
+  );
+}
+
 class QueueImpl implements Queue {
   private readonly db: PrismaClient;
   private readonly now: () => Date;

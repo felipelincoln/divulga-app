@@ -13,7 +13,7 @@ import type { Job } from "@divulga/contracts";
 import { jobRow } from "./pipeline.js";
 
 const base: Omit<Job, "blast_policy"> = {
-  job_id: "j1",
+  job_id: "j1" as Job["job_id"],
   account_id: "00000000-0000-0000-0000-000000000001" as Job["account_id"],
   group_id: "g1" as Job["group_id"],
   source: { type: "quick_blast", blast_id: "b1" } as Job["source"],

@@ -13,6 +13,11 @@
 import { withAccount } from "@divulga/db";
 import type { Job } from "@divulga/contracts";
 
+import {
+  insertBlastRecord,
+  insertBlastGroup,
+  eligibleBlastGroups,
+} from "../blast/service.js";
 import { blastJobId } from "./ids.js";
 import { jobRow } from "./pipeline.js";
 import type { QuickBlastInput, PipelineDeps } from "./types.js";
@@ -27,12 +32,19 @@ export class InvalidBlastError extends Error {
 
 /**
  * §3 — quick blast. Idempotent per `blastId`: replay/double-click reuses the same
- * job_ids (no-op). Returns how many groups became a new job just now.
+ * job_ids (no-op). Returns how many groups became a new job just now (`accepted`)
+ * and which requested groups were dropped as un-dispatchable (`skipped`).
+ *
+ * ELIGIBILITY: only groups the claimer can ever send to (state active, membership
+ * active, enabled) get a job. An ineligible group's job would sit `pending`
+ * forever (reserveBlast JOINs sqlGroupEligible), poisoning the quorum so the blast
+ * never leaves `sending`. Filtering here keeps `m` (total) reachable. All groups
+ * ineligible → InvalidBlastError (nothing written).
  */
 export async function blastQuick(
   deps: PipelineDeps,
   e: QuickBlastInput,
-): Promise<{ accepted: number }> {
+): Promise<{ accepted: number; skipped: string[] }> {
   const now = (deps.now ?? (() => new Date()))();
 
   // 1. Validation. Non-empty message (or media) and non-empty groups.
@@ -45,26 +57,32 @@ export async function blastQuick(
   }
 
   let accepted = 0;
+  let skipped: string[] = [];
 
   await withAccount(
     e.accountId,
     async (tx) => {
-      // 2. BATCH idempotency. Replay → skipDuplicates no-op; proceeds anyway.
-      await tx.blast.createMany({
-        data: [
-          {
-            blastId: e.blastId,
-            accountId: e.accountId,
-            message: e.message,
-            aggregateStatus: "sending",
-            createdAt: now,
-          },
-        ],
-        skipDuplicates: true,
+      // 2. ELIGIBILITY — drop groups the claimer would never dispatch (BlastStore
+      //    owns the group-eligibility read). None eligible → nothing written.
+      const eligible = await eligibleBlastGroups(tx, e.accountId, e.groups);
+      skipped = e.groups.filter((g) => !eligible.has(g));
+      if (eligible.size === 0) {
+        throw new InvalidBlastError("no eligible group");
+      }
+
+      // 3. BATCH idempotency (single writer via the BlastStore seam). Replay →
+      //    skipDuplicates no-op; proceeds anyway.
+      await insertBlastRecord(tx, {
+        blastId: e.blastId,
+        accountId: e.accountId,
+        message: e.message,
+        now,
       });
 
-      // 3. Fan-out — no cooldown reservation (FREE-PASS).
+      // 4. Fan-out over the ELIGIBLE groups — no cooldown reservation (FREE-PASS).
       for (const groupId of e.groups) {
+        if (!eligible.has(groupId)) continue;
+
         const jobId = blastJobId({
           accountId: e.accountId,
           blastId: e.blastId,
@@ -86,10 +104,7 @@ export async function blastQuick(
           // NO template_version, NO blast_policy → born eligible in the queue.
         };
 
-        await tx.blastGroup.createMany({
-          data: [{ blastId: e.blastId, groupId }],
-          skipDuplicates: true,
-        });
+        await insertBlastGroup(tx, e.blastId, groupId);
         const insJob = await tx.job.createMany({
           data: [jobRow(envelope, now)],
           skipDuplicates: true,
@@ -101,5 +116,5 @@ export async function blastQuick(
     deps.db,
   );
 
-  return { accepted };
+  return { accepted, skipped };
 }
