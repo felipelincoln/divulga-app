@@ -20,3 +20,5 @@ export type {
   ScheduleWindowInput,
   PreviewInput,
 } from "./service.js";
+export { reorderRanks } from "./queue-order.js";
+export type { QueueRound, RankUpdate } from "./queue-order.js";

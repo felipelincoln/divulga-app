@@ -187,12 +187,14 @@ export async function force(
       };
       // FORCE = NORMAL FIFO: the forced job rides the campaign GCRA gate as its
       // OWN round — round_key = its unique jobId (a "round of 1"), so the gate
-      // opens it in FIFO order (by deposited_at), respecting the interval + window.
+      // opens it in queue order (by queue_rank), respecting the interval + window.
       // It does NOT skip the gate. (A null round_key would never equal the gate's
-      // current_round_key, leaving the job unclaimable — hence the jobId.) No
-      // outbox — the job IS the queue.
+      // current_round_key, leaving the job unclaimable — hence the jobId.) queue_rank
+      // = one value from the dedicated sequence → strictly unique, appends to the back.
+      const rankRow = await tx.$queryRaw<{ v: bigint }[]>`
+        SELECT nextval('job_queue_rank_seq') AS v`;
       await tx.job.createMany({
-        data: [jobRow(envelope, now, jobId)],
+        data: [jobRow(envelope, now, jobId, rankRow[0]!.v)],
         skipDuplicates: true,
       });
 

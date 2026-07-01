@@ -968,6 +968,7 @@ model Job {
 
   // Dispatch-core columns (claim/lease/reaper core)
   roundKey       String?   @map("round_key") // batch+product+cycle: groups a link's N group-jobs into ONE round (the gate unit)
+  queueRank      BigInt?   @map("queue_rank") // manual queue order (campaign gate). Same for all jobs of a round; unique+monotonic from job_queue_rank_seq at ingest, permuted on reorder. Null = FIFO fallback (blasts).
   seq            BigInt    @default(autoincrement()) @map("seq") // monotonic FIFO tiebreaker (job_id is a SHA-256 hash, not monotonic)
   lockedBy       String?   @map("locked_by") // chip holding the lease
   leaseId        String?   @map("lease_id") // random uuid per claim (anti-ABA CAS)
@@ -986,6 +987,7 @@ model Job {
   @@index([groupId, depositedAt]) // raia FIFO
   @@index([batchId])
   @@index([accountId, state])
+  @@index([batchId, queueRank]) // campaign gate: pick the next round by manual queue order
   // The PARTIAL claim/in-flight indexes (job_claim_fifo_idx/job_inflight_idx) live
   // in raw migration SQL (Prisma can't express partial predicates); these coexist.
   @@index([leaseExpiresAt])

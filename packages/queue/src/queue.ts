@@ -342,7 +342,10 @@ class QueueImpl implements Queue {
                     SELECT 1 FROM job x WHERE x.group_id = j.group_id
                       AND x.state = 'pending' AND x.locked_by IS NOT NULL
                   )
-                ORDER BY j.deposited_at, j.seq LIMIT 1
+                -- MANUAL QUEUE ORDER: the next round to open is the lowest queue_rank
+                -- (the Fila tab's order; reorder permutes ranks). deposited_at/seq are
+                -- the tiebreaker + fallback for any unranked row (NULLS LAST).
+                ORDER BY j.queue_rank NULLS LAST, j.deposited_at, j.seq LIMIT 1
               ),
               updated_at = now()
             WHERE c.id = ${campaignId} AND c.status = 'active'

@@ -315,6 +315,16 @@ export async function processLink(
     cycle,
   });
 
+  // Manual-queue rank (campaign gate order). ONE value per round from a dedicated
+  // DB sequence → STRICTLY unique + monotonic, so a new link appends to the back of
+  // the queue and the Fila reorder (which permutes rank values) is always exact.
+  // (getTime() is only ms-resolution → same-ms ingests would collide; the sequence
+  // does not.) Sequences are non-transactional, so a rolled-back link just skips a
+  // value (gaps are fine).
+  const rankRow = await deps.db.$queryRaw<{ v: bigint }[]>`
+    SELECT nextval('job_queue_rank_seq') AS v`;
+  const queueRank = rankRow[0]!.v;
+
   let firedGroups = 0;
   let groupsInCooldown = 0;
 
@@ -394,7 +404,7 @@ export async function processLink(
         // owns the window/interval at claim time. round_key groups this link's
         // N group-jobs into ONE round (the gate unit).
         await tx.job.createMany({
-          data: [jobRow(envelope, now, roundKey)],
+          data: [jobRow(envelope, now, roundKey, queueRank)],
           skipDuplicates: true,
         });
         return true;
@@ -429,11 +439,17 @@ export async function processLink(
  * `roundKey` groups a link's N group-jobs into ONE round (the gate unit = batch ×
  * product × cycle). Campaign jobs carry it; quick-blast / force paths pass null
  * (each is its own atomic unit). `seq` is the DB autoincrement FIFO tiebreaker.
+ *
+ * `queueRank` is the campaign gate's MANUAL queue order (same for all jobs of a
+ * round; a unique+monotonic value from the job_queue_rank_seq sequence → append;
+ * permuted on reorder). Campaign jobs pass it; quick blasts omit it (null →
+ * reserveBlast is plain FIFO).
  */
 export function jobRow(
   envelope: Job,
   now: Date,
   roundKey?: string,
+  queueRank?: bigint,
 ): Prisma.JobCreateManyInput {
   return {
     jobId: envelope.job_id,
@@ -451,6 +467,7 @@ export function jobRow(
       : Prisma.DbNull,
     state: "pending",
     roundKey: roundKey ?? null,
+    queueRank: queueRank ?? null,
     depositedAt: now,
   };
 }

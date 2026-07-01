@@ -37,6 +37,7 @@ import {
   classifyDispatchAction,
   campaignJobId,
   roundKeyOf,
+  reorderRanks,
   buildPost,
   estimateDelivery,
   dispatchesByJobIds,
@@ -47,6 +48,7 @@ import {
   type DispatchByJob,
   type PreviewConfig,
   type CanonicalProduct,
+  type QueueRound,
 } from "@divulga/domain";
 
 import { router, publicProcedure, externalEffectProcedure } from "../trpc.js";
@@ -626,42 +628,71 @@ export const campaignsRouter = router({
   // already dispatching. `total` = the queue depth (the tab's "Fila (N)").
   queue: publicProcedure.query(async ({ ctx }) => {
     const CAP = 500;
-    const rows = await withAccount(
+    const [rows, rankRows] = await withAccount(
       ctx.accountId,
       (tx) =>
-        tx.campaignLinkStatus.findMany({
-          where: {
-            accountId: ctx.accountId,
-            status: { in: ["received", "in_progress"] },
-          },
-          orderBy: { id: "asc" }, // oldest first = dispatch order
-          take: CAP,
-          select: {
-            id: true,
-            campaignId: true,
-            canonicalProductId: true,
-            cooldownCycle: true,
-            canonicalProduct: { select: { name: true, imageUrl: true } },
-            campaign: {
-              select: {
-                id: true,
-                name: true,
-                status: true,
-                state: true,
-                currentRoundKey: true,
-                window: true,
-                daysOfWeek: true,
-                intervalMs: true,
-                nextAllowedAt: true,
-                account: { select: { timezone: true } },
+        Promise.all([
+          tx.campaignLinkStatus.findMany({
+            where: {
+              accountId: ctx.accountId,
+              status: { in: ["received", "in_progress"] },
+            },
+            orderBy: { id: "asc" },
+            take: CAP,
+            select: {
+              id: true,
+              campaignId: true,
+              canonicalProductId: true,
+              cooldownCycle: true,
+              canonicalProduct: { select: { name: true, imageUrl: true } },
+              campaign: {
+                select: {
+                  id: true,
+                  name: true,
+                  status: true,
+                  state: true,
+                  currentRoundKey: true,
+                  window: true,
+                  daysOfWeek: true,
+                  intervalMs: true,
+                  nextAllowedAt: true,
+                  account: { select: { timezone: true } },
+                },
               },
             },
-          },
-        }),
+          }),
+          // Each round's manual queue rank + the gate's tiebreak keys (one row per
+          // round_key; all its jobs share the rank).
+          tx.job.findMany({
+            where: {
+              accountId: ctx.accountId,
+              source: "campaign",
+              state: "pending",
+              roundKey: { not: null },
+            },
+            select: { roundKey: true, queueRank: true, depositedAt: true, seq: true },
+            distinct: ["roundKey"],
+          }),
+        ]),
       ctx.db,
     );
+    const rankByRound = new Map(
+      rankRows.map((r) => [
+        r.roundKey!,
+        { rank: r.queueRank, depositedAt: r.depositedAt, seq: r.seq },
+      ]),
+    );
 
-    // Group by campaign, preserving the dispatch order.
+    const roundKeyOfLink = (l: (typeof rows)[number]): string | null =>
+      l.canonicalProductId !== null && l.cooldownCycle !== null
+        ? roundKeyOf({
+            batchId: l.campaignId,
+            canonicalProductId: l.canonicalProductId,
+            cycle: l.cooldownCycle,
+          })
+        : null;
+
+    // Group by campaign.
     const byCampaign = new Map<string, typeof rows>();
     for (const r of rows) {
       const bucket = byCampaign.get(r.campaignId) ?? [];
@@ -675,26 +706,36 @@ export const campaignsRouter = router({
       const tz = c.account?.timezone ?? "America/Sao_Paulo";
       const active = c.status === "active" && c.state === "active";
 
-      const roundKeyOfLink = (l: (typeof links)[number]): string | null =>
-        l.canonicalProductId !== null && l.cooldownCycle !== null
-          ? roundKeyOf({
-              batchId: l.campaignId,
-              canonicalProductId: l.canonicalProductId,
-              cycle: l.cooldownCycle,
-            })
-          : null;
+      // Sort by the ACTUAL dispatch order — the SAME keys the gate uses:
+      // (queue_rank, deposited_at, seq). Unranked (no product yet) links fall last.
+      const sorted = links
+        .map((l) => {
+          const rk = roundKeyOfLink(l);
+          const meta = rk ? rankByRound.get(rk) : undefined;
+          return { l, rk, rank: meta?.rank ?? null, dep: meta?.depositedAt ?? null, seq: meta?.seq ?? null };
+        })
+        .sort((a, b) => {
+          if (a.rank !== null && b.rank !== null) {
+            if (a.rank !== b.rank) return a.rank < b.rank ? -1 : 1;
+            // tie on rank → deposited_at, then seq (gate's tiebreak).
+            if (a.dep && b.dep && a.dep.getTime() !== b.dep.getTime())
+              return a.dep.getTime() - b.dep.getTime();
+            if (a.seq !== null && b.seq !== null && a.seq !== b.seq)
+              return a.seq < b.seq ? -1 : 1;
+            return 0;
+          }
+          if (a.rank === null && b.rank === null) return a.l.id < b.l.id ? -1 : 1;
+          return a.rank === null ? 1 : -1;
+        });
 
-      // Head is "sending" when the campaign is active AND the oldest queued link is
-      // the round the gate has OPEN. Then its round is draining NOW, so the queued
-      // links' ETAs start at the NEXT round → shift the projection by 1.
+      // Head is "sending" when the campaign is active AND the first queued round is
+      // the one the gate has OPEN. Its round drains NOW, so the queued ETAs start at
+      // the NEXT round → shift the projection by 1.
       const headSending =
-        active &&
-        links[0] != null &&
-        roundKeyOfLink(links[0]) !== null &&
-        roundKeyOfLink(links[0]) === c.currentRoundKey;
+        active && sorted[0] != null && sorted[0].rk !== null && sorted[0].rk === c.currentRoundKey;
 
       const times = estimateDelivery(
-        links.length,
+        sorted.length,
         now,
         c.nextAllowedAt ?? null,
         c.window as unknown as ScheduleWindow | null,
@@ -703,7 +744,7 @@ export const campaignsRouter = router({
         tz,
       );
 
-      const items = links.map((l, k) => {
+      const items = sorted.map(({ l, rank }, k) => {
         const sending = k === 0 && headSending;
         const t = sending ? null : times?.[k - (headSending ? 1 : 0)];
         return {
@@ -712,17 +753,113 @@ export const campaignsRouter = router({
           thumbUrl: l.canonicalProduct?.imageUrl ?? null,
           status: sending ? "sending" : "queued",
           eta: t ? t.toISOString() : null,
+          // draggable only when it has a real round (rank) and isn't the sending head.
+          reorderable: rank !== null && !sending,
         };
       });
 
       return { campaignId: c.id, campaignName: c.name, items };
     });
 
-    // Stable column order (by campaign name).
     columns.sort((a, b) => a.campaignName.localeCompare(b.campaignName));
 
     return { columns, total: rows.length };
   }),
+
+  // ── REORDER the queue (Fila tab) — move a queued link before another ─────────
+  // Manual dispatch order: the pure `reorderRanks` permutes the EXISTING queue_rank
+  // values among the campaign's reorderable ROUNDS (deduped — two links can map to
+  // one round), so the set of ranks is invariant. The gate opens rounds by
+  // queue_rank, so this changes dispatch order. The OPEN round (currentRoundKey) is
+  // pinned by IDENTITY. `beforeId`/`movedId` are LINK ids, mapped to their round.
+  reorderQueue: publicProcedure
+    .input(
+      z.object({
+        campaignId: z.string().uuid(),
+        movedId: z.string().uuid(),
+        beforeId: z.string().uuid().nullish(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) =>
+      withAccount(
+        ctx.accountId,
+        async (tx) => {
+          const campaign = await tx.campaign.findUnique({
+            where: { id: input.campaignId },
+            select: { id: true, currentRoundKey: true },
+          });
+          if (!campaign)
+            throw new TRPCError({ code: "NOT_FOUND", message: "campanha não encontrada" });
+
+          // Serialize against the gate's round-open (which row-locks the campaign)
+          // so the queue_rank ORDER BY key isn't read mid-permutation.
+          await tx.$executeRaw`SELECT id FROM campaign WHERE id = ${input.campaignId} FOR UPDATE`;
+
+          const links = await tx.campaignLinkStatus.findMany({
+            where: {
+              accountId: ctx.accountId,
+              campaignId: input.campaignId,
+              status: { in: ["received", "in_progress"] },
+              canonicalProductId: { not: null },
+              cooldownCycle: { not: null },
+            },
+            select: { id: true, canonicalProductId: true, cooldownCycle: true },
+          });
+
+          // LINK id → round_key (two links may share a round).
+          const roundByLink = new Map<string, string>();
+          for (const l of links) {
+            roundByLink.set(
+              l.id,
+              roundKeyOf({
+                batchId: input.campaignId,
+                canonicalProductId: l.canonicalProductId!,
+                cycle: l.cooldownCycle!,
+              }),
+            );
+          }
+          const roundKeys = [...new Set(roundByLink.values())];
+          if (roundKeys.length < 2) return { moved: 0 };
+
+          const rankRows = await tx.job.findMany({
+            where: {
+              accountId: ctx.accountId,
+              batchId: input.campaignId,
+              state: "pending",
+              roundKey: { in: roundKeys },
+            },
+            select: { roundKey: true, queueRank: true },
+            distinct: ["roundKey"],
+          });
+          const rounds: QueueRound[] = rankRows
+            .filter((r) => r.roundKey !== null && r.queueRank !== null)
+            .map((r) => ({ roundKey: r.roundKey!, rank: r.queueRank! }));
+
+          const movedRound = roundByLink.get(input.movedId);
+          if (!movedRound)
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "este item não pode ser reordenado",
+            });
+          const beforeRound = input.beforeId ? (roundByLink.get(input.beforeId) ?? null) : null;
+
+          const updates = reorderRanks(rounds, campaign.currentRoundKey, movedRound, beforeRound);
+          for (const u of updates) {
+            await tx.job.updateMany({
+              where: {
+                accountId: ctx.accountId,
+                batchId: input.campaignId,
+                roundKey: u.roundKey,
+                state: "pending",
+              },
+              data: { queueRank: u.rank },
+            });
+          }
+          return { moved: updates.length };
+        },
+        ctx.db,
+      ),
+    ),
 
   // ── REVERT a SINGLE dispatch (Idempotency-Key; idempotent per job_id) ────────
   // Reverts ONE sent message by job_id (cancel-if-pending + revoke-if-sent via the
