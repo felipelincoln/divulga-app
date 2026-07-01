@@ -1,16 +1,27 @@
+import { useQuery } from '@tanstack/react-query'
+import { useTRPC } from '@/lib/trpc'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
 import { ConfigTab } from './components/config-tab'
+import { QueueTab } from './components/queue-tab'
 import { ActivityTab } from './components/activity-tab'
 
 // CAMPANHAS — broadcasts that fan an entry group's links into the exit groups.
-// Two tabs (Números pattern): Configuração (a card per campaign) and Atividade (the
-// aggregated dispatch log across all campaigns). The create/edit modal + faithful
-// WhatsApp preview live in campaign-form.tsx.
+// Three tabs: Configuração (a card per campaign), Fila (the live per-campaign queue
+// of products waiting to blast) and Atividade (the terminal dispatch log). The
+// create/edit modal + faithful WhatsApp preview live in campaign-form.tsx.
 export function Campaigns() {
+  const trpc = useTRPC()
+  // Drives the "Fila (N)" badge; shared (deduped) with the QueueTab's own query.
+  const { data: queue } = useQuery({
+    ...trpc.campaigns.queue.queryOptions(),
+    refetchInterval: 8000,
+  })
+  const queueTotal = queue?.total ?? 0
+
   return (
     <>
       <Header>
@@ -31,6 +42,14 @@ export function Campaigns() {
         <Tabs defaultValue='config' className='flex flex-1 flex-col gap-0'>
           <TabsList className='mt-2'>
             <TabsTrigger value='config'>Configuração</TabsTrigger>
+            <TabsTrigger value='fila'>
+              Fila
+              {queueTotal > 0 ? (
+                <span className='ms-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/10 px-1 text-xs font-medium text-primary tabular-nums'>
+                  {queueTotal}
+                </span>
+              ) : null}
+            </TabsTrigger>
             <TabsTrigger value='atividade'>Atividade</TabsTrigger>
           </TabsList>
 
@@ -38,6 +57,9 @@ export function Campaigns() {
 
           <TabsContent value='config' className='flex flex-1 flex-col'>
             <ConfigTab />
+          </TabsContent>
+          <TabsContent value='fila' className='flex flex-1 flex-col'>
+            <QueueTab />
           </TabsContent>
           <TabsContent value='atividade' className='flex flex-1 flex-col'>
             <ActivityTab />

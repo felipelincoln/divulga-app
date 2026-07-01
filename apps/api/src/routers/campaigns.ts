@@ -36,6 +36,7 @@ import {
   revertJob as revertJobDomain,
   classifyDispatchAction,
   campaignJobId,
+  roundKeyOf,
   buildPost,
   estimateDelivery,
   dispatchesByJobIds,
@@ -614,6 +615,114 @@ export const campaignsRouter = router({
         nextCursor: hasMore ? page[page.length - 1]!.id : undefined,
       };
     }),
+
+  // ── QUEUE (the "Fila" tab) — pending links per campaign, in dispatch order ───
+  // One column per campaign that has links still queued/being processed (the
+  // NON-terminal campaign_link_status: received / in_progress), oldest-first (the
+  // next to blast on top). A card = a product waiting to fan out to the campaign's
+  // exit groups. The link whose round is the campaign's OPEN round (currentRoundKey,
+  // only while active) shows `sending`; the rest `queued`. ETA reuses the per-round
+  // staggered projection (estimateDelivery), shifted by 1 when a head round is
+  // already dispatching. `total` = the queue depth (the tab's "Fila (N)").
+  queue: publicProcedure.query(async ({ ctx }) => {
+    const CAP = 500;
+    const rows = await withAccount(
+      ctx.accountId,
+      (tx) =>
+        tx.campaignLinkStatus.findMany({
+          where: {
+            accountId: ctx.accountId,
+            status: { in: ["received", "in_progress"] },
+          },
+          orderBy: { id: "asc" }, // oldest first = dispatch order
+          take: CAP,
+          select: {
+            id: true,
+            campaignId: true,
+            canonicalProductId: true,
+            cooldownCycle: true,
+            canonicalProduct: { select: { name: true, imageUrl: true } },
+            campaign: {
+              select: {
+                id: true,
+                name: true,
+                status: true,
+                state: true,
+                currentRoundKey: true,
+                window: true,
+                daysOfWeek: true,
+                intervalMs: true,
+                nextAllowedAt: true,
+                account: { select: { timezone: true } },
+              },
+            },
+          },
+        }),
+      ctx.db,
+    );
+
+    // Group by campaign, preserving the dispatch order.
+    const byCampaign = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const bucket = byCampaign.get(r.campaignId) ?? [];
+      bucket.push(r);
+      byCampaign.set(r.campaignId, bucket);
+    }
+
+    const now = new Date();
+    const columns = [...byCampaign.values()].map((links) => {
+      const c = links[0]!.campaign;
+      const tz = c.account?.timezone ?? "America/Sao_Paulo";
+      const active = c.status === "active" && c.state === "active";
+
+      const roundKeyOfLink = (l: (typeof links)[number]): string | null =>
+        l.canonicalProductId !== null && l.cooldownCycle !== null
+          ? roundKeyOf({
+              batchId: l.campaignId,
+              canonicalProductId: l.canonicalProductId,
+              cycle: l.cooldownCycle,
+            })
+          : null;
+
+      // Head is "sending" when the campaign is active AND the oldest queued link is
+      // the round the gate has OPEN. Then its round is draining NOW, so the queued
+      // links' ETAs start at the NEXT round → shift the projection by 1.
+      const headSending =
+        active &&
+        links[0] != null &&
+        roundKeyOfLink(links[0]) !== null &&
+        roundKeyOfLink(links[0]) === c.currentRoundKey;
+
+      const times = estimateDelivery(
+        links.length,
+        now,
+        c.nextAllowedAt ?? null,
+        c.window as unknown as ScheduleWindow | null,
+        c.daysOfWeek,
+        c.intervalMs,
+        tz,
+      );
+
+      const items = links.map((l, k) => {
+        const sending = k === 0 && headSending;
+        const t = sending ? null : times?.[k - (headSending ? 1 : 0)];
+        return {
+          id: l.id,
+          productName: l.canonicalProduct?.name ?? null,
+          thumbUrl: l.canonicalProduct?.imageUrl ?? null,
+          status: sending ? "sending" : "queued",
+          eta: t ? t.toISOString() : null,
+        };
+      });
+
+      return { campaignId: c.id, campaignName: c.name, items };
+    });
+
+    // Stable column order (by campaign name).
+    columns.sort((a, b) => a.campaignName.localeCompare(b.campaignName));
+
+    return { columns, total: rows.length };
+  }),
 
   // ── REVERT a SINGLE dispatch (Idempotency-Key; idempotent per job_id) ────────
   // Reverts ONE sent message by job_id (cancel-if-pending + revoke-if-sent via the
