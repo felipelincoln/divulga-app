@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
@@ -39,8 +39,6 @@ import {
 import { EditCampaignDialogById } from '../campaign-form'
 import { type CampaignRow, formatCadence } from '../data/types'
 
-const MAX_AVATARS = 4
-
 // Group avatar — the WhatsApp photo (fetched once per group, cached), rendered as a
 // bare Avatar (data-slot=avatar) so AvatarGroup's ring/overlap styles apply. Falls
 // back to the two-people group icon while loading / when there's no photo.
@@ -59,6 +57,51 @@ function GroupPhotoAvatar({ groupId, name }: { groupId: string; name: string }) 
         <Users className='size-1/2 text-muted-foreground' aria-label={name} />
       </AvatarFallback>
     </Avatar>
+  )
+}
+
+// Stacked exit-group avatars that fit as many as the available width allows, with a
+// "+N" overflow bubble for the rest. Measures its own (flex-1) width via a
+// ResizeObserver: an avatar is 32px and each extra one overlaps to +24px (-space-x-2);
+// when not all fit, reserve one slot for the +N bubble.
+const AVATAR_PX = 32
+const STEP_PX = 24
+function ExitAvatars({ groups }: { groups: { id: string; subject: string }[] }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [maxVisible, setMaxVisible] = useState(groups.length)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const compute = () => {
+      const w = el.clientWidth
+      if (w <= 0) return
+      // avatars that fit ALONGSIDE a +N bubble; +1 = capacity with no bubble needed.
+      const withBubble = Math.floor((w - AVATAR_PX) / STEP_PX)
+      const capacityNoBubble = withBubble + 1
+      setMaxVisible(
+        groups.length <= capacityNoBubble ? groups.length : Math.max(1, withBubble)
+      )
+    }
+    compute()
+    const ro = new ResizeObserver(compute)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [groups.length])
+
+  const shown = groups.slice(0, maxVisible)
+  const extra = groups.length - shown.length
+  return (
+    <div ref={ref} className='min-w-0 flex-1'>
+      <AvatarGroup>
+        {shown.map((g) => (
+          <GroupPhotoAvatar key={g.id} groupId={g.id} name={g.subject} />
+        ))}
+        {extra > 0 ? (
+          <AvatarGroupCount className='size-8 text-xs'>+{extra}</AvatarGroupCount>
+        ) : null}
+      </AvatarGroup>
+    </div>
   )
 }
 
@@ -105,8 +148,6 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
   const pending = pause.isPending || resume.isPending
 
   const exitGroups = (campaign.groups ?? []).map((g) => g.group)
-  const shownExit = exitGroups.slice(0, MAX_AVATARS)
-  const extraExit = exitGroups.length - shownExit.length
 
   return (
     <>
@@ -184,16 +225,7 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
           )}
           <ArrowRight className='size-4 shrink-0 text-muted-foreground' />
           {exitGroups.length > 0 ? (
-            <AvatarGroup>
-              {shownExit.map((g) => (
-                <GroupPhotoAvatar key={g.id} groupId={g.id} name={g.subject} />
-              ))}
-              {extraExit > 0 ? (
-                <AvatarGroupCount className='size-8 text-xs'>
-                  +{extraExit}
-                </AvatarGroupCount>
-              ) : null}
-            </AvatarGroup>
+            <ExitAvatars groups={exitGroups} />
           ) : (
             <span className='text-xs text-muted-foreground'>
               nenhum grupo de saída
