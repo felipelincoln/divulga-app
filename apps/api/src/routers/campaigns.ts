@@ -683,17 +683,32 @@ export const campaignsRouter = router({
         clickGroups.map((c) => [`${c.batchId}:${c.canonicalProductId}`, c._count]),
       );
 
-      // Next-round ETA for the still-in-progress rows: the GCRA projection (same as
-      // nextDispatches) — an APPROXIMATION (the campaign's next round, memoized per
-      // campaign), so several pending rows of one campaign share it. null when the
-      // schedule is unreachable (paused / no active window).
+      const statusByMsg = new Map(
+        msgs.map((m) => [m.id, activityStatus(m.status, m.reason, m.canonicalProductId)]),
+      );
+
+      // PER-PENDING-MESSAGE ETA — same staggering as the group feed (groups.ts): each
+      // campaign link fans out in ONE GCRA round, so a campaign's still-in-progress
+      // links occupy CONSECUTIVE rounds (k-th oldest → round k), spaced by the interval.
+      // estimateDelivery(count) returns the whole projected round series in one call.
       const now = new Date();
-      const etaByCampaign = new Map<string, string | null>();
-      const etaForCampaign = (c: (typeof page)[number]['campaign'], id: string): string | null => {
-        if (etaByCampaign.has(id)) return etaByCampaign.get(id)!;
+      const pendingByCampaign = new Map<string, typeof msgs>();
+      for (const m of msgs) {
+        if (statusByMsg.get(m.id) === 'in_progress') {
+          const bucket = pendingByCampaign.get(m.campaignId) ?? [];
+          bucket.push(m);
+          pendingByCampaign.set(m.campaignId, bucket);
+        }
+      }
+      const etaByMsg = new Map<string, string>();
+      for (const pending of pendingByCampaign.values()) {
+        const sorted = [...pending].sort(
+          (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+        );
+        const c = sorted[0]!.campaign;
         const tz = c.account?.timezone ?? 'America/Sao_Paulo';
-        const proj = estimateDelivery(
-          1,
+        const times = estimateDelivery(
+          sorted.length,
           now,
           c.nextAllowedAt ?? null,
           c.window as unknown as ScheduleWindow | null,
@@ -701,10 +716,12 @@ export const campaignsRouter = router({
           c.intervalMs,
           tz,
         );
-        const eta = proj && proj[0] ? proj[0].toISOString() : null;
-        etaByCampaign.set(id, eta);
-        return eta;
-      };
+        if (!times) continue;
+        sorted.forEach((m, k) => {
+          const t = times[k];
+          if (t) etaByMsg.set(m.id, t.toISOString());
+        });
+      }
 
       const items = msgs
         .map((m) => {
@@ -715,7 +732,6 @@ export const campaignsRouter = router({
           const clicks = m.canonicalProductId
             ? (clicksByKey.get(`${m.campaignId}:${m.canonicalProductId}`) ?? 0)
             : 0;
-          const status = activityStatus(m.status, m.reason, m.canonicalProductId);
           return {
             id: m.id,
             ts: m.createdAt.toISOString(),
@@ -723,11 +739,11 @@ export const campaignsRouter = router({
             campaignName: m.campaign.name,
             productName: m.canonicalProduct?.name ?? null,
             thumbUrl: m.canonicalProduct?.imageUrl ?? null,
-            status,
+            status: statusByMsg.get(m.id)!,
             views,
             clicks,
-            // projected dispatch time — only meaningful while the row is in progress.
-            eta: status === 'in_progress' ? etaForCampaign(m.campaign, m.campaignId) : null,
+            // projected dispatch time — staggered by round (in_progress rows only).
+            eta: etaByMsg.get(m.id) ?? null,
           };
         })
         .filter((r) => (statusFilter ? statusFilter.has(r.status) : true));
