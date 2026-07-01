@@ -63,7 +63,7 @@ const cursorInput = z.object({
   limit: z.number().int().min(1).max(200).optional(),
 });
 
-const campaignStatus = z.enum(["draft", "active", "paused", "archived"]);
+const campaignStatus = z.enum(["active", "paused", "archived"]);
 
 const previewInput = z
   .object({

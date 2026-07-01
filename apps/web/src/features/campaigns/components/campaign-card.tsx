@@ -105,6 +105,24 @@ function ExitAvatars({ groups }: { groups: { id: string; subject: string }[] }) 
   )
 }
 
+// Enabled → pulsating green dot; disabled → static gray dot.
+function StatusDot({ enabled }: { enabled: boolean }) {
+  if (!enabled) {
+    return (
+      <span
+        className='size-2 shrink-0 rounded-full bg-muted-foreground/60'
+        aria-hidden
+      />
+    )
+  }
+  return (
+    <span className='relative flex size-2 shrink-0' aria-hidden>
+      <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-green-500 opacity-75' />
+      <span className='relative inline-flex size-2 rounded-full bg-green-500' />
+    </span>
+  )
+}
+
 export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -151,17 +169,33 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
 
   return (
     <>
-      <div className='flex h-full flex-col gap-3 rounded-lg border bg-card p-4'>
-        {/* name + cadence (same size/spacing as the Números card title/number) */}
+      <div
+        role='button'
+        tabIndex={0}
+        onClick={() => setEditOpen(true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setEditOpen(true)
+          }
+        }}
+        className='flex h-full cursor-pointer flex-col gap-3 rounded-lg border bg-card p-4 transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
+      >
+        {/* name + status dot · cadence (or "Desabilitado" when paused) */}
         <div className='flex items-start justify-between gap-2'>
           <div className='min-w-0'>
             <div className='truncate font-medium'>{campaign.name}</div>
-            <div className='truncate text-xs text-muted-foreground'>
-              {formatCadence(
-                campaign.intervalMs,
-                campaign.intervalUnit,
-                campaign.window
-              )}
+            <div className='flex items-center gap-1.5 text-xs text-muted-foreground'>
+              <StatusDot enabled={active} />
+              <span className='truncate'>
+                {active
+                  ? formatCadence(
+                      campaign.intervalMs,
+                      campaign.intervalUnit,
+                      campaign.window
+                    )
+                  : 'Desabilitado'}
+              </span>
             </div>
           </div>
           <DropdownMenu>
@@ -169,34 +203,39 @@ export function CampaignCard({ campaign }: { campaign: CampaignRow }) {
               <Button
                 variant='ghost'
                 size='icon'
+                onClick={(e) => e.stopPropagation()}
                 className='-me-1 -mt-1 size-7 shrink-0 text-muted-foreground'
               >
                 <MoreHorizontal className='size-4' />
                 <span className='sr-only'>Ações</span>
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-44'>
-              <DropdownMenuItem onClick={() => setEditOpen(true)}>
-                <Pencil className='size-3.5 text-muted-foreground' />
-                Editar
-              </DropdownMenuItem>
+            <DropdownMenuContent
+              align='end'
+              className='w-44'
+              onClick={(e) => e.stopPropagation()}
+            >
               {active ? (
                 <DropdownMenuItem
                   disabled={pending}
                   onClick={() => pause.mutate({ id: campaign.id })}
                 >
                   <Pause className='size-3.5 text-muted-foreground' />
-                  Pausar
+                  Desabilitar
                 </DropdownMenuItem>
               ) : (
                 <DropdownMenuItem
                   disabled={pending || campaign.status === 'archived'}
                   onClick={() => resume.mutate({ id: campaign.id })}
                 >
-                  <Play className='size-3.5 text-emerald-500' />
-                  Retomar
+                  <Play className='size-3.5 text-muted-foreground' />
+                  Habilitar
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem onClick={() => setEditOpen(true)}>
+                <Pencil className='size-3.5 text-muted-foreground' />
+                Editar
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant='destructive'

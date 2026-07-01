@@ -91,7 +91,7 @@ export type CampaignFormValues = {
   previewMode: 'card' | 'media'
 }
 
-export function emptyFormValues(): CampaignFormValues {
+function emptyFormValues(): CampaignFormValues {
   return {
     name: '',
     templateBody: '',
@@ -402,7 +402,7 @@ function TemplateEditor({
 // The shared CAMPAIGN FORM body (create + edit). Returns the controlled fields
 // and a `buildPayload` for the mutation. The parent owns open/submit wiring.
 // ═════════════════════════════════════════════════════════════════════════════
-export function CampaignFormFields({
+function CampaignFormFields({
   values,
   setValues,
 }: {
@@ -834,7 +834,7 @@ export type CampaignSaveError = { ok: false; message: string }
 
 // Builds the create/update payload from the form, validating required fields.
 // Returns null + a toast-able message when invalid.
-export function buildCampaignPayload(
+function buildCampaignPayload(
   values: CampaignFormValues
 ):
   | {
@@ -1043,7 +1043,7 @@ export type EditableCampaign = Parameters<typeof valuesFromCampaign>[0] & {
 // ═════════════════════════════════════════════════════════════════════════════
 // EDIT dialog — same fields, pre-filled from campaigns.get.
 // ═════════════════════════════════════════════════════════════════════════════
-export function EditCampaignDialog({
+function EditCampaignDialog({
   campaign,
   open,
   onOpenChange,

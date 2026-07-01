@@ -34,8 +34,8 @@ export function Campaigns() {
             Campanhas
           </h1>
           <p className='text-muted-foreground'>
-            Cada campanha capta os links de um grupo de entrada e dispara para os
-            grupos de saída, no ritmo e na janela que você definir.
+            Repasse automático de ofertas: de um grupo de entrada para vários de
+            saída, no seu ritmo.
           </p>
         </div>
 

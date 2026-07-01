@@ -119,7 +119,7 @@ function windowValue(w: ScheduleWindowInput | null | undefined) {
 /** Non-archived campaigns, newest first, keyset-paginated. */
 export async function listCampaigns(
   accountId: string,
-  opts: { status?: "draft" | "active" | "paused" | "archived"; cursor?: string; limit?: number } = {},
+  opts: { status?: "active" | "paused" | "archived"; cursor?: string; limit?: number } = {},
   client: PrismaClient = prismaSingleton,
 ) {
   const limit = opts.limit ?? 50;

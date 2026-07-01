@@ -106,9 +106,9 @@ enum PreviewMode {
 
 /// Status operacional da campaign. paused = manual OU por falha de chaves.
 /// (state de vida {active,disabled,archived} fica em `state`; este é o
-/// status de produção da campaign em si — campaign.md §status).
+/// status de produção da campaign em si — campaign.md §status). Toda campanha
+/// nasce `active` (habilitada) — não há rascunho.
 enum CampaignStatus {
-  draft
   active
   paused
   archived
@@ -505,8 +505,8 @@ model Campaign {
   previewBackgroundColor String       @default("#ffffff") @map("preview_cor_fundo")
   previewMode            PreviewMode  @default(card) @map("preview_modo")
 
-  /// Status de produção (draft/active/paused/archived).
-  status CampaignStatus @default(draft)
+  /// Status de produção (active/paused/archived). Nasce habilitada (active).
+  status CampaignStatus @default(active)
 
   /// Ciclo de vida transversal.
   state      LifecycleState @default(active)
