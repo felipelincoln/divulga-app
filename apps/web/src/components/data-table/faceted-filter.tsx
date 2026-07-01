@@ -90,6 +90,12 @@ export function DataTableFacetedFilter<TData, TValue>({
                 return (
                   <CommandItem
                     key={option.value}
+                    // cmdk identifies items by `value`; without an explicit one it
+                    // derives it from the rendered text (the label), so two options
+                    // with the SAME label collide and BOTH highlight. Pin it to the
+                    // unique value and keep the label searchable via `keywords`.
+                    value={option.value}
+                    keywords={[option.label]}
                     onSelect={() => {
                       if (isSelected) {
                         selectedValues.delete(option.value)
