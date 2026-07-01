@@ -4,15 +4,16 @@
 // @divulga/contracts; the per-account UNIQUE(name) is enforced (no two $cta). The pure
 // draw (drawVariableValue) lives in contracts. Wired into the Variáveis screen + assembly.
 
-import type { PrismaClient } from "@divulga/db";
+import type { PrismaClient, Prisma } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
 import {
   normalizeVariableName,
   cleanVariableValues,
   validateVariableConfig,
+  type VariableConfig,
 } from "@divulga/contracts";
 
-import { rowToVariable, type VariableItem } from "./shape.js";
+import { rowToVariable, rowToConfig, type VariableItem } from "./shape.js";
 
 const ITEM_SELECT = {
   id: true,
@@ -155,4 +156,18 @@ export async function archiveVariable(
       }),
     client,
   );
+}
+
+/** READ SEAM (within an existing RLS tx): the account's active variables → the pure
+ *  VariableConfig[] the draw consumes. Every active variable applies to every send.
+ *  Keeps the variable-table SQL in this module — the snapshot + editor preview read here. */
+export async function activeVariableConfigs(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+): Promise<VariableConfig[]> {
+  const rows = await tx.variable.findMany({
+    where: { accountId, archivedAt: null },
+    select: ITEM_SELECT,
+  });
+  return rows.map(rowToConfig);
 }

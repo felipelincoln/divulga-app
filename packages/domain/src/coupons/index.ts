@@ -1,7 +1,7 @@
-// COUPONS module — the single owner of the coupon table (the NEW per-account coupon
-// library). CRUD (list/get/create/update/archive) under RLS, soft-delete; the PURE rules
-// (apply math, applicability, pickBestCoupon) live in @divulga/contracts. FOUNDATION —
-// NOT wired to assembly/template/campaign/API/UI yet; we connect it in the template redesign.
+// COUPONS module — the single owner of the coupon table (per-account coupon library).
+// CRUD (list/get/create/update/archive) under RLS + a read seam (couponConfigsByIds); the
+// PURE rules (apply math, applicability, pickBestCoupon) live in @divulga/contracts. Wired:
+// the Cupons screen (CRUD), the campaign eligible-coupon set, and assembly at send time.
 
 export {
   listCoupons,
@@ -9,6 +9,7 @@ export {
   createCoupon,
   updateCoupon,
   archiveCoupon,
+  couponConfigsByIds,
   type CouponInput,
   type ListCouponsOpts,
 } from "./service.js";

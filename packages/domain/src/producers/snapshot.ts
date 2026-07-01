@@ -14,7 +14,7 @@ import type { CouponConfig, VariableConfig } from "@divulga/contracts";
 import type { AccountId, GroupId } from "@divulga/queue";
 
 import { rowToConfig as couponRowToConfig } from "../coupons/shape.js";
-import { rowToConfig as variableRowToConfig } from "../variables/shape.js";
+import { activeVariableConfigs } from "../variables/index.js";
 import type { CampaignSnapshot } from "./types.js";
 
 /** Campaign row already with the includes the builder needs. */
@@ -49,12 +49,9 @@ async function buildSnapshot(
     .filter((cg) => isGroupEligible(cg.group))
     .map((cg) => cg.groupId as GroupId);
 
-  // account-wide active variables ($name → values). Every active variable applies
-  // to every campaign.
-  const vars = await tx.variable.findMany({
-    where: { accountId, archivedAt: null },
-  });
-  const variables: VariableConfig[] = vars.map(variableRowToConfig);
+  // account-wide active variables ($name → values), read through the variables module.
+  // Every active variable applies to every campaign.
+  const variables: VariableConfig[] = await activeVariableConfigs(tx, accountId);
 
   // the campaign's eligible coupons (campaign_coupon join), dropping archived ones. The
   // BEST applicable coupon is picked PER PRODUCT at assembly (pickBestCoupon).

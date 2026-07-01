@@ -4,7 +4,7 @@
 // service validates the MERGED config on write (a partial patch can't make it invalid
 // silently). Wired into the coupons screen (CRUD) + campaigns (eligible set) + assembly.
 
-import type { PrismaClient } from "@divulga/db";
+import type { PrismaClient, Prisma } from "@divulga/db";
 import { prisma as prismaSingleton, withAccount } from "@divulga/db";
 import {
   validateCouponConfig,
@@ -189,4 +189,20 @@ export async function archiveCoupon(
       }),
     client,
   );
+}
+
+/** READ SEAM (within an existing RLS tx): resolve the given ids → the pure CouponConfig[]
+ *  the assembly rules consume (active only). Keeps the coupon-table SQL in this module —
+ *  the campaign snapshot + editor preview read eligible coupons through here. */
+export async function couponConfigsByIds(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  ids: readonly string[],
+): Promise<CouponConfig[]> {
+  if (ids.length === 0) return [];
+  const rows = await tx.coupon.findMany({
+    where: { accountId, id: { in: [...ids] }, archivedAt: null },
+    select: ITEM_SELECT,
+  });
+  return rows.map(rowToConfig);
 }

@@ -41,6 +41,8 @@ import {
   buildPost,
   estimateDelivery,
   dispatchesByJobIds,
+  activeVariableConfigs,
+  couponConfigsByIds,
   PREVIEW_DEFAULT,
   InvalidProductError,
   MalformedTemplateError,
@@ -253,43 +255,20 @@ export const campaignsRouter = router({
       }),
     )
     .query(async ({ ctx, input }) => {
-      // account-wide active variables resolved for real (preview matches the
-      // editor's autocomplete). Same source as the snapshot loader.
-      const variablesRaw = await withAccount(
+      // account-wide active variables + eligible coupons resolved for real (preview
+      // matches the editor's autocomplete + send path). Read through the domain modules
+      // (their tables' SQL lives there), the SAME source as the snapshot loader.
+      const variables: VariableConfig[] = await withAccount(
         ctx.accountId,
-        (tx) =>
-          tx.variable.findMany({
-            where: { accountId: ctx.accountId, archivedAt: null },
-          }),
+        (tx) => activeVariableConfigs(tx, ctx.accountId),
         ctx.db,
       );
-      const variables: VariableConfig[] = variablesRaw.map((v) => ({
-        name: v.name,
-        values: v.values,
-      }));
 
-      // resolve the eligible coupons the SAME way the snapshot loader does →
-      // CouponConfig[]; assembly picks the best applicable one per product.
-      let coupons: CouponConfig[] = [];
-      if (input.couponIds && input.couponIds.length > 0) {
-        const rows = await withAccount(
-          ctx.accountId,
-          (tx) =>
-            tx.coupon.findMany({
-              where: { id: { in: input.couponIds! }, archivedAt: null },
-            }),
-          ctx.db,
-        );
-        coupons = rows.map((c) => ({
-          name: c.name,
-          type: c.type,
-          value: Number(c.value),
-          maxDiscount: c.maxDiscount == null ? null : Number(c.maxDiscount),
-          minPurchase: c.minPurchase == null ? null : Number(c.minPurchase),
-          validUntil: c.validUntil,
-          onlyOfficialStore: c.onlyOfficialStore,
-        }));
-      }
+      const coupons: CouponConfig[] = await withAccount(
+        ctx.accountId,
+        (tx) => couponConfigsByIds(tx, ctx.accountId, input.couponIds ?? []),
+        ctx.db,
+      );
 
       const cfg: PreviewConfig = {
         title: input.preview?.title ?? PREVIEW_DEFAULT.title,

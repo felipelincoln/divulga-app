@@ -1,8 +1,8 @@
-// VARIABLES module — the single owner of variable (the NEW per-account variable
+// VARIABLES module — the single owner of the variable table (per-account variable
 // library: $name → one of N values, drawn deterministically per send). CRUD + soft-delete
-// under RLS; the PURE rules (validate + drawVariableValue) live in @divulga/contracts.
-// FOUNDATION — NOT wired to template/assembly/API/UI yet; we connect it in the template
-// redesign. Coexists with the legacy variable/variable_value until then.
+// under RLS + a read seam (activeVariableConfigs); the PURE rules (validate +
+// drawVariableValue) live in @divulga/contracts. Wired: the Variáveis screen (CRUD), the
+// campaign template @-mention picker, and assembly at send time.
 
 export {
   listVariables,
@@ -10,6 +10,7 @@ export {
   createVariable,
   updateVariable,
   archiveVariable,
+  activeVariableConfigs,
   type VariableInput,
   type ListVariablesOpts,
 } from "./service.js";
